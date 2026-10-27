@@ -158,7 +158,7 @@ export default function EmergencyPage() {
         <div className="pt-4 border-t border-line flex flex-col sm:flex-row gap-3">
           <button
             type="button"
-            onClick={() => navigate(ROUTES.requests)}
+            onClick={() => navigate(ROUTES.createRepairRequest)}
             className="flex-1 rounded-xl bg-danger py-3 text-center text-sm sm:text-base font-bold text-white hover:bg-red-700 transition-colors shadow-xs cursor-pointer"
           >
             Request Urgent {activeGuide.service} Help
