@@ -81,3 +81,84 @@ if (!response.ok) {
 
   return true;
 }
+
+/**
+ * Send a password recovery OTP using Brevo.
+ */
+export async function sendPasswordResetEmail(recipientEmail, otp) {
+  const apiKey = process.env.BREVO_API_KEY;
+  const senderEmail = process.env.BREVO_SENDER_EMAIL;
+  const senderName = process.env.BREVO_SENDER_NAME || "Fixly";
+
+  // Development fallback when Brevo is not configured.
+  if (!apiKey || !senderEmail) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("Password reset email service is not configured");
+    }
+
+    console.log("\n==========================================");
+    console.log("[DEV PASSWORD RESET OTP]");
+    console.log(`Email: ${recipientEmail}`);
+    console.log(`OTP: ${otp}`);
+    console.log("==========================================\n");
+
+    return true;
+  }
+
+  const emailData = {
+    sender: {
+      name: senderName,
+      email: senderEmail,
+    },
+    to: [{ email: recipientEmail }],
+    subject: "Reset your Fixly password",
+    htmlContent: `
+      <div style="font-family: Arial, sans-serif; max-width: 500px; margin: auto; padding: 24px;">
+        <h2>Fixly Password Recovery</h2>
+
+        <p>We received a request to reset your Fixly account password.</p>
+
+        <p>Use the verification code below:</p>
+
+        <h1 style="font-size: 32px; letter-spacing: 6px; color: #2563eb;">
+          ${otp}
+        </h1>
+
+        <p>This code expires in <strong>5 minutes</strong>.</p>
+
+        <p>If you did not request a password reset, you can ignore this email.</p>
+
+        <p>Regards,<br />The Fixly Team</p>
+      </div>
+    `,
+    textContent: `Your Fixly password reset code is ${otp}. It expires in 5 minutes.`,
+  };
+
+  const response = await fetch(
+    "https://api.brevo.com/v3/smtp/email",
+    {
+      method: "POST",
+      headers: {
+        accept: "application/json",
+        "api-key": apiKey,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(emailData),
+      signal: AbortSignal.timeout(10000),
+    }
+  );
+
+  if (!response.ok) {
+    const errorBody = await response.text();
+
+    console.error(
+      "Brevo password reset email failed:",
+      response.status,
+      errorBody
+    );
+
+    throw new Error("Unable to send password reset email");
+  }
+
+  return true;
+}

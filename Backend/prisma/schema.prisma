@@ -17,6 +17,7 @@ model User {
   email           String   @unique
   phone           String   @unique
   passwordHash    String
+  tokenVersion Int @default(0)
   isVerified      Boolean  @default(false)
   profilePhotoUrl String?
   createdAt       DateTime @default(now())

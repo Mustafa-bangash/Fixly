@@ -40,8 +40,17 @@ export async function requireAuth(req, res, next) {
         id: true,
         role: true,
         isVerified: true,
+        tokenVersion: true,
       },
     });
+    if (
+  !Number.isInteger(decoded.tokenVersion) ||
+  decoded.tokenVersion !== user.tokenVersion
+) {
+  return res.status(401).json({
+    message: "Session expired. Please log in again.",
+  });
+}
 
     if (
       !user ||

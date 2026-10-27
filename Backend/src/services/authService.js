@@ -2,9 +2,10 @@ import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
-import { createEmailVerificationOtp,verifyEmailOtp } from "./otpService.js";
+import { createEmailVerificationOtp,verifyEmailOtp, createPasswordResetOtp, resetPasswordWithOtp, } from "./otpService.js";
 
-import { sendVerificationEmail } from "./emailService.js";
+import { sendVerificationEmail,sendPasswordResetEmail  } from "./emailService.js";
+
 
 const SALT_ROUNDS = 10;
 
@@ -102,10 +103,17 @@ export async function loginUser({ identifier, password, expectedRole }) {
     throw new AppError("Please verify your account before logging in", 403);
   }
 
-   const token = jwt.sign({ id: user.id, role: user.role }, process.env.JWT_SECRET, {
+   const token = jwt.sign(
+  {
+    id: user.id,
+    role: user.role,
+    tokenVersion: user.tokenVersion,
+  },
+  process.env.JWT_SECRET,
+  {
     expiresIn: process.env.JWT_EXPIRES_IN,
-  });
-
+  }
+);
   // exp is in seconds; we need milliseconds to set the cookie lifetime
   const { exp } = jwt.decode(token);
 
@@ -227,4 +235,131 @@ export async function getCurrentUser(userId) {
   }
 
   return user;
+}
+
+/**
+ * Request a password reset OTP.
+ * Works for both customers and providers.
+ */
+export async function requestPasswordReset(email) {
+  // Validate email before accessing the database.
+  if (
+    typeof email !== "string" ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+  ) {
+    throw new AppError("Valid email is required", 400);
+  }
+
+  const cleanEmail = email.trim().toLowerCase();
+
+  const genericResponse = {
+    message:
+      "If an eligible account exists with this email, a password reset code will be sent.",
+  };
+
+  // Find the account without revealing whether it exists.
+  const user = await prisma.user.findUnique({
+    where: { email: cleanEmail },
+    select: {
+      id: true,
+      email: true,
+      role: true,
+      isVerified: true,
+    },
+  });
+
+  // Only verified customers and providers can request a reset.
+  if (
+    !user ||
+    !user.isVerified ||
+    !["CUSTOMER", "PROVIDER"].includes(user.role)
+  ) {
+    return genericResponse;
+  }
+
+  // Generate a password-reset OTP with cooldown and hourly limits.
+  const otp = await createPasswordResetOtp(user.id);
+
+  // Send the OTP to the registered email address.
+  try {
+    await sendPasswordResetEmail(user.email, otp);
+  }  catch (error) {
+  console.error(
+    "Failed to send password reset email:",
+    error.message
+  );
+
+  return genericResponse;
+}
+}
+
+/**
+ * Reset a customer's or provider's password using an email OTP.
+ */
+export async function resetUserPassword({
+  email,
+  otp,
+  newPassword,
+}) {
+  // Validate email.
+  if (
+    typeof email !== "string" ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+  ) {
+    throw new AppError("Valid email is required", 400);
+  }
+
+  // Validate OTP.
+  if (
+    typeof otp !== "string" ||
+    !/^\d{6}$/.test(otp)
+  ) {
+    throw new AppError("Invalid reset code", 400);
+  }
+
+  // Validate new password.
+  if (
+    typeof newPassword !== "string" ||
+    newPassword.length < 8 ||
+    newPassword.length > 72
+  ) {
+    throw new AppError(
+      "Password must be between 8 and 72 characters",
+      400
+    );
+  }
+
+  const cleanEmail = email.trim().toLowerCase();
+
+  // Find the account.
+  const user = await prisma.user.findUnique({
+    where: { email: cleanEmail },
+    select: {
+      id: true,
+      role: true,
+      isVerified: true,
+    },
+  });
+
+  // Use a generic error to avoid revealing account existence.
+  if (
+    !user ||
+    !user.isVerified ||
+    !["CUSTOMER", "PROVIDER"].includes(user.role)
+  ) {
+    throw new AppError("Invalid or expired reset code", 400);
+  }
+
+  // Hash the new password before saving.
+  const newPasswordHash = await bcrypt.hash(
+    newPassword,
+    SALT_ROUNDS
+  );
+
+  // Verify the OTP and update the password atomically.
+  return resetPasswordWithOtp(
+    user.id,
+    otp,
+    newPasswordHash
+  );
 }

@@ -4,10 +4,13 @@ import {
   verifyUserEmail,
   resendUserVerificationOtp,
   getCurrentUser,
+  requestPasswordReset,
+  resetUserPassword,
 } from "../services/authService.js";
 import { validateSignupInput } from "../utils/validators.js";
 import { AUTH_COOKIE_NAME, authCookieOptions } from "../utils/cookieOptions.js";
 import { AppError } from "../utils/apperror.js";
+
 
 
 
@@ -157,6 +160,49 @@ export async function getCurrentUserController(req, res) {
     const user = await getCurrentUser(req.user.id);
 
     return res.status(200).json({ user });
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+
+/**
+ * Handle forgot password requests.
+ */
+export async function forgotPasswordController(req, res) {
+  try {
+    const { email } = req.body ?? {};
+
+    const result = await requestPasswordReset(email);
+
+    return res.status(200).json(result);
+  } catch (error) {
+    // Avoid revealing account existence through OTP rate-limit errors.
+    if (error instanceof AppError && error.status === 429) {
+      return res.status(200).json({
+        message:
+          "If an eligible account exists with this email, a password reset code will be sent.",
+      });
+    }
+
+    return handleError(res, error);
+  }
+}
+
+
+/**
+ * Handle password reset requests.
+ */
+export async function resetPasswordController(req, res) {
+  try {
+    const { email, otp, newPassword } = req.body ?? {};
+
+    const result = await resetUserPassword({
+      email,
+      otp,
+      newPassword,
+    });
+
+    return res.status(200).json(result);
   } catch (error) {
     return handleError(res, error);
   }

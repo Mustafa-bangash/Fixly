@@ -54,8 +54,17 @@ export async function socketAuth(socket, next) {
         id: true,
         role: true,
         isVerified: true,
+        tokenVersion: true,
       },
     });
+    if (
+  !Number.isInteger(decoded.tokenVersion) ||
+  decoded.tokenVersion !== user.tokenVersion
+) {
+  return next(
+    new Error("Session expired. Please log in again.")
+  );
+}
 
     if (
       !user ||

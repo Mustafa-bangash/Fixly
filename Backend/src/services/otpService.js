@@ -257,3 +257,209 @@ export async function verifyEmailOtp(userId, submittedOtp) {
   };
 }
 
+// password recovery
+
+export async function createPasswordResetOtp(userId) {
+  const otp = generateOtp();
+  const codeHash = await bcrypt.hash(otp, SALT_ROUNDS);
+
+  const expiresAt = new Date(
+    Date.now() + OTP_EXPIRY_MINUTES * 60 * 1000
+  );
+
+  await prisma.$transaction(async (tx) => {
+    // Prevent concurrent OTP requests from bypassing limits.
+    const lockedUsers = await tx.$queryRaw`
+      SELECT id FROM "User"
+      WHERE id = ${userId}
+      FOR UPDATE
+    `;
+
+    if (lockedUsers.length === 0) {
+      throw new AppError("User not found", 404);
+    }
+
+    const latestOtp = await tx.otpCode.findFirst({
+      where: {
+        userId,
+        purpose: "PASSWORD_RESET",
+        channel: "EMAIL",
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    if (latestOtp) {
+      const secondsSinceLastOtp = Math.floor(
+        (Date.now() - latestOtp.createdAt.getTime()) / 1000
+      );
+
+      if (secondsSinceLastOtp < OTP_RESEND_COOLDOWN_SECONDS) {
+        throw new AppError(
+          `Please wait ${
+            OTP_RESEND_COOLDOWN_SECONDS - secondsSinceLastOtp
+          } seconds before requesting another code.`,
+          429
+        );
+      }
+    }
+
+    const oneHourAgo = new Date(
+      Date.now() - OTP_REQUEST_WINDOW_MS
+    );
+
+    const recentCount = await tx.otpCode.count({
+      where: {
+        userId,
+        purpose: "PASSWORD_RESET",
+        channel: "EMAIL",
+        createdAt: { gte: oneHourAgo },
+      },
+    });
+
+    if (recentCount >= MAX_OTP_REQUESTS_PER_HOUR) {
+      throw new AppError(
+        "Too many password reset requests. Please try again later.",
+        429
+      );
+    }
+
+    // Invalidate earlier unused password-reset codes.
+    await tx.otpCode.updateMany({
+      where: {
+        userId,
+        purpose: "PASSWORD_RESET",
+        channel: "EMAIL",
+        isUsed: false,
+      },
+      data: { isUsed: true },
+    });
+
+    await tx.otpCode.create({
+      data: {
+        userId,
+        codeHash,
+        channel: "EMAIL",
+        purpose: "PASSWORD_RESET",
+        expiresAt,
+        attemptCount: 0,
+      },
+    });
+  });
+
+  return otp;
+}
+
+/**
+ * Verify a password-reset OTP and change the user's password.
+ * The OTP is consumed in the same transaction as the password update.
+ */
+export async function resetPasswordWithOtp(userId, submittedOtp, newPasswordHash) {
+  if (
+    typeof submittedOtp !== "string" ||
+    !/^\d{6}$/.test(submittedOtp)
+  ) {
+    throw new AppError("Invalid reset code", 400);
+  }
+
+  const otpRecord = await prisma.otpCode.findFirst({
+    where: {
+      userId,
+      channel: "EMAIL",
+      purpose: "PASSWORD_RESET",
+      isUsed: false,
+    },
+    orderBy: {
+      createdAt: "desc",
+    },
+  });
+
+  if (!otpRecord) {
+    throw new AppError("Invalid or expired reset code", 400);
+  }
+
+  if (otpRecord.expiresAt <= new Date()) {
+    throw new AppError("Invalid or expired reset code", 400);
+  }
+
+  if (otpRecord.attemptCount >= MAX_OTP_ATTEMPTS) {
+    throw new AppError(
+      "Too many incorrect attempts. Request a new code.",
+      429
+    );
+  }
+
+  // Reserve one attempt atomically before checking the OTP.
+const attemptResult = await prisma.otpCode.updateMany({
+  where: {
+    id: otpRecord.id,
+    isUsed: false,
+    expiresAt: { gt: new Date() },
+    attemptCount: { lt: MAX_OTP_ATTEMPTS },
+  },
+  data: {
+    attemptCount: { increment: 1 },
+  },
+});
+
+if (attemptResult.count !== 1) {
+  throw new AppError(
+    "Invalid or expired reset code",
+    400
+  );
+}
+
+
+
+// Compare the submitted OTP after reserving an attempt.
+const isValid = await bcrypt.compare(
+  submittedOtp,
+  otpRecord.codeHash
+);
+
+if (!isValid) {
+  throw new AppError("Invalid reset code", 400);
+}
+
+  await prisma.$transaction(async (tx) => {
+    const result = await tx.otpCode.updateMany({
+      where: {
+        id: otpRecord.id,
+        isUsed: false,
+        expiresAt: { gt: new Date() },
+        attemptCount: { lt: MAX_OTP_ATTEMPTS },
+      },
+      data: {
+        isUsed: true,
+      },
+    });
+
+    if (result.count !== 1) {
+      throw new AppError("Invalid or expired reset code", 400);
+    }
+
+    await tx.user.update({
+  where: { id: userId },
+  data: {
+    passwordHash: newPasswordHash,
+    tokenVersion: {
+      increment: 1,
+    },
+  },
+});
+    // Invalidate any other unused password-reset OTPs.
+    await tx.otpCode.updateMany({
+      where: {
+        userId,
+        purpose: "PASSWORD_RESET",
+        isUsed: false,
+      },
+      data: {
+        isUsed: true,
+      },
+    });
+  });
+
+  return {
+    message: "Password reset successfully",
+  };
+}
