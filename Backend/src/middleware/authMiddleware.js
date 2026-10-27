@@ -43,6 +43,10 @@ export async function requireAuth(req, res, next) {
         tokenVersion: true,
       },
     });
+    if (!user) {
+      return res.status(404).json({ message: "User not found" });
+    }
+
     if (
   !Number.isInteger(decoded.tokenVersion) ||
   decoded.tokenVersion !== user.tokenVersion
@@ -79,7 +83,10 @@ export async function requireAuth(req, res, next) {
       });
     }
 
-    console.error("HTTP authentication error:", error.message);
+    // Prisma/driver messages can include connection details or query values.
+    const code = typeof error.code === "string" && /^(?:P[0-9]{4}|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT)$/.test(error.code)
+      ? error.code : undefined;
+    console.error("HTTP authentication error", { code });
 
     return res.status(500).json({
       message: "Authentication failed. Please try again.",

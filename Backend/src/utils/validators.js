@@ -1,5 +1,5 @@
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const PHONE_REGEX = /^\+?[0-9]{10,15}$/; // TODO: confirm phone format with the team
+export const PHONE_REGEX = /^\+?[0-9]{10,15}$/; // TODO: confirm phone format with the team
 const MIN_PASSWORD_LENGTH = 8; // TODO: confirm password rule with the team
 
 export function validateSignupInput({ fullName, email, phone, password }) {

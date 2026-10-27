@@ -1,0 +1,265 @@
+
+import { logProfilePhotoFailure } from "../utils/profilePhotoDiagnostics.js";
+import cloudinary from "../config/cloudinary.js";
+import sharp from "sharp";
+import { randomUUID } from "node:crypto";
+import { prisma } from "../config/prisma.js";
+import { PHONE_REGEX } from "../utils/validators.js";
+import { AppError } from "../utils/apperror.js";
+
+const publicProfileFields = {
+      id: true,
+      role: true,
+      fullName: true,
+      email: true,
+      phone: true,
+      isVerified: true,
+      profilePhotoUrl: true,
+      createdAt: true,
+      updatedAt: true,
+
+      customerProfile: {
+        select: {
+          savedAddressText: true,
+          savedLatitude: true,
+          savedLongitude: true,
+        },
+      },
+
+      providerProfile: {
+        select: {
+          bio: true,
+          workingRadiusKm: true,
+          isVerified: true,
+          reliabilityScore: true,
+          completedJobsCount: true,
+          cancelledJobsCount: true,
+          baseLatitude: true,
+          baseLongitude: true,
+        },
+      },
+    };
+
+/**
+ * Get the complete profile of an authenticated user.
+ *
+ * Customers receive their CustomerProfile.
+ * Providers receive their ProviderProfile.
+ */
+export async function getMyProfile(userId) {
+  if (!userId) {
+    throw new AppError("Authentication required", 401);
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: publicProfileFields,
+  });
+
+  if (!user) {
+    throw new AppError("User not found", 404);
+  }
+
+  return user;
+}
+
+/** Update only the authenticated user's editable profile fields. */
+export async function updateMyProfile(userId, input) {
+  if (!userId) {
+    throw new AppError("Authentication required", 401);
+  }
+
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new AppError("Provide fullName or phone to update", 400);
+  }
+
+  const customerFields = ["savedAddressText", "savedLatitude", "savedLongitude"];
+  const providerFields = ["bio", "workingRadiusKm"];
+  const fields = Object.keys(input);
+  if (!fields.length) throw new AppError("Provide at least one profile field to update", 400);
+  if (fields.some((field) => !["fullName", "phone", ...customerFields, ...providerFields].includes(field))) {
+    throw new AppError("Unknown or protected profile field", 400);
+  }
+  const current = await getMyProfile(userId);
+  if (!["CUSTOMER", "PROVIDER"].includes(current.role) ||
+      (current.role !== "CUSTOMER" && fields.some((f) => customerFields.includes(f))) ||
+      (current.role !== "PROVIDER" && fields.some((f) => providerFields.includes(f)))) {
+    throw new AppError("You cannot update these profile fields", 403);
+  }
+
+  const data = {};
+  if (Object.hasOwn(input, "fullName")) {
+    if (typeof input.fullName !== "string" || input.fullName.trim().length < 2) {
+      throw new AppError("Full name must contain at least 2 characters", 400);
+    }
+    data.fullName = input.fullName.trim();
+  }
+
+  if (Object.hasOwn(input, "phone")) {
+    if (typeof input.phone !== "string" || !PHONE_REGEX.test(input.phone.trim())) {
+      throw new AppError("Phone must contain 10–15 digits with an optional leading +", 400);
+    }
+    data.phone = input.phone.trim();
+  }
+
+  const relation = {};
+  for (const [field, max] of [["savedAddressText", 1000], ["bio", 2000]]) {
+    if (!Object.hasOwn(input, field)) continue;
+    const value = input[field];
+    if (value !== null && (typeof value !== "string" || !value.trim() || value.trim().length > max)) {
+      throw new AppError(`${field} must be null or a nonempty string up to ${max} characters`, 400);
+    }
+    relation[field] = value === null ? null : value.trim();
+  }
+  const hasLat = Object.hasOwn(input, "savedLatitude");
+  const hasLng = Object.hasOwn(input, "savedLongitude");
+  if (hasLat !== hasLng) throw new AppError("Supply savedLatitude and savedLongitude together", 400);
+  if (hasLat) {
+    const lat = input.savedLatitude, lng = input.savedLongitude;
+    if (!(lat === null && lng === null) &&
+        !(typeof lat === "number" && Number.isFinite(lat) && Math.abs(lat) <= 90 &&
+          typeof lng === "number" && Number.isFinite(lng) && Math.abs(lng) <= 180)) {
+      throw new AppError("Coordinates must be valid numbers or both null", 400);
+    }
+    relation.savedLatitude = lat;
+    relation.savedLongitude = lng;
+  }
+  if (Object.hasOwn(input, "workingRadiusKm")) {
+    if (!Number.isInteger(input.workingRadiusKm) || input.workingRadiusKm < 1 || input.workingRadiusKm > 100) {
+      throw new AppError("Working radius must be an integer from 1 to 100 kilometers", 400);
+    }
+    relation.workingRadiusKm = input.workingRadiusKm;
+  }
+  if (Object.keys(relation).length) {
+    data[current.role === "CUSTOMER" ? "customerProfile" : "providerProfile"] = {
+      upsert: { create: relation, update: relation },
+    };
+  }
+
+  try {
+    return await prisma.user.update({
+      where: { id: userId },
+      data,
+      select: publicProfileFields,
+    });
+  } catch (error) {
+    if (error.code === "P2002") {
+      throw new AppError("This phone number is already registered", 409);
+    }
+    if (error.code === "P2025") {
+      throw new AppError("User not found", 404);
+    }
+    throw error;
+  }
+}
+
+
+export const MAX_PROFILE_PHOTO_BYTES = 5 * 1024 * 1024;
+
+// Only URLs generated by this feature, in this cloud and user's namespace,
+// can identify an asset for deletion. Legacy/unrecognized URLs are left alone.
+function ownedPhotoId(url, userId) {
+  if (typeof url !== "string") return null;
+  const prefix = `https://res.cloudinary.com/${cloudinary.config().cloud_name}/image/upload/f_auto,q_auto/`;
+  if (!url.startsWith(prefix)) return null;
+  const id = url.slice(prefix.length).split("?")[0];
+  const folder = `fixly/profile-photos/${encodeURIComponent(userId)}/`;
+  return id.startsWith(folder) && /^[0-9a-f-]{36}$/.test(id.slice(folder.length)) ? id : null;
+}
+
+async function cleanupPhoto(publicId) {
+  if (!publicId) return;
+  try {
+    const result = await cloudinary.uploader.destroy(publicId, { resource_type: "image", invalidate: true });
+    if (!["ok", "not found"].includes(result?.result)) throw new Error("Deletion not confirmed");
+  } catch (error) {
+    logProfilePhotoFailure("cloudinary.destroy", error);
+    // No photo cleanup table exists. Keep the DB reference consistent and log
+    // only a server-generated asset ID so operators can retry safely.
+    console.error("Profile photo cleanup requires retry", { publicId });
+  }
+}
+
+export async function changeMyProfilePhoto(userId, file, remove = false) {
+  const current = await getMyProfile(userId);
+  if (!["CUSTOMER", "PROVIDER"].includes(current.role)) throw new AppError("Profile photo editing is not allowed", 403);
+  let publicId = null;
+  let url = null;
+  if (!remove) {
+    if (!file?.buffer?.length) throw new AppError("A photo file is required", 400);
+    if (file.buffer.length > MAX_PROFILE_PHOTO_BYTES) throw new AppError("Photo must not exceed 5 MiB", 413);
+    try {
+      const image = sharp(file.buffer, { limitInputPixels: 25000000, animated: true });
+      const metadata = await image.metadata();
+      if (!["jpeg", "png", "webp"].includes(metadata.format) || (metadata.pages || 1) !== 1) throw new Error("Unsupported image");
+      // Decode all pixels to reject corrupt content; upload the original bytes.
+      await image.stats();
+    } catch {
+      throw new AppError("Photo must be a valid, static JPEG, PNG, or WebP image", 400);
+    }
+    const config = cloudinary.config();
+    const missingSettings = ["cloud_name", "api_key", "api_secret"].filter(
+      (key) => typeof config[key] !== "string" || !config[key].trim()
+    );
+    if (missingSettings.length) {
+      logProfilePhotoFailure("cloudinary.configuration", new Error("Missing cloud configuration"), { missingSettings });
+      throw new AppError("Profile photo uploads are temporarily unavailable", 503);
+    }
+    publicId = `fixly/profile-photos/${encodeURIComponent(userId)}/${randomUUID()}`;
+    try {
+      await new Promise((resolve, reject) => {
+        const stream = cloudinary.uploader.upload_stream({ public_id: publicId, resource_type: "image", overwrite: false },
+          (error, result) => error ? reject(error) : result?.public_id === publicId ? resolve(result) : reject(new Error("Invalid upload result")));
+        stream.on("error", reject);
+        stream.end(file.buffer);
+      });
+    } catch (error) {
+      logProfilePhotoFailure("cloudinary.upload", error);
+      // Ambiguous upload outcomes may have created an asset; only this fresh,
+      // server-generated ID is eligible for compensating deletion.
+      await cleanupPhoto(publicId);
+      throw new AppError("Unable to upload profile photo", 502);
+    }
+    try {
+      url = cloudinary.url(publicId, { secure: true, force_version: false, url_analytics: false, transformation: [{ fetch_format: "auto", quality: "auto" }] });
+    } catch (error) {
+      logProfilePhotoFailure("cloudinary.delivery_url", error);
+      await cleanupPhoto(publicId);
+      throw new AppError("Unable to prepare profile photo", 502);
+    }
+  }
+  let profile;
+  try {
+    // Compare-and-set avoids overwriting a concurrent photo change.
+    profile = await prisma.user.update({
+      where: { id: userId, profilePhotoUrl: current.profilePhotoUrl },
+      data: { profilePhotoUrl: url },
+      select: publicProfileFields,
+    });
+  } catch (error) {
+    logProfilePhotoFailure("database.photo_update", error);
+    // A network error can occur after the database committed. Re-read before
+    // deleting the new asset so a successful write cannot lose its image.
+    let latest;
+    try {
+      latest = await getMyProfile(userId);
+    } catch (readError) {
+      logProfilePhotoFailure("database.photo_reconciliation", readError);
+      if (readError instanceof AppError && readError.status === 404) {
+        await cleanupPhoto(publicId);
+        throw readError;
+      }
+      if (publicId) console.error("Profile photo reconciliation required", { publicId });
+      throw error;
+    }
+    if (error.code !== "P2025" && latest.profilePhotoUrl === url) {
+      profile = latest;
+    } else {
+      await cleanupPhoto(publicId);
+      if (error.code === "P2025") throw new AppError("Profile photo changed; please retry", 409);
+      throw error;
+    }
+  }
+  await cleanupPhoto(ownedPhotoId(current.profilePhotoUrl, userId));
+  return profile;
+}

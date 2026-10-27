@@ -5,6 +5,7 @@ import cookieParser from "cookie-parser";
 import { Server } from "socket.io";
 import uploadRoutes from "./routes/uploadRoutes.js";
 import authRoutes from "./routes/authRoutes.js";
+import profileRoutes from "./routes/profileRoutes.js";
 import { socketAuth } from "./middleware/socketAuth.js";
 import conversationRoutes from "./routes/conversationRoutes.js";
 import { getAccessibleConversation } from "./services/conversationService.js";
@@ -21,8 +22,10 @@ app.use(cookieParser());
 
 app.use("/api/upload", uploadRoutes);
 app.use("/api/auth", authRoutes);
+app.use("/api/profile", profileRoutes);
 app.use("/api/conversations", conversationRoutes);
 app.use("/api/repair-requests", repairRequestRoutes);
+
 
 const PORT = process.env.PORT || 5000;
 
