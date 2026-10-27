@@ -60,7 +60,7 @@ export default function CustomerDashboardPage() {
               <div className="mt-5">
                 <button
                   type="button"
-                  onClick={() => navigate(ROUTES.requests)}
+                  onClick={() => navigate(ROUTES.createRepairRequest)}
                   className="rounded-xl bg-brand px-6 py-3 text-base font-semibold text-white shadow-xs hover:bg-[#1648a0] transition-colors cursor-pointer"
                 >
                   Get a Service
@@ -91,7 +91,7 @@ export default function CustomerDashboardPage() {
               {filteredServices.map((service) => (
                 <div
                   key={service.id}
-                  onClick={() => navigate(ROUTES.requests)}
+                  onClick={() => navigate(ROUTES.createRepairRequest)}
                   className="group flex flex-col items-center justify-center rounded-xl border border-line bg-white p-5 text-center shadow-2xs hover:border-brand hover:shadow-xs transition-all cursor-pointer"
                 >
                   <span className="text-3xl mb-2 group-hover:scale-110 transition-transform">
@@ -185,7 +185,7 @@ export default function CustomerDashboardPage() {
             </p>
             <div className="mt-3">
               <Link
-                to={ROUTES.requests}
+                to={ROUTES.createRepairRequest}
                 className="text-xs font-bold text-brand hover:underline"
               >
                 Schedule AC checkup →
