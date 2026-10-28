@@ -1,5 +1,8 @@
 
 import {
+  getMyRepairRequestOffers,
+  listMyRepairRequests,
+  getMyRepairRequest,
   createRepairRequestDraft,
   getServiceCategories,
   submitRepairRequest,
@@ -14,7 +17,9 @@ function handleError(res, error) {
     });
   }
 
-  console.error("Repair request controller error:", error);
+  console.error("Repair request controller error", {
+    code: /^P[0-9]{4}$/.test(error?.code) ? error.code : undefined,
+  });
 
   return res.status(500).json({
     message: "Something went wrong. Please try again.",
@@ -100,6 +105,37 @@ export async function getServiceCategoriesController(req, res) {
     const categories = await getServiceCategories();
 
     return res.status(200).json({ categories });
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+
+export async function listMyRepairRequestsController(req, res) {
+  try {
+    return res.status(200).json(await listMyRepairRequests({
+      userId: req.user.id, query: req.query,
+    }));
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+
+export async function getMyRepairRequestController(req, res) {
+  try {
+    return res.status(200).json(await getMyRepairRequest({
+      userId: req.user.id, requestId: req.params.requestId, query: req.query,
+    }));
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+
+
+export async function getMyRepairRequestOffersController(req, res) {
+  try {
+    return res.status(200).json(await getMyRepairRequestOffers({
+      userId: req.user.id, requestId: req.params.requestId, query: req.query,
+    }));
   } catch (error) {
     return handleError(res, error);
   }

@@ -532,3 +532,264 @@ export async function getServiceCategories() {
     orderBy: { name: "asc" },
   });
 }
+
+// Public read projections deliberately exclude ownership and cleanup internals.
+const REQUEST_STATUSES = new Set([
+  "DRAFT", "OPEN", "BIDDING_CLOSED", "CONFIRMED",
+  "IN_PROGRESS", "COMPLETED", "CANCELLED", "EXPIRED",
+]);
+const publicRequestSelect = {
+  id: true, categoryId: true, description: true,
+  isComplexJob: true, isEmergency: true, emergencyType: true,
+  status: true, serviceArea: true, detailedAddress: true,
+  latitude: true, longitude: true, createdAt: true, submittedAt: true,
+  biddingDurationMinutes: true, biddingDeadline: true,
+  category: { select: { id: true, name: true, description: true } },
+  _count: { select: { bids: { where: { status: { not: "WITHDRAWN" } } } } },
+};
+const availableMediaWhere = { cleanupStatus: "NOT_REQUIRED" };
+
+function publicRequest(row, includeMedia = false, ratingAggregates) {
+  const { _count, media, job, bids, ...request } = row;
+  const photoCount = media.filter(item => item.mediaType === "PHOTO").length;
+  const videoCount = media.filter(item => item.mediaType === "VIDEO").length;
+  return {
+    ...request,
+    bidCount: _count.bids,
+    mediaCount: media.length,
+    photoCount,
+    videoCount,
+    ...(includeMedia ? { media } : {}),
+    ...(ratingAggregates ? { completedJob: completedJobProfile({ id: request.id, job, bids }, ratingAggregates.aggregates, ratingAggregates.userId) } : {}),
+  };
+}
+
+function completedHistory(query) {
+  if (query.history === undefined) return false;
+  if (query.history !== "completed") throw new AppError("history must be completed", 400);
+  return true;
+}
+
+function historyEligibility(userId) {
+  return {
+    status: "COMPLETED",
+    job: { is: { customerId: userId, status: "COMPLETED", completedAt: { not: null } } },
+  };
+}
+
+const completedJobSelect = {
+  id: true, completedAt: true,
+  provider: { select: {
+    userId: true, isVerified: true, completedJobsCount: true,
+    user: { select: { fullName: true, profilePhotoUrl: true } },
+  } },
+  acceptedBid: { select: { price: true, requestId: true, providerId: true } },
+  payment: { select: { amount: true, method: true, walletProvider: true, status: true, paidAt: true } },
+  rating: { select: { customerId: true, providerId: true, stars: true, writtenReview: true, createdAt: true } },
+  warranty: { select: { issuedAt: true, expiresAt: true, status: true } },
+};
+const historyProjection = {
+  job: { select: completedJobSelect },
+  bids: {
+    where: { status: { in: ["PENDING", "REJECTED"] } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { price: true },
+  },
+};
+
+async function providerRatingAggregates(client, ids) {
+  const providerIds = [...new Set(ids)];
+  if (!providerIds.length) return new Map();
+  const aggregates = await client.rating.groupBy({
+    by: ["providerId"], where: { providerId: { in: providerIds } },
+    _avg: { stars: true }, _count: { _all: true },
+  });
+  return new Map(aggregates.map(row => [row.providerId, { average: row._avg.stars, count: row._count._all }]));
+}
+
+function completedJobProfile(row, aggregates, userId) {
+  const job = row.job;
+  const providerId = job.provider.userId;
+  const aggregate = aggregates.get(providerId);
+  const payment = job.payment;
+  const rating = job.rating;
+  return {
+    id: job.id,
+    completedAt: job.completedAt,
+    provider: {
+      fullName: job.provider.user.fullName,
+      profilePhotoUrl: job.provider.user.profilePhotoUrl,
+      isVerified: job.provider.isVerified,
+      completedJobsCount: job.provider.completedJobsCount,
+      ratingAverage: aggregate?.average ?? null,
+      ratingCount: aggregate?.count ?? 0,
+    },
+    acceptedBidPrice: job.acceptedBid.requestId === row.id && job.acceptedBid.providerId === providerId
+      ? job.acceptedBid.price.toString() : null,
+    payment: payment ? { amount: payment.amount.toString(), method: payment.method, walletProvider: payment.walletProvider, status: payment.status, paidAt: payment.paidAt } : null,
+    customerRating: rating && rating.customerId === userId && rating.providerId === providerId
+      ? { stars: rating.stars, writtenReview: rating.writtenReview, createdAt: rating.createdAt } : null,
+    warranty: job.warranty ? { issuedAt: job.warranty.issuedAt, expiresAt: job.warranty.expiresAt, status: job.warranty.status } : null,
+    otherBidPrices: row.bids.map(bid => bid.price.toString()),
+  };
+}
+
+function positiveInteger(value, fallback, maximum, name) {
+  if (value === undefined) return fallback;
+  if (typeof value !== "string" || !/^[1-9][0-9]*$/.test(value)) {
+    throw new AppError(`${name} must be a positive integer`, 400);
+  }
+  const number = Number(value);
+  if (!Number.isSafeInteger(number) || number > maximum) {
+    throw new AppError(`${name} must not exceed ${maximum}`, 400);
+  }
+  return number;
+}
+
+export async function listMyRepairRequests({ userId, query = {} }) {
+  if (!userId) throw new AppError("Authentication required", 401);
+  if (Object.keys(query).some(key => !["page", "limit", "status", "history"].includes(key))) {
+    throw new AppError("Unsupported request query parameter", 400);
+  }
+  const page = positiveInteger(query.page, 1, 1000000, "page");
+  const limit = positiveInteger(query.limit, 20, 100, "limit");
+  if (query.status !== undefined && !REQUEST_STATUSES.has(query.status)) {
+    throw new AppError("Invalid request status", 400);
+  }
+  const history = completedHistory(query);
+  if (history && query.status !== undefined && query.status !== "COMPLETED") {
+    throw new AppError("Completed history requires status COMPLETED when supplied", 400);
+  }
+  const where = { customerId: userId, ...(query.status ? { status: query.status } : {}), ...(history ? historyEligibility(userId) : {}) };
+  // Keep the rows and pagination total consistent during concurrent submissions.
+  return prisma.$transaction(async tx => {
+    const total = await tx.repairRequest.count({ where });
+    const rows = await tx.repairRequest.findMany({
+      where,
+      orderBy: history ? [{ job: { completedAt: "desc" } }, { id: "desc" }] : [{ createdAt: "desc" }, { id: "desc" }],
+      skip: (page - 1) * limit,
+      take: limit,
+      select: {
+        ...publicRequestSelect,
+        ...(history ? historyProjection : {}),
+        media: { where: availableMediaWhere, select: { mediaType: true } },
+      },
+    });
+    const ratings = history ? { aggregates: await providerRatingAggregates(tx, rows.map(row => row.job.provider.userId)), userId } : undefined;
+    return {
+      requests: rows.map(row => publicRequest(row, false, ratings)),
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    };
+  }, { isolationLevel: "RepeatableRead" });
+}
+
+export async function getMyRepairRequest({ userId, requestId, query = {} }) {
+  if (!userId) throw new AppError("Authentication required", 401);
+  if (typeof requestId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId)) {
+    throw new AppError("Invalid repair request ID", 400);
+  }
+  const history = completedHistory(query);
+  const read = async client => {
+    const row = await client.repairRequest.findFirst({
+      where: { id: requestId, customerId: userId, ...(history ? historyEligibility(userId) : {}) },
+      select: {
+        ...publicRequestSelect,
+        ...(history ? historyProjection : {}),
+        media: {
+          where: availableMediaWhere,
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          select: { id: true, mediaType: true, fileUrl: true, stage: true, createdAt: true },
+        },
+      },
+    });
+    if (!row) throw new AppError("Repair request not found", 404);
+    const ratings = history ? { aggregates: await providerRatingAggregates(client, [row.job.provider.userId]), userId } : undefined;
+    return { request: publicRequest(row, true, ratings) };
+  };
+  return history ? prisma.$transaction(read, { isolationLevel: "RepeatableRead" }) : read(prisma);
+}
+
+
+const VISIBLE_OFFER_STATUSES = ["PENDING", "ACCEPTED", "REJECTED"];
+const OFFER_ORDER = {
+  newest: [{ createdAt: "desc" }, { id: "desc" }],
+  priceAsc: [{ price: "asc" }, { createdAt: "desc" }, { id: "desc" }],
+  etaAsc: [{ etaMinutes: "asc" }, { createdAt: "desc" }, { id: "desc" }],
+};
+const publicOfferSelect = {
+  id: true, status: true, price: true, etaMinutes: true, note: true, createdAt: true,
+  provider: { select: {
+    userId: true, isVerified: true, completedJobsCount: true,
+    user: { select: { fullName: true, profilePhotoUrl: true } },
+    skills: {
+      where: { verificationStatus: "APPROVED" },
+      orderBy: [{ category: { name: "asc" } }, { id: "asc" }],
+      select: { category: { select: { name: true } } },
+    },
+  } },
+};
+
+/** Read recorded offers only. This function never determines hiring eligibility. */
+export async function getMyRepairRequestOffers({ userId, requestId, query = {} }) {
+  if (!userId) throw new AppError("Authentication required", 401);
+  if (typeof requestId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId)) {
+    throw new AppError("Invalid repair request ID", 400);
+  }
+  if (Object.keys(query).some(key => !["page", "limit", "status", "sort"].includes(key))) {
+    throw new AppError("Unsupported offers query parameter", 400);
+  }
+  const page = positiveInteger(query.page, 1, 1000000, "page");
+  const limit = positiveInteger(query.limit, 20, 100, "limit");
+  if (query.status !== undefined && !VISIBLE_OFFER_STATUSES.includes(query.status)) {
+    throw new AppError("Invalid offer status", 400);
+  }
+  const sort = query.sort === undefined ? "newest" : query.sort;
+  if (typeof sort !== "string" || !Object.hasOwn(OFFER_ORDER, sort)) throw new AppError("Invalid offer sort", 400);
+
+  return prisma.$transaction(async tx => {
+    const asOf = new Date();
+    const request = await tx.repairRequest.findFirst({
+      where: { id: requestId, customerId: userId },
+      select: { id: true, status: true, biddingDeadline: true, job: { select: { id: true } } },
+    });
+    if (!request) throw new AppError("Repair request not found", 404);
+    const context = {
+      id: request.id, status: request.status, biddingDeadline: request.biddingDeadline,
+      biddingDeadlinePassed: request.biddingDeadline === null ? null : request.biddingDeadline.getTime() <= asOf.getTime(),
+      hasJob: request.job !== null,
+    };
+    if (request.status === "DRAFT") {
+      return { request: context, offers: [], pagination: { page, limit, total: 0, totalPages: 0 }, asOf };
+    }
+    const where = { requestId: request.id, status: query.status ?? { in: VISIBLE_OFFER_STATUSES } };
+    const total = await tx.bid.count({ where });
+    const rows = await tx.bid.findMany({
+      where, orderBy: OFFER_ORDER[sort], skip: (page - 1) * limit, take: limit,
+      select: publicOfferSelect,
+    });
+    // Required Prisma relations normally guarantee this. Never synthesize a provider
+    // or discard rows after pagination if corrupt/legacy data violates that guarantee.
+    if (rows.some(row => !row.provider || typeof row.provider.userId !== "string" ||
+        typeof row.provider.user?.fullName !== "string" || !Array.isArray(row.provider.skills) ||
+        row.provider.skills.some(skill => typeof skill.category?.name !== "string"))) {
+      throw new AppError("Offers are temporarily unavailable. Please try again.", 500);
+    }
+    const ratings = await providerRatingAggregates(tx, rows.map(row => row.provider.userId));
+    const offers = rows.map(row => ({
+      id: row.id, status: row.status, price: row.price.toString(), etaMinutes: row.etaMinutes,
+      note: row.note, createdAt: row.createdAt,
+      provider: {
+        id: row.provider.userId,
+        fullName: row.provider.user.fullName,
+        profilePhotoUrl: row.provider.user.profilePhotoUrl,
+        isVerified: row.provider.isVerified,
+        completedJobsCount: row.provider.completedJobsCount,
+        rating: ratings.get(row.provider.userId) ?? { average: null, count: 0 },
+        verifiedSkills: row.provider.skills.map(skill => skill.category.name),
+      },
+    }));
+    return { request: context, offers, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }, asOf };
+  }, { isolationLevel: "RepeatableRead" });
+}

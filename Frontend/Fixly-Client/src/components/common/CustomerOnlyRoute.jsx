@@ -1,7 +1,9 @@
 
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
-import { useSelector } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import {
+  restoreSession,
+  selectSessionError,
   selectAuthInitialized,
   selectCurrentUser,
   selectIsAuthenticated,
@@ -9,6 +11,8 @@ import {
 import { ROUTES } from '../../utils/routes.js';
 
 export default function CustomerOnlyRoute() {
+  const dispatch = useDispatch();
+  const sessionError = useSelector(selectSessionError);
   const authInitialized = useSelector(selectAuthInitialized);
   const user = useSelector(selectCurrentUser);
   const isAuthenticated = useSelector(selectIsAuthenticated);
@@ -19,6 +23,21 @@ export default function CustomerOnlyRoute() {
       <p className="py-12 text-center text-muted">
         Checking your account...
       </p>
+    );
+  }
+
+  if (sessionError) {
+    return (
+      <div className="py-12 text-center text-muted" role="alert">
+        <p>{sessionError}</p>
+        <button
+          type="button"
+          className="mt-3 font-semibold text-brand hover:underline"
+          onClick={() => dispatch(restoreSession())}
+        >
+          Try again
+        </button>
+      </div>
     );
   }
 

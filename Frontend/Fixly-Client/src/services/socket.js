@@ -1,19 +1,10 @@
+import { io } from 'socket.io-client';
+import api from '../api/axiosInstance.js';
 
-import { io } from "socket.io-client";
-
-const SOCKET_URL = "http://localhost:5000";
-
-const socket = io(SOCKET_URL, {
+// HTTP and Socket.IO share the configured backend origin and cookie authority.
+const socket = io(new URL(api.defaults.baseURL, globalThis.location?.origin).origin, {
   withCredentials: true,
   autoConnect: false,
-});
-
-socket.on("connect", () => {
-  console.log("Socket connected successfully:", socket.id);
-});
-
-socket.on("connect_error", (error) => {
-  console.error("Socket connection rejected:", error.message);
 });
 
 export default socket;

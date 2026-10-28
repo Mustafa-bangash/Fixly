@@ -1,105 +1,92 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import { restoreSession, selectCurrentUser } from '../../store/authSlice.js';
+import { getMyRepairRequest } from '../../api/repairRequestApi.js';
+import { ACTIVE_REQUEST_STATUSES, CLOSED_REQUEST_STATUSES, loadAllMyRepairRequestOffers, offerPresentation, offersError, loadAllMyRepairRequests, requestError, requestPresentation, validRequest } from '../../utils/customerRequests.js';
+import { Link, useLocation } from 'react-router-dom';
 import { ROUTES } from '../../utils/routes.js';
 
-// Realistic provider bid data matching the Fixly prototype
-const INITIAL_PROVIDERS = [
-  {
-    id: 'p1',
-    name: 'Usman Tariq',
-    rating: 4.8,
-    reviewsCount: 96,
-    skills: ['AC repair', 'Gas refilling', 'AC installation'],
-    reliability: 'Usually arrives at the agreed time.',
-    reviews: [
-      { name: 'Sara K.', stars: 5, date: '2 months ago', service: 'AC not cooling', text: 'Fixed the cooling problem the same day and explained everything clearly.' },
-      { name: 'Hamza R.', stars: 5, date: '4 months ago', service: 'AC gas refilling', text: 'On time and polite.' },
-      { name: 'Ayesha M.', stars: 4, date: '6 months ago', service: 'AC installation', text: 'Good work, a little late.' },
-      { name: 'Imran S.', stars: 5, date: '7 months ago', service: 'AC servicing', text: 'Clean work and a fair price.' },
-      { name: 'Farah N.', stars: 5, date: '9 months ago', service: 'AC not cooling', text: 'Very professional.' },
-      { name: 'Zain A.', stars: 4, date: '10 months ago', service: 'AC leaking water', text: 'Solved the leak quickly.' }
-    ],
-    workHistory: ['AC not cooling', 'AC gas refilling', 'AC installation'],
-    trade: 'AC Technician',
-    verifiedService: 'AC repair',
-    jobsCompleted: 132,
-    price: 3500,
-    distance: 'About 3 km away',
-    timeSlot: 'Tomorrow, 10:00 AM',
-    hoursAhead: 20,
-    warrantyDays: 30,
-    workSummary: 'Cooling checked, filters cleaned and gas topped up.',
-    message: 'I can fix this. Please keep the AC off until I arrive.'
-  },
-  {
-    id: 'p2',
-    name: 'Bilal Ahmed',
-    rating: 4.6,
-    reviewsCount: 61,
-    skills: ['AC repair', 'Compressor repair'],
-    reliability: 'Usually calls before arriving.',
-    reviews: [
-      { name: 'Omar F.', stars: 5, date: '1 month ago', service: 'AC not cooling', text: 'Found the fault quickly.' },
-      { name: 'Mehwish T.', stars: 4, date: '3 months ago', service: 'Compressor repair', text: 'Fair price and neat work.' },
-      { name: 'Adeel H.', stars: 4, date: '5 months ago', service: 'AC repair', text: 'Good communication.' }
-    ],
-    workHistory: ['AC not cooling', 'Compressor repair'],
-    trade: 'AC Technician',
-    verifiedService: 'AC repair',
-    jobsCompleted: 87,
-    price: 3000,
-    distance: 'About 5 km away',
-    timeSlot: 'Tomorrow, 12:00 PM',
-    hoursAhead: 22,
-    warrantyDays: 14,
-    siteVisitFee: 500,
-    hasSiteVisit: true,
-    siteVisitAccepted: null, // null | 'accepted' | 'declined'
-    workSummary: 'Compressor checked and capacitor replaced.',
-    message: 'I need to see the problem before giving the final price.'
-  },
-  {
-    id: 'p3',
-    name: 'Kashif Raza',
-    rating: 4.7,
-    reviewsCount: 150,
-    skills: ['AC and cooling', 'AC servicing', 'Gas leak repair'],
-    reliability: 'Usually arrives on time.',
-    reviews: [
-      { name: 'Nida S.', stars: 5, date: '3 weeks ago', service: 'AC servicing', text: 'Very professional. The AC works well now.' },
-      { name: 'Bilquis A.', stars: 5, date: '2 months ago', service: 'Gas leak repair', text: 'Cleaned everything after the work.' },
-      { name: 'Tariq M.', stars: 4, date: '5 months ago', service: 'AC not cooling', text: 'Good service.' },
-      { name: 'Rabia Z.', stars: 5, date: '6 months ago', service: 'AC servicing', text: 'Polite and punctual.' },
-      { name: 'Saad I.', stars: 4, date: '8 months ago', service: 'AC repair', text: 'Did the job properly.' }
-    ],
-    workHistory: ['AC servicing', 'Gas leak repair', 'AC not cooling'],
-    trade: 'AC and Cooling Specialist',
-    verifiedService: 'AC and cooling',
-    jobsCompleted: 204,
-    price: 4200,
-    distance: 'About 2 km away',
-    timeSlot: 'Today, 6:00 PM',
-    hoursAhead: 8,
-    warrantyDays: 30,
-    workSummary: 'Full service and gas leak repair.',
-    message: 'Available today evening. All tools and R-22 gas cylinder available.'
-  }
-];
-
 export default function CustomerRequestsPage() {
-  const navigate = useNavigate();
+  const location = useLocation();
+  const initialRequestId = typeof location.state?.requestId === 'string' && location.state.requestId
+    ? location.state.requestId : null;
+  const user = useSelector(selectCurrentUser);
+  const dispatch = useDispatch();
+  const [list, setList] = useState({ ownerId: null, requests: [], loading: true, error: '' });
+  const [listAttempt, setListAttempt] = useState(0);
+  const [selectedId, setSelectedId] = useState(initialRequestId);
+  const [detailAttempt, setDetailAttempt] = useState(0);
+  const [detail, setDetail] = useState({ ownerId: null, id: null, request: null, loading: true, error: '' });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    if (!user?.id) return () => controller.abort();
+    loadAllMyRepairRequests(controller.signal).then(requests => {
+      if (!controller.signal.aborted) setList({ ownerId: user.id, attempt: listAttempt, requests, loading: false, error: '' });
+    }).catch(error => {
+      if (controller.signal.aborted) return;
+      setList({ ownerId: user.id, attempt: listAttempt, requests: [], loading: false, error: requestError(error) });
+      if (error.response?.status === 401) dispatch(restoreSession());
+    });
+    return () => controller.abort();
+  }, [user?.id, listAttempt, dispatch]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    if (!selectedId || !user?.id) return () => controller.abort();
+    getMyRepairRequest(selectedId, controller.signal).then(result => {
+      if (!validRequest(result?.request) || result.request.id !== selectedId || !Array.isArray(result.request.media) || !result.request.media.every(media => media && typeof media.id === 'string' && ['PHOTO', 'VIDEO'].includes(media.mediaType) && typeof media.fileUrl === 'string')) throw new Error('Invalid request details');
+      if (!controller.signal.aborted) setDetail({ ownerId: user.id, id: selectedId, attempt: detailAttempt, request: result.request, loading: false, error: '' });
+    }).catch(error => {
+      if (controller.signal.aborted) return;
+      setDetail({ ownerId: user.id, id: selectedId, attempt: detailAttempt, request: null, loading: false, error: requestError(error, true) });
+      if (error.response?.status === 401) dispatch(restoreSession());
+    });
+    return () => controller.abort();
+  }, [user?.id, selectedId, detailAttempt, dispatch]);
+
+  const listLoading = list.loading || list.ownerId !== user?.id || list.attempt !== listAttempt;
+  const listError = !listLoading ? list.error : '';
+  const detailMatches = detail.ownerId === user?.id && detail.id === selectedId && detail.attempt === detailAttempt;
+  const detailError = detailMatches ? detail.error : '';
+  const requests = !listLoading ? list.requests : [];
+  const activeRequests = requests.filter(request => ACTIVE_REQUEST_STATUSES.includes(request.status));
+  const closedRequests = requests.filter(request => CLOSED_REQUEST_STATUSES.includes(request.status));
+  const currentRequest = detailMatches ? requestPresentation(detail.request) : null;
+  const unsupportedAction = () => window.alert('This action is not available yet. No changes have been made.');
 
   // Navigation / View states matching prototype: 'list' | 'offers' | 'offer_detail' | 'job_tracking' | 'payment' | 'rating' | 'thank_you'
-  const [currentView, setCurrentView] = useState('list');
-  const [activeTab, setActiveTab] = useState('active'); // 'active' or 'completed'
+  const [currentView, setCurrentView] = useState(initialRequestId ? 'offers' : 'list');
+  const [activeTab, setActiveTab] = useState('active');
+  const visibleRequests = activeTab === 'active' ? activeRequests : closedRequests; // 'active' or 'completed'
   
   // Selected request & provider state
-  const [providers, setProviders] = useState(INITIAL_PROVIDERS);
-  const [selectedProvider, setSelectedProvider] = useState(null);
+  const [offersAttempt, setOffersAttempt] = useState(0);
+  const [offersState, setOffersState] = useState(null);
+  const [selectedOffer, setSelectedOffer] = useState(null);
+  const offersOpen = currentView === 'offers' || currentView === 'offer_detail';
+  useEffect(() => {
+    const controller = new AbortController();
+    if (!offersOpen || !selectedId || !user?.id) return () => controller.abort();
+    loadAllMyRepairRequestOffers(selectedId, controller.signal).then(offers => {
+      if (!controller.signal.aborted) setOffersState({ ownerId: user.id, requestId: selectedId, attempt: offersAttempt, offers, error: '' });
+    }).catch(error => {
+      if (controller.signal.aborted) return;
+      setOffersState({ ownerId: user.id, requestId: selectedId, attempt: offersAttempt, offers: [], error: offersError(error) });
+      if (error.response?.status === 401) dispatch(restoreSession());
+    });
+    return () => { controller.abort(); setOffersState(null); setSelectedOffer(null); };
+  }, [offersOpen, selectedId, user?.id, offersAttempt, dispatch]);
+  const offersMatch = Boolean(user?.id && offersState?.ownerId === user.id && offersState.requestId === selectedId && offersState.attempt === offersAttempt);
+  const offersLoading = !offersMatch;
+  const offersFailure = offersMatch ? offersState.error : '';
+  const providers = offersMatch ? offersState.offers.map(offerPresentation) : [];
+  const selectedProvider = selectedOffer?.ownerId === user?.id && selectedOffer?.requestId === selectedId
+    ? providers.find(provider => provider.id === selectedOffer.id) : null;
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [showProblemModal, setShowProblemModal] = useState(false);
-  const [reportFlagged, setReportFlagged] = useState(false);
+  const reportFlagged = false;
 
   // Active Job tracking stage (0 to 4)
   // 0: Provider confirmed
@@ -107,77 +94,24 @@ export default function CustomerRequestsPage() {
   // 2: Provider arrived (Identity check)
   // 3: Work in progress
   // 4: Work completed
-  const [jobStage, setJobStage] = useState(0);
+  const jobStage = 0;
 
   // Payment states
-  const [paymentAmount, setPaymentAmount] = useState(3500);
+  const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('JazzCash');
-  const [isPaid, setIsPaid] = useState(false);
-  const [paymentConfirmed, setPaymentConfirmed] = useState(false);
+  const isPaid = false;
 
   // Rating states
   const [userRating, setUserRating] = useState(5);
   const [userComment, setUserComment] = useState('');
 
-  // Sample Request Data
-  const currentRequest = {
-    id: 'FX-2188',
-    service: 'AC Repair & Gas Refilling',
-    problem: 'AC running but not cooling properly',
-    area: 'Satellite Town, Rawalpindi',
-    status: 'Waiting for prices',
-    offersCount: providers.length,
-    time: 'Posted 2 hours ago',
-    urgent: false,
-    biddingClosesIn: '1 hour 45 min',
-    pricesUntil: 'Today, 6:30 PM',
-    photosCount: 2,
-    preferredSchedule: 'Today, Afternoon'
-  };
+  // Ranking badges stay hidden: historical offers are not a hiring comparison set.
+  const getProviderBadges = () => [];
 
-  // Badges calculation from prototype: Lowest price, Earliest, Top rated
-  const minPrice = Math.min(...providers.map(p => p.price));
-  const minHours = Math.min(...providers.map(p => p.hoursAhead));
-  const maxRating = Math.max(...providers.map(p => p.rating));
-
-  const getProviderBadges = (p) => {
-    const badges = [];
-    if (providers.length > 1 && p.price === minPrice) badges.push({ text: 'Lowest price', color: 'bg-emerald-50 text-emerald-700 border-emerald-200' });
-    if (providers.length > 1 && p.hoursAhead === minHours) badges.push({ text: 'Earliest', color: 'bg-blue-50 text-blue-700 border-blue-200' });
-    if (providers.length > 1 && p.rating === maxRating) badges.push({ text: 'Top rated', color: 'bg-amber-50 text-amber-700 border-amber-200' });
-    return badges;
-  };
-
-  // Handle Site Visit Response
-  const handleSiteVisit = (providerId, accepted) => {
-    setProviders(prev => prev.map(p => {
-      if (p.id === providerId) {
-        return { ...p, siteVisitAccepted: accepted ? 'accepted' : 'declined' };
-      }
-      return p;
-    }));
-  };
-
-  // Confirm Provider Choice
-  const handleConfirmProvider = () => {
-    setShowConfirmModal(false);
-    setPaymentAmount(selectedProvider.price);
-    setJobStage(0);
-    setCurrentView('job_tracking');
-  };
-
-  // Payment Confirmation
-  const handlePaySubmit = (e) => {
-    e.preventDefault();
-    setIsPaid(true);
-    setPaymentConfirmed(true);
-  };
-
-  // Rating Submission
-  const handleRatingSubmit = (e) => {
-    e.preventDefault();
-    setCurrentView('thank_you');
-  };
+  const handleSiteVisit = unsupportedAction;
+  const handleConfirmProvider = unsupportedAction;
+  const handlePaySubmit = (event) => { event.preventDefault(); unsupportedAction(); };
+  const handleRatingSubmit = (event) => { event.preventDefault(); unsupportedAction(); };
 
   return (
     <div className="mx-auto max-w-[960px] space-y-6">
@@ -211,7 +145,7 @@ export default function CustomerRequestsPage() {
                   : 'text-muted hover:text-navy'
               }`}
             >
-              Active Requests (1)
+              Active Requests ({activeRequests.length})
             </button>
             <button
               type="button"
@@ -227,12 +161,14 @@ export default function CustomerRequestsPage() {
           </div>
 
           {/* List Content */}
-          {activeTab === 'active' ? (
+          {!listLoading && !listError && visibleRequests.length > 0 ? (
             <div className="space-y-4">
-              <div className="rounded-xl border border-line bg-white p-5 sm:p-6 shadow-2xs hover:border-brand transition-all">
+              {visibleRequests.map(request => {
+                const currentRequest = requestPresentation(request);
+                return <div key={request.id} className="rounded-xl border border-line bg-white p-5 sm:p-6 shadow-2xs hover:border-brand transition-all">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-line pb-3.5">
                   <div className="flex items-center gap-2">
-                    <span className="font-bold text-navy text-sm">{currentRequest.id}</span>
+                    <span className="font-bold text-navy text-sm"></span>
                     {currentRequest.urgent && (
                       <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-danger">
                         Emergency
@@ -240,7 +176,7 @@ export default function CustomerRequestsPage() {
                     )}
                   </div>
                   <span className="rounded-full bg-brand-light px-3 py-1 text-xs font-semibold text-brand">
-                    {providers.length} Offers Received
+                    {currentRequest.status} · {currentRequest.bidCount} Bids Received
                   </span>
                 </div>
 
@@ -252,7 +188,7 @@ export default function CustomerRequestsPage() {
 
                 <div className="mt-4 pt-3.5 border-t border-line flex items-center justify-between flex-wrap gap-3">
                   <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-200">
-                    ⚡ {providers.length} Providers sent bids · Bidding closes in {currentRequest.biddingClosesIn}
+                    ⚡ {currentRequest.bidCount} bids · {currentRequest.biddingClosesIn}
                   </span>
                   <div className="flex gap-2">
                     <Link
@@ -263,18 +199,20 @@ export default function CustomerRequestsPage() {
                     </Link>
                     <button
                       type="button"
-                      onClick={() => setCurrentView('offers')}
+                      onClick={() => { setSelectedId(request.id); setDetailAttempt(value => value + 1); setOffersAttempt(value => value + 1); setCurrentView('offers'); }}
                       className="rounded-lg bg-brand px-5 py-2 text-xs font-bold text-white hover:bg-[#1648a0] transition-colors cursor-pointer shadow-2xs"
                     >
-                      Compare Offers ({providers.length}) →
+                      Compare Offers ({currentRequest.bidCount}) →
                     </button>
                   </div>
                 </div>
-              </div>
+              </div>;
+              })}
             </div>
           ) : (
-            <div className="rounded-xl border border-line bg-white p-8 text-center text-sm text-muted">
-              <p>No closed requests in this session.</p>
+            <div className="rounded-xl border border-line bg-white p-8 text-center text-sm text-muted" role={listError ? 'alert' : 'status'}>
+              <p>{listLoading ? 'Loading requests...' : listError || (activeTab === 'active' ? 'No active requests.' : 'No completed or closed requests.')}</p>
+              {listError && <button type="button" className="mt-2 inline-block font-semibold text-brand hover:underline" onClick={() => setListAttempt(value => value + 1)}>Try again</button>}
               <Link to={ROUTES.history} className="mt-2 inline-block font-semibold text-brand hover:underline">
                 View Past Completed Jobs in Repair History →
               </Link>
@@ -283,10 +221,18 @@ export default function CustomerRequestsPage() {
         </>
       )}
 
+      {currentView === 'offers' && !currentRequest && (
+        <div className="rounded-xl border border-line bg-white p-8 text-center text-sm text-muted" role={detailError ? 'alert' : 'status'}>
+          <p>{detailError || 'Loading request details...'}</p>
+          {detailError && <button type="button" className="mt-2 inline-block font-semibold text-brand hover:underline" onClick={() => setDetailAttempt(value => value + 1)}>Try again</button>}
+          <button type="button" className="mt-2 inline-block font-semibold text-brand hover:underline" onClick={() => setCurrentView('list')}>← Back to My Requests</button>
+        </div>
+      )}
+
       {/* ========================================================================= */}
       {/* VIEW 2: OFFERS COMPARISON VIEW (reqview in prototype)                     */}
       {/* ========================================================================= */}
-      {currentView === 'offers' && (
+      {currentView === 'offers' && currentRequest && (
         <div className="space-y-6">
           <div className="flex items-center gap-2">
             <button
@@ -302,11 +248,11 @@ export default function CustomerRequestsPage() {
             <div>
               <h1 className="text-2xl sm:text-3xl font-bold text-navy">Received Offers</h1>
               <p className="mt-1 text-sm text-muted">
-                {currentRequest.id} · Providers can send offers until {currentRequest.pricesUntil}
+                {currentRequest.time}
               </p>
             </div>
             <div className="text-xs font-bold text-brand bg-brand-light px-3.5 py-2 rounded-lg border border-brand/20">
-              ⏱ Bidding closes in: <span>{currentRequest.biddingClosesIn}</span>
+              ⏱ <span>{currentRequest.biddingClosesIn}</span>
             </div>
           </div>
 
@@ -329,6 +275,7 @@ export default function CustomerRequestsPage() {
                     <div className="flex gap-2 pt-1">
                       <button
                         type="button"
+                        disabled
                         onClick={() => handleSiteVisit(p.id, true)}
                         className="rounded-lg bg-navy px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#16406b] cursor-pointer"
                       >
@@ -336,6 +283,7 @@ export default function CustomerRequestsPage() {
                       </button>
                       <button
                         type="button"
+                        disabled
                         onClick={() => handleSiteVisit(p.id, false)}
                         className="rounded-lg border border-line bg-white px-3.5 py-1.5 text-xs font-semibold text-muted hover:bg-slate-50 cursor-pointer"
                       >
@@ -352,6 +300,9 @@ export default function CustomerRequestsPage() {
 
               {/* Providers Offers Cards */}
               <div className="space-y-3">
+                {offersLoading ? <p className="text-sm text-muted" role="status">Loading offers…</p> : offersFailure ? (
+                  <p className="text-sm text-muted" role="alert">{offersFailure} <button type="button" onClick={() => setOffersAttempt(value => value + 1)}>Try again</button></p>
+                ) : providers.length === 0 ? <p className="text-sm text-muted">No offers are available for this request.</p> : null}
                 {providers.map((p) => {
                   const badges = getProviderBadges(p);
                   return (
@@ -361,22 +312,22 @@ export default function CustomerRequestsPage() {
                     >
                       <div className="flex items-start gap-4">
                         <div className="flex h-13 w-13 shrink-0 items-center justify-center rounded-full bg-navy text-base font-bold text-white shadow-2xs">
-                          {p.name.charAt(0)}
+                          {p.profilePhotoUrl ? <img src={p.profilePhotoUrl} alt="" className="h-full w-full rounded-full object-cover" /> : p.name.charAt(0)}
                         </div>
                         <div>
                           <div className="flex items-center gap-2 flex-wrap">
                             <h3 className="text-base font-bold text-navy">{p.name}</h3>
-                            <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                            <span hidden={!p.isVerified} className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                               ✓ Fixly Verified
                             </span>
                             <span className="text-xs text-muted">· {p.trade}</span>
                           </div>
 
                           <div className="mt-1 flex items-center gap-3 text-xs text-muted flex-wrap">
-                            <span className="font-bold text-amber-600">★ {p.rating}</span>
+                            <span className="font-bold text-amber-600">{typeof p.rating === 'number' ? `★ ${p.rating}` : p.rating}</span>
                             <span>({p.reviewsCount} reviews)</span>
                             <span>· {p.jobsCompleted} jobs completed</span>
-                            <span>· {p.distance}</span>
+                            <span>{p.status}</span>
                           </div>
 
                           {/* Comparison Badges */}
@@ -395,12 +346,12 @@ export default function CustomerRequestsPage() {
                       <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-center border-t sm:border-t-0 border-line pt-3 sm:pt-0 shrink-0 gap-2">
                         <div className="text-left sm:text-right">
                           <span className="text-xs text-muted block">Quoted Price</span>
-                          <span className="text-lg font-black text-brand">PKR {p.price.toLocaleString()}</span>
+                          <span className="text-lg font-black text-brand">PKR {p.displayPrice}</span>
                         </div>
                         <button
                           type="button"
                           onClick={() => {
-                            setSelectedProvider(p);
+                            setSelectedOffer({ ownerId: user.id, requestId: selectedId, id: p.id });
                             setCurrentView('offer_detail');
                           }}
                           className="rounded-xl bg-brand px-5 py-2 text-xs font-bold text-white hover:bg-[#1648a0] transition-colors cursor-pointer shadow-2xs"
@@ -434,7 +385,7 @@ export default function CustomerRequestsPage() {
               <div className="space-y-3 text-xs">
                 <div>
                   <span className="text-muted block">Service:</span>
-                  <span className="font-semibold text-navy">{currentRequest.service}</span>
+                  <span className="font-semibold text-navy">{currentRequest.service} · {currentRequest.urgent ? 'Emergency' : 'Not an emergency'}</span>
                 </div>
                 <div>
                   <span className="text-muted block">Problem Description:</span>
@@ -442,7 +393,7 @@ export default function CustomerRequestsPage() {
                 </div>
                 <div>
                   <span className="text-muted block">Area:</span>
-                  <span className="font-semibold text-navy">{currentRequest.area}</span>
+                  <span className="font-semibold text-navy">{currentRequest.area}{currentRequest.detailedAddress ? ` · ${currentRequest.detailedAddress}` : ''}</span>
                 </div>
                 <div>
                   <span className="text-muted block">Preferred Schedule:</span>
@@ -450,7 +401,11 @@ export default function CustomerRequestsPage() {
                 </div>
                 <div>
                   <span className="text-muted block">Uploaded Media:</span>
-                  <span className="font-semibold text-navy">{currentRequest.photosCount} photos attached</span>
+                  <span className="font-semibold text-navy">{currentRequest.photoCount} photos · {currentRequest.videoCount} videos
+                    {currentRequest.media.map((media, index) => (
+                      <a key={media.id} className="ml-2 font-semibold text-brand hover:underline" href={/^https:\/\//i.test(media.fileUrl) ? media.fileUrl : undefined} target="_blank" rel="noopener noreferrer">{media.mediaType === 'PHOTO' ? 'Photo' : 'Video'} {index + 1}</a>
+                    ))}
+                  </span>
                 </div>
               </div>
 
@@ -466,6 +421,9 @@ export default function CustomerRequestsPage() {
       {/* ========================================================================= */}
       {/* VIEW 3: OFFER DETAIL & RELIABILITY PROFILE (offer in prototype)           */}
       {/* ========================================================================= */}
+      {currentView === 'offer_detail' && !selectedProvider && (
+        <div className="space-y-6"><p className="text-sm text-muted">{offersFailure || (offersLoading ? 'Loading offers…' : 'Offer unavailable.')}</p><button type="button" onClick={() => setCurrentView('offers')}>← Back to All Offers</button></div>
+      )}
       {currentView === 'offer_detail' && selectedProvider && (
         <div className="space-y-6">
           <div>
@@ -483,17 +441,17 @@ export default function CustomerRequestsPage() {
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-line pb-6">
               <div className="flex items-center gap-4">
                 <div className="flex h-16 w-16 items-center justify-center rounded-full bg-navy text-2xl font-bold text-white shadow-xs">
-                  {selectedProvider.name.charAt(0)}
+                  {selectedProvider.profilePhotoUrl ? <img src={selectedProvider.profilePhotoUrl} alt="" className="h-full w-full rounded-full object-cover" /> : selectedProvider.name.charAt(0)}
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
                     <h2 className="text-xl font-bold text-navy">{selectedProvider.name}</h2>
-                    <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                    <span hidden={!selectedProvider.isVerified} className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                       ✓ Fixly Verified
                     </span>
                   </div>
                   <p className="text-xs text-muted mt-0.5">
-                    {selectedProvider.trade} · ★ {selectedProvider.rating} ({selectedProvider.reviewsCount} reviews) · {selectedProvider.jobsCompleted} jobs completed
+                    {selectedProvider.trade} · {selectedProvider.status} · {typeof selectedProvider.rating === 'number' ? `★ ${selectedProvider.rating}` : selectedProvider.rating} ({selectedProvider.reviewsCount} reviews) · {selectedProvider.jobsCompleted} jobs completed
                   </p>
                 </div>
               </div>
@@ -507,7 +465,8 @@ export default function CustomerRequestsPage() {
                 </Link>
                 <button
                   type="button"
-                  onClick={() => setShowConfirmModal(true)}
+                  disabled
+                  onClick={unsupportedAction}
                   className="flex-1 sm:flex-none rounded-xl bg-brand px-6 py-2.5 text-center text-xs font-bold text-white hover:bg-[#1648a0] transition-colors cursor-pointer shadow-xs"
                 >
                   Choose This Provider
@@ -519,15 +478,15 @@ export default function CustomerRequestsPage() {
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
               <div className="rounded-xl bg-page p-3.5 border border-line">
                 <span className="text-xs text-muted block">Quoted Price</span>
-                <span className="text-lg font-black text-brand">PKR {selectedProvider.price.toLocaleString()}</span>
+                <span className="text-lg font-black text-brand">PKR {selectedProvider.displayPrice}</span>
               </div>
               <div className="rounded-xl bg-page p-3.5 border border-line">
-                <span className="text-xs text-muted block">Estimated Arrival</span>
+                <span className="text-xs text-muted block">Quoted ETA</span>
                 <span className="text-sm font-bold text-navy">{selectedProvider.timeSlot}</span>
               </div>
               <div className="rounded-xl bg-page p-3.5 border border-line col-span-2 sm:col-span-1">
                 <span className="text-xs text-muted block">Repair Warranty</span>
-                <span className="text-sm font-bold text-emerald-700">🛡️ {selectedProvider.warrantyDays} Days Coverage</span>
+                <span className="text-sm font-bold text-emerald-700">Not available</span>
               </div>
             </div>
 
@@ -555,11 +514,11 @@ export default function CustomerRequestsPage() {
                   <tbody className="divide-y divide-line text-ink">
                     <tr>
                       <td className="p-3 font-semibold text-navy">Completed Jobs</td>
-                      <td className="p-3">{selectedProvider.jobsCompleted} successful repairs</td>
+                      <td className="p-3">{selectedProvider.jobsCompleted} completed jobs</td>
                     </tr>
                     <tr>
                       <td className="p-3 font-semibold text-navy">Customer Rating</td>
-                      <td className="p-3 text-amber-600 font-bold">★ {selectedProvider.rating} average from {selectedProvider.reviewsCount} customer reviews</td>
+                      <td className="p-3 text-amber-600 font-bold">{typeof selectedProvider.rating === 'number' ? `★ ${selectedProvider.rating} average from ${selectedProvider.reviewsCount} customer reviews` : 'Not rated'}</td>
                     </tr>
                     <tr>
                       <td className="p-3 font-semibold text-navy">Punctuality</td>
@@ -567,7 +526,7 @@ export default function CustomerRequestsPage() {
                     </tr>
                     <tr>
                       <td className="p-3 font-semibold text-navy">Verified Skills</td>
-                      <td className="p-3">{selectedProvider.skills.join(', ')}</td>
+                      <td className="p-3">{selectedProvider.skills.join(', ') || 'No approved skills available'}</td>
                     </tr>
                     <tr>
                       <td className="p-3 font-semibold text-navy">Work History</td>
@@ -582,6 +541,7 @@ export default function CustomerRequestsPage() {
             <div>
               <h3 className="text-base font-bold text-navy mb-3">Recent Customer Reviews</h3>
               <div className="space-y-3">
+                <p className="text-xs text-muted">Public reviews are not available.</p>
                 {selectedProvider.reviews.map((rev, idx) => (
                   <div key={idx} className="rounded-xl border border-line p-3.5 space-y-1">
                     <div className="flex items-center justify-between text-xs">
@@ -606,10 +566,11 @@ export default function CustomerRequestsPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setShowConfirmModal(true)}
+                disabled
+                  onClick={unsupportedAction}
                 className="rounded-xl bg-brand px-6 py-2.5 text-xs font-bold text-white hover:bg-[#1648a0] transition-colors cursor-pointer shadow-xs"
               >
-                Hire {selectedProvider.name} (PKR {selectedProvider.price.toLocaleString()})
+                Hire {selectedProvider.name} (PKR {selectedProvider.displayPrice})
               </button>
             </div>
 
@@ -625,7 +586,7 @@ export default function CustomerRequestsPage() {
           <div className="flex items-center justify-between">
             <div>
               <h1 className="text-2xl sm:text-3xl font-bold text-navy">Live Job Tracking</h1>
-              <p className="mt-1 text-sm text-muted">Request #{currentRequest.id} · {currentRequest.service}</p>
+              <p className="mt-1 text-sm text-muted">{currentRequest.service}</p>
             </div>
             <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
               Active Job
@@ -666,7 +627,7 @@ export default function CustomerRequestsPage() {
                   <button
                     key={s}
                     type="button"
-                    onClick={() => setJobStage(s)}
+                    onClick={unsupportedAction}
                     className={`px-2.5 py-1 rounded text-xs font-bold cursor-pointer transition-colors ${
                       jobStage === s ? 'bg-navy text-white' : 'bg-slate-100 text-ink hover:bg-slate-200'
                     }`}
@@ -701,7 +662,7 @@ export default function CustomerRequestsPage() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => setJobStage(1)}
+                    onClick={unsupportedAction}
                     className="rounded-xl bg-brand px-5 py-2.5 text-xs font-bold text-white hover:bg-[#1648a0] cursor-pointer"
                   >
                     Simulate: Provider Leaves & Travels →
@@ -725,7 +686,7 @@ export default function CustomerRequestsPage() {
                       <path d="M60 190 L90 150 L250 150 L250 70 L330 70" fill="none" stroke="#1D5DC8" strokeWidth="4" strokeDasharray="8 6"/>
                       <circle cx="60" cy="190" r="14" fill="#0B2A4A"/>
                       <text x="60" y="195" textAnchor="middle" fontSize="12" fontFamily="Arial" fill="#fff" fontWeight="bold">
-                        {selectedProvider.name.charAt(0)}
+                        {selectedProvider.profilePhotoUrl ? <img src={selectedProvider.profilePhotoUrl} alt="" className="h-full w-full rounded-full object-cover" /> : selectedProvider.name.charAt(0)}
                       </text>
                       <path d="M330 70m-9 0a9 9 0 1 1 18 0c0 9-9 20-9 20s-9-11-9-20z" fill="#B42318"/>
                       <text x="330" y="58" textAnchor="middle" fontSize="12" fontFamily="Arial" fill="#1B2433" fontWeight="bold">
@@ -739,7 +700,7 @@ export default function CustomerRequestsPage() {
 
                   <button
                     type="button"
-                    onClick={() => setJobStage(2)}
+                    onClick={unsupportedAction}
                     className="rounded-xl bg-brand px-5 py-2.5 text-xs font-bold text-white hover:bg-[#1648a0] cursor-pointer"
                   >
                     Simulate: Provider Arrives at Door →
@@ -773,7 +734,7 @@ export default function CustomerRequestsPage() {
                     </h3>
                     <div className="flex items-center gap-4">
                       <div className="flex h-14 w-14 items-center justify-center rounded-full bg-navy text-xl font-bold text-white">
-                        {selectedProvider.name.charAt(0)}
+                        {selectedProvider.profilePhotoUrl ? <img src={selectedProvider.profilePhotoUrl} alt="" className="h-full w-full rounded-full object-cover" /> : selectedProvider.name.charAt(0)}
                       </div>
                       <div className="text-xs space-y-1">
                         <p className="text-sm font-bold text-navy">{selectedProvider.name}</p>
@@ -786,14 +747,14 @@ export default function CustomerRequestsPage() {
                   <div className="flex gap-2">
                     <button
                       type="button"
-                      onClick={() => setJobStage(3)}
+                      onClick={unsupportedAction}
                       className="rounded-xl bg-brand px-5 py-2.5 text-xs font-bold text-white hover:bg-[#1648a0] cursor-pointer"
                     >
                       ✓ Verify & Allow Work to Start
                     </button>
                     <button
                       type="button"
-                      onClick={() => setReportFlagged(true)}
+                      onClick={unsupportedAction}
                       className="rounded-xl border border-red-300 bg-white px-4 py-2.5 text-xs font-bold text-danger hover:bg-red-50 cursor-pointer"
                     >
                       Report Identity Mismatch
@@ -833,7 +794,7 @@ export default function CustomerRequestsPage() {
 
                   <button
                     type="button"
-                    onClick={() => setJobStage(4)}
+                    onClick={unsupportedAction}
                     className="rounded-xl bg-brand px-5 py-2.5 text-xs font-bold text-white hover:bg-[#1648a0] cursor-pointer"
                   >
                     Simulate: Provider Marks Completed →
@@ -862,7 +823,7 @@ export default function CustomerRequestsPage() {
                     </div>
                     <div className="flex justify-between">
                       <span className="text-muted">Final Amount:</span>
-                      <span className="font-black text-brand text-sm">PKR {selectedProvider.price.toLocaleString()}</span>
+                      <span className="font-black text-brand text-sm">PKR {selectedProvider.displayPrice}</span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-muted">Warranty Included:</span>
@@ -892,7 +853,7 @@ export default function CustomerRequestsPage() {
                   <div className="pt-2 flex flex-col sm:flex-row gap-3">
                     <button
                       type="button"
-                      onClick={() => setCurrentView('payment')}
+                      onClick={() => unsupportedAction()}
                       className="flex-1 rounded-xl bg-brand py-3 text-center text-xs font-bold text-white hover:bg-[#1648a0] transition-colors cursor-pointer shadow-xs"
                     >
                       Yes, Job is Complete (Proceed to Payment) →
@@ -914,7 +875,7 @@ export default function CustomerRequestsPage() {
             <div className="rounded-xl border border-line bg-white p-5 shadow-2xs space-y-4">
               <div className="flex items-center gap-3 border-b border-line pb-4">
                 <div className="flex h-12 w-12 items-center justify-center rounded-full bg-navy text-sm font-bold text-white">
-                  {selectedProvider.name.charAt(0)}
+                  {selectedProvider.profilePhotoUrl ? <img src={selectedProvider.profilePhotoUrl} alt="" className="h-full w-full rounded-full object-cover" /> : selectedProvider.name.charAt(0)}
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-navy">{selectedProvider.name}</h3>
@@ -926,7 +887,7 @@ export default function CustomerRequestsPage() {
               <div className="space-y-2.5 text-xs">
                 <div className="flex justify-between">
                   <span className="text-muted">Agreed Price:</span>
-                  <span className="font-bold text-brand">PKR {selectedProvider.price.toLocaleString()}</span>
+                  <span className="font-bold text-brand">PKR {selectedProvider.displayPrice}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted">Time Slot:</span>
@@ -951,7 +912,7 @@ export default function CustomerRequestsPage() {
                 </Link>
                 <button
                   type="button"
-                  onClick={() => alert(`Calling ${selectedProvider.name} at 0300-1234567...`)}
+                  onClick={unsupportedAction}
                   className="flex-1 rounded-lg bg-navy py-2 text-center text-xs font-bold text-white hover:bg-[#16406b] cursor-pointer"
                 >
                   📞 Call
@@ -971,7 +932,7 @@ export default function CustomerRequestsPage() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setCurrentView('job_tracking')}
+              onClick={() => unsupportedAction()}
               className="text-xs font-semibold text-brand hover:underline flex items-center gap-1 cursor-pointer"
             >
               ← Back to Job Tracking
@@ -998,7 +959,7 @@ export default function CustomerRequestsPage() {
               </div>
               <div className="flex justify-between">
                 <span className="text-muted">Final Amount:</span>
-                <span className="font-bold text-brand text-sm">PKR {selectedProvider.price.toLocaleString()}</span>
+                <span className="font-bold text-brand text-sm">PKR {selectedProvider.displayPrice}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-muted">Payment Status:</span>
@@ -1061,7 +1022,7 @@ export default function CustomerRequestsPage() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => setCurrentView('rating')}
+                    onClick={() => unsupportedAction()}
                     className="w-full rounded-xl bg-brand py-3 text-center text-sm font-bold text-white hover:bg-[#1648a0] transition-colors cursor-pointer shadow-xs"
                   >
                     Rate Your Service Provider →
@@ -1157,7 +1118,7 @@ export default function CustomerRequestsPage() {
                 type="button"
                 onClick={() => {
                   setCurrentView('list');
-                  setSelectedProvider(null);
+                  setSelectedOffer(null);
                 }}
                 className="flex-1 rounded-xl border border-line py-3 text-center text-xs font-bold text-navy hover:bg-slate-50 transition-colors cursor-pointer"
               >
@@ -1188,7 +1149,7 @@ export default function CustomerRequestsPage() {
               </div>
               <div className="flex justify-between">
                 <span className="text-muted">Quoted Price:</span>
-                <span className="font-bold text-brand">PKR {selectedProvider.price.toLocaleString()}</span>
+                <span className="font-bold text-brand">PKR {selectedProvider.displayPrice}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-muted">Arrival Time:</span>
@@ -1248,7 +1209,7 @@ export default function CustomerRequestsPage() {
                   key={idx}
                   type="button"
                   onClick={() => {
-                    alert('Your complaint has been submitted to Fixly Customer Protection.');
+                    unsupportedAction();
                     setShowProblemModal(false);
                   }}
                   className="w-full p-3 rounded-xl border border-line text-left text-xs font-semibold text-ink hover:border-danger hover:bg-red-50/50 transition-colors cursor-pointer"
@@ -1292,8 +1253,7 @@ export default function CustomerRequestsPage() {
               <button
                 type="button"
                 onClick={() => {
-                  setShowCancelModal(false);
-                  setCurrentView('list');
+                  unsupportedAction();
                 }}
                 className="flex-1 rounded-xl bg-danger py-2.5 text-xs font-bold text-white hover:bg-red-700 cursor-pointer"
               >

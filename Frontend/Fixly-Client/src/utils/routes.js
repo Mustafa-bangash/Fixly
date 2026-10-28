@@ -13,6 +13,7 @@ export const ROUTES = {
   providerLogin: '/provider/login',
   verifyEmail: '/verify-email',
   forgotPassword: '/forgot-password',
+  resetPassword: '/reset-password',
   how: '/how-it-works',
   terms: '/terms',
   privacy: '/privacy',

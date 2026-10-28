@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
-import { selectCurrentUser, selectIsAuthenticated, clearUser } from '../store/authSlice.js';
-import { logoutUser } from '../api/authApi.js';
+import { selectCurrentUser, selectIsAuthenticated, selectLogoutError, logoutSession } from '../store/authSlice.js';
 import { ROUTES } from '../utils/routes.js';
 
 export default function Header() {
@@ -11,6 +10,7 @@ export default function Header() {
   const dispatch = useDispatch();
 
   // Redux state se current logged-in user check kar rahe hain
+  const logoutError = useSelector(selectLogoutError);
   const user = useSelector(selectCurrentUser);
   const isAuthenticated = useSelector(selectIsAuthenticated);
 
@@ -19,20 +19,14 @@ export default function Header() {
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
 
-  // Sample alerts/notifications matching prototype
-  const [notifications] = useState([
-    'Bilal Ahmed sent a bid of PKR 2,500 on your AC request.',
-    'Your request #FX-2188 is now active and receiving quotes.',
-  ]);
-
   // Logout function
   const handleLogout = async () => {
     try {
-      await logoutUser();
+      await dispatch(logoutSession()).unwrap();
     } catch {
-      // ignore network errors on logout
+      // Keep the session and show the shared logout error in the header.
+      return;
     }
-    dispatch(clearUser());
     setProfileDropdownOpen(false);
     navigate(ROUTES.home);
   };
@@ -42,6 +36,11 @@ export default function Header() {
 
   return (
     <header className="sticky top-0 z-20 border-b border-line bg-white shadow-xs">
+      {logoutError && (
+        <p role="alert" className="border-b border-danger/30 bg-red-50 px-5 py-3 text-center text-sm text-danger">
+          {logoutError}
+        </p>
+      )}
       <div className="mx-auto flex max-w-[1240px] items-center justify-between gap-3 px-5 py-3">
         
         {/* Brand Logo - Links to Dashboard if logged in, otherwise Home */}
@@ -99,7 +98,7 @@ export default function Header() {
                 }`}
               >
                 Messages
-                <span className="inline-block w-2 h-2 rounded-full bg-brand ml-1"></span>
+                <span hidden style={{ display: 'none' }} className="inline-block w-2 h-2 rounded-full bg-brand ml-1"></span>
               </Link>
               <Link
                 to={ROUTES.history}
@@ -131,7 +130,7 @@ export default function Header() {
                 }}
                 className="rounded-lg border border-line px-3 py-1.5 text-xs font-semibold text-navy hover:bg-navy-light transition-colors cursor-pointer"
               >
-                Alerts ({notifications.length})
+                Alerts
               </button>
 
               {alertsOpen && (
@@ -147,11 +146,9 @@ export default function Header() {
                     </button>
                   </div>
                   <div className="space-y-2 text-xs text-ink">
-                    {notifications.map((note, i) => (
-                      <div key={i} className="p-2 rounded-lg bg-page border border-line/60">
-                        {note}
-                      </div>
-                    ))}
+                    <div className="p-2 rounded-lg bg-page border border-line/60">
+                      No notifications available.
+                    </div>
                   </div>
                 </div>
               )}
@@ -178,7 +175,7 @@ export default function Header() {
                 <div className="absolute right-0 mt-2 w-48 rounded-xl border border-line bg-white py-1.5 shadow-lg z-30">
                   <div className="px-3 py-2 border-b border-line">
                     <p className="text-xs font-bold text-navy truncate">{user?.fullName || 'Customer'}</p>
-                    <p className="text-[11px] text-muted truncate">{user?.email || 'customer@fixly.pk'}</p>
+                    <p className="text-[11px] text-muted truncate">{user?.email || ''}</p>
                   </div>
                   <Link
                     to={ROUTES.profile}

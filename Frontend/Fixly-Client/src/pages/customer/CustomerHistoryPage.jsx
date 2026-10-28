@@ -1,73 +1,21 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import useCompletedHistory from '../../hooks/useCompletedHistory.js';
+import { completedRepairPresentation } from '../../utils/completedHistory.js';
 import { ROUTES } from '../../utils/routes.js';
 
 export default function CustomerHistoryPage() {
   const navigate = useNavigate();
-  const [selectedJob, setSelectedJob] = useState(null);
-  const [warrantyClaimModal, setWarrantyClaimModal] = useState(null); // job object or null
+  const { userId, records, loading, error, showDetails, detailRecord, detailLoading, detailError, openDetails, closeDetails } = useCompletedHistory();
+  const selectedJob = detailRecord ? completedRepairPresentation(detailRecord) : null;
+  const pastRepairs = records.map(record => completedRepairPresentation(record));
+  const [claimSelection, setClaimSelection] = useState(null);
   const [claimReason, setClaimReason] = useState('');
-  const [claimSubmitted, setClaimSubmitted] = useState(false);
-
-  const pastRepairs = [
-    {
-      id: 'FX-2188',
-      service: 'Appliance Repair',
-      problem: 'Washing machine drum not spinning',
-      description: 'Drum stopped turning during the heavy wash cycle.',
-      provider: 'Bilal Ahmed',
-      providerRating: 4.6,
-      providerJobs: 87,
-      date: '12 days ago',
-      scheduledDate: 'Tuesday, Afternoon',
-      price: 'PKR 2,500',
-      paymentMethod: 'JazzCash',
-      paymentStatus: 'Paid',
-      offersReceived: ['PKR 2,500', 'PKR 2,800'],
-      warrantyDays: 30,
-      warrantyRemainingDays: 18,
-      warrantyActive: true,
-      userRating: 4,
-      comment: 'Very professional, arrived on time.',
-      address: 'House 12, Street 4, Satellite Town, Rawalpindi',
-    },
-    {
-      id: 'FX-2031',
-      service: 'AC Repair',
-      problem: 'AC running but room stays warm',
-      description: 'AC unit turns on but there is barely any cold air coming through the vent.',
-      provider: 'Usman Tariq',
-      providerRating: 4.8,
-      providerJobs: 132,
-      date: '6 months ago',
-      scheduledDate: 'Saturday, Morning',
-      price: 'PKR 3,200',
-      paymentMethod: 'Cash',
-      paymentStatus: 'Paid',
-      offersReceived: ['PKR 3,200', 'PKR 3,800', 'PKR 4,100'],
-      warrantyDays: 90,
-      warrantyRemainingDays: 0,
-      warrantyActive: false,
-      userRating: 5,
-      comment: 'Fixed cooling leak quickly. Good behavior.',
-      address: 'House 12, Street 4, Satellite Town, Rawalpindi',
-    },
-  ];
-
-  const handleClaimWarranty = (e) => {
-    e.preventDefault();
-    setClaimSubmitted(true);
-    setTimeout(() => {
-      setClaimSubmitted(false);
-      setWarrantyClaimModal(null);
-      setClaimReason('');
-      alert('Your warranty claim has been registered. The provider has been notified to schedule a free warranty inspection.');
-    }, 1500);
-  };
-
-  const handleBookAgain = (job) => {
-    navigate(ROUTES.createRepairRequest);
-  };
+  const warrantyClaimModal = claimSelection?.ownerId === userId ? completedRepairPresentation(claimSelection.record) : null;
+  const setWarrantyClaimModal = job => setClaimSelection(job && detailRecord ? { ownerId: userId, record: detailRecord } : null);
+  const handleClaimWarranty = event => event.preventDefault(); // Submission is not implemented.
+  const handleBookAgain = job => navigate(job?.categoryId
+    ? `${ROUTES.createRepairRequest}?categoryId=${encodeURIComponent(job.categoryId)}` : ROUTES.createRepairRequest);
 
   return (
     <div className="mx-auto max-w-[960px] space-y-6">
@@ -101,20 +49,21 @@ export default function CustomerHistoryPage() {
 
         {/* List items */}
         <div className="divide-y divide-line">
+          {(loading || error || pastRepairs.length === 0) && <p className="text-xs text-muted" role={error ? 'alert' : 'status'}>{loading ? 'Loading repair history...' : error || 'No completed repairs yet.'}</p>}
           {pastRepairs.map((job) => (
             <div
               key={job.id}
               className="p-4 sm:p-5 flex flex-col sm:grid sm:grid-cols-[1.5fr_1.2fr_1fr_1fr_1.1fr_auto] gap-3 sm:gap-4 items-start sm:items-center hover:bg-slate-50 transition-colors"
             >
               <div>
-                <span className="text-xs font-bold text-muted">{job.id}</span>
+                <span className="text-xs font-bold text-muted"></span>
                 <h3 className="text-sm font-bold text-navy">{job.service}</h3>
                 <p className="text-xs text-muted truncate">{job.problem}</p>
               </div>
 
               <div>
                 <span className="text-sm font-semibold text-navy">{job.provider}</span>
-                <p className="text-xs text-amber-600 font-medium">★ {job.providerRating}</p>
+                <p className="text-xs text-amber-600 font-medium">{job.providerRatingText}</p>
               </div>
 
               <div className="text-xs text-muted sm:text-sm">
@@ -128,13 +77,13 @@ export default function CustomerHistoryPage() {
 
               <div>
                 <span className="inline-block rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
-                  ✓ {job.paymentStatus}
+                  {job.paymentIsPaid ? '✓ ' : ''}{job.paymentStatus}
                 </span>
                 <p className="mt-1 text-[11px] font-semibold text-ink">
                   {job.warrantyActive ? (
-                    <span className="text-emerald-700">🛡️ {job.warrantyRemainingDays} days left</span>
+                    <span className="text-emerald-700">🛡️ {job.warrantyShort}</span>
                   ) : (
-                    <span className="text-muted">Warranty ended</span>
+                    <span className="text-muted">{job.warrantyShort}</span>
                   )}
                 </p>
               </div>
@@ -142,7 +91,7 @@ export default function CustomerHistoryPage() {
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() => setSelectedJob(job)}
+                  onClick={() => openDetails(job.id)}
                   className="rounded-lg border border-line px-3 py-1.5 text-xs font-semibold text-brand hover:bg-brand-light transition-colors cursor-pointer"
                 >
                   View Details
@@ -155,17 +104,17 @@ export default function CustomerHistoryPage() {
       </div>
 
       {/* Modal for Job Details & Receipt (hd view in prototype) */}
-      {selectedJob && (
+      {showDetails && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto">
           <div className="w-full max-w-[650px] rounded-2xl bg-white p-6 shadow-xl space-y-5 my-8">
             <div className="flex items-center justify-between border-b border-line pb-3">
               <div>
-                <h2 className="text-lg font-bold text-navy">Repair Details #{selectedJob.id}</h2>
-                <p className="text-xs text-muted">{selectedJob.service} · {selectedJob.problem}</p>
+                <h2 className="text-lg font-bold text-navy">Repair Details</h2>
+                <p className="text-xs text-muted" role={detailError ? 'alert' : 'status'}>{detailLoading ? 'Loading repair details...' : detailError || `${selectedJob?.service || 'Unavailable'} · ${selectedJob?.problem || ''}`}</p>
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedJob(null)}
+                onClick={closeDetails}
                 className="text-muted hover:text-navy font-bold text-lg cursor-pointer p-1"
               >
                 ✕
@@ -176,17 +125,17 @@ export default function CustomerHistoryPage() {
             <div className="rounded-xl bg-page p-4 border border-line flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <div className="flex h-12 w-12 items-center justify-center rounded-full bg-navy text-sm font-bold text-white">
-                  {selectedJob.provider.charAt(0)}
+                  {selectedJob?.providerInitial || ''}
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-navy">{selectedJob.provider}</h3>
-                  <p className="text-xs text-emerald-700 font-semibold">✓ Fixly Verified</p>
-                  <p className="text-xs text-muted">★ {selectedJob.providerRating} · {selectedJob.providerJobs} jobs completed</p>
+                  <h3 className="text-sm font-bold text-navy">{selectedJob?.provider || 'Unavailable'}</h3>
+                  <p className="text-xs text-emerald-700 font-semibold">{selectedJob?.verificationText || 'Verification unavailable'}</p>
+                  <p className="text-xs text-muted">{selectedJob?.providerRatingText || 'Not rated'} · {selectedJob?.providerJobs ?? 'Unavailable'} jobs completed</p>
                 </div>
               </div>
               <div className="text-right">
-                <span className="text-xs text-muted block">Amount Paid</span>
-                <span className="text-base font-bold text-brand">{selectedJob.price}</span>
+                <span className="text-xs text-muted block">{selectedJob?.amountLabel || 'Payment'}</span>
+                <span className="text-base font-bold text-brand">{selectedJob?.price || 'Not recorded'}</span>
               </div>
             </div>
 
@@ -194,49 +143,48 @@ export default function CustomerHistoryPage() {
             <div className="space-y-2.5 text-xs">
               <div className="flex justify-between border-b border-line pb-2">
                 <span className="text-muted">Issue Description:</span>
-                <span className="font-semibold text-navy text-right max-w-[320px]">{selectedJob.description}</span>
+                <span className="font-semibold text-navy text-right max-w-[320px]">{selectedJob?.description || 'Unavailable'}</span>
               </div>
               <div className="flex justify-between border-b border-line pb-2">
                 <span className="text-muted">Location:</span>
-                <span className="font-semibold text-navy text-right">{selectedJob.address}</span>
+                <span className="font-semibold text-navy text-right">{selectedJob?.address || 'Not recorded'}</span>
               </div>
               <div className="flex justify-between border-b border-line pb-2">
                 <span className="text-muted">Completed Date:</span>
-                <span className="font-semibold text-navy">{selectedJob.date}</span>
+                <span className="font-semibold text-navy">{selectedJob?.date || 'Not recorded'}</span>
               </div>
               <div className="flex justify-between border-b border-line pb-2">
                 <span className="text-muted">Payment Mode:</span>
-                <span className="font-semibold text-navy">{selectedJob.paymentMethod} (Paid)</span>
+                <span className="font-semibold text-navy">{selectedJob?.paymentMethod || 'Not recorded'} ({selectedJob?.paymentStatus || 'Not recorded'})</span>
               </div>
               <div className="flex justify-between border-b border-line pb-2">
                 <span className="text-muted">Other Offers Received:</span>
-                <span className="font-semibold text-navy">{selectedJob.offersReceived.join(', ')}</span>
+                <span className="font-semibold text-navy">{selectedJob?.offersReceived.length ? selectedJob.offersReceived.join(', ') : 'No other offers recorded'}</span>
               </div>
               <div className="flex justify-between border-b border-line pb-2">
                 <span className="text-muted">Your Rating & Review:</span>
                 <span className="font-bold text-amber-500">
-                  {'★'.repeat(selectedJob.userRating)} {selectedJob.comment && `"${selectedJob.comment}"`}
+                  {selectedJob?.reviewText || 'Not rated'}
                 </span>
               </div>
             </div>
 
             {/* Warranty Coverage Card */}
-            <div className={`rounded-xl p-4 border ${selectedJob.warrantyActive ? 'bg-emerald-50/60 border-emerald-200' : 'bg-slate-50 border-line'}`}>
+            <div className={`rounded-xl p-4 border ${selectedJob?.warrantyActive ? 'bg-emerald-50/60 border-emerald-200' : 'bg-slate-50 border-line'}`}>
               <div className="flex items-center justify-between">
                 <div>
                   <h4 className="text-xs font-bold text-navy uppercase tracking-wider">Warranty Information</h4>
                   <p className="text-xs text-ink mt-0.5">
-                    {selectedJob.warrantyActive
-                      ? `Active · ${selectedJob.warrantyRemainingDays} days remaining out of ${selectedJob.warrantyDays} days`
-                      : `Warranty expired (${selectedJob.warrantyDays} days ended)`}
+                    {selectedJob?.warrantySummary || 'Warranty information unavailable'}
                   </p>
                 </div>
-                {selectedJob.warrantyActive && (
+                {selectedJob?.warrantyActive && (
                   <button
                     type="button"
                     onClick={() => {
+                      setClaimReason('');
                       setWarrantyClaimModal(selectedJob);
-                      setSelectedJob(null);
+                      closeDetails();
                     }}
                     className="rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 transition-colors cursor-pointer"
                   >
@@ -258,14 +206,15 @@ export default function CustomerHistoryPage() {
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  disabled={!selectedJob?.receiptAvailable || detailLoading || Boolean(detailError)}
+                  onClick={() => { if (selectedJob?.receiptAvailable && !detailLoading && !detailError) window.print(); }}
                   className="rounded-lg border border-line px-4 py-2 text-xs font-semibold text-navy hover:bg-slate-50"
                 >
                   Print Receipt
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedJob(null)}
+                  onClick={closeDetails}
                   className="rounded-lg bg-navy px-4 py-2 text-xs font-bold text-white hover:bg-[#16406b]"
                 >
                   Close
@@ -292,7 +241,7 @@ export default function CustomerHistoryPage() {
             </div>
 
             <p className="text-xs text-muted">
-              Job #{warrantyClaimModal.id} ({warrantyClaimModal.service}) has{' '}
+              {warrantyClaimModal.service} has{' '}
               <b>{warrantyClaimModal.warrantyRemainingDays} days warranty</b> remaining with provider{' '}
               <b>{warrantyClaimModal.provider}</b>.
             </p>
@@ -331,10 +280,10 @@ export default function CustomerHistoryPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={claimSubmitted}
+                  disabled
                   className="flex-1 rounded-xl bg-brand py-2.5 text-xs font-bold text-white hover:bg-[#1648a0] transition-colors cursor-pointer"
                 >
-                  {claimSubmitted ? 'Submitting...' : 'Submit Warranty Claim'}
+                  Submit Warranty Claim
                 </button>
               </div>
             </form>

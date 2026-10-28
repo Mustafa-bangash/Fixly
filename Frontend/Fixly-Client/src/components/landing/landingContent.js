@@ -8,10 +8,8 @@ import phoneOffersImage from '../../assets/images/Phone showing offers from diff
 import customerReviewsImage from '../../assets/images/Customer Riviewing Technician Profiles.png';
 import providerLaptopImage from '../../assets/images/Choosing a provider on laptop.png';
 import technicianDoorImage from '../../assets/images/Friendly Fixly Technician at the Door.png';
-import acImage from '../../assets/images/Technician Serving an AC.png';
 import electricianImage from '../../assets/images/Electrician Testing Outlet Wiring.png';
 import plumberImage from '../../assets/images/Fixly Plumber Repairing Kitchen Sink.png';
-import applianceImage from '../../assets/images/Fixly Technician Repairs Washing Machine.png';
 import painterImage from '../../assets/images/painter working on interior wall.jpg';
 import cleaningTeamImage from '../../assets/images/cleaning team in an home or office.jpg';
 import carpenterImage from '../../assets/images/Handyman Repairing a Door Lock.png';
@@ -38,14 +36,14 @@ export const VIDEO = {
 };
 
 export const SERVICES = [
-  { code: 'AC', label: 'AC repair', imageAlt: 'Technician servicing an air conditioner', image: acImage },
-  { code: 'Electrician', label: 'Electrical work', imageAlt: 'Electrician checking a socket or wiring', image: electricianImage },
-  { code: 'Plumber', label: 'Plumbing', imageAlt: 'Plumber fixing a kitchen sink pipe', image: plumberImage },
-  { code: 'Appliance', label: 'Appliance repair', imageAlt: 'Technician repairing a washing machine', image: applianceImage },
-  { code: 'Carpenter', label: 'Carpentry', imageAlt: 'Carpenter repairing a door or cupboard', image: carpenterImage },
-  { code: 'Painter', label: 'Painting', imageAlt: 'Painter working on an interior wall', image: painterImage },
-  { code: 'Cleaning', label: 'Cleaning', imageAlt: 'Cleaning team in a home or office', image: cleaningTeamImage },
-  { code: 'Other', label: 'Other services', imageAlt: 'Technician completing a home repair', image: technicianRepairImage },
+  { code: 'Plumbing', label: 'Plumbing', imageAlt: 'Plumber repairing a kitchen sink', image: plumberImage },
+  { code: 'Electrician', label: 'Electrician', imageAlt: 'Electrician checking wiring', image: electricianImage },
+  { code: 'Carpenter', label: 'Carpenter', imageAlt: 'Carpenter repairing a door', image: carpenterImage },
+  { code: 'Painter', label: 'Painter', imageAlt: 'Painter working on an interior wall', image: painterImage },
+  { code: 'Sofa Cleaning', label: 'Sofa Cleaning', imageAlt: 'Home cleaning service', image: cleaningTeamImage },
+  { code: 'Washroom Cleaning', label: 'Washroom Cleaning', imageAlt: 'Home cleaning service', image: cleaningTeamImage },
+  { code: 'Deep House Cleaning', label: 'Deep House Cleaning', imageAlt: 'Home cleaning team', image: cleaningTeamImage },
+  { code: 'Water Tank Cleaning', label: 'Water Tank Cleaning', imageAlt: 'Home cleaning service', image: cleaningTeamImage },
 ];
 
 export const TRUST = {

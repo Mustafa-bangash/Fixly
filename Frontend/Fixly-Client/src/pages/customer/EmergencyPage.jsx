@@ -158,7 +158,14 @@ export default function EmergencyPage() {
         <div className="pt-4 border-t border-line flex flex-col sm:flex-row gap-3">
           <button
             type="button"
-            onClick={() => navigate(ROUTES.createRepairRequest)}
+            onClick={() => {
+              const emergencyType = { elec: 'ELECTRICAL_SPARK', gas: 'GAS_LEAK', water: 'FLOODING' }[selectedKey];
+              // Gas emergencies do not imply a particular service category.
+              const service = { elec: 'Electrician', water: 'Plumber' }[selectedKey];
+              const params = new URLSearchParams({ emergencyType });
+              if (service) params.set('service', service);
+              navigate(`${ROUTES.createRepairRequest}?${params}`);
+            }}
             className="flex-1 rounded-xl bg-danger py-3 text-center text-sm sm:text-base font-bold text-white hover:bg-red-700 transition-colors shadow-xs cursor-pointer"
           >
             Request Urgent {activeGuide.service} Help

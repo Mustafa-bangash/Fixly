@@ -14,6 +14,7 @@ import SignUpPage from './pages/auth/SignUpPage.jsx';
 import VerifyEmailPage from './pages/auth/VerifyEmailPage.jsx';
 import SignInPage from './pages/auth/SignInPage.jsx';
 import ForgotPasswordPage from './pages/auth/ForgotPasswordPage.jsx';
+import ResetPasswordPage from './pages/auth/ResetPasswordPage.jsx';
 
 // Customer Portal Pages
 import CustomerDashboardPage from './pages/customer/CustomerDashboardPage.jsx';
@@ -25,12 +26,7 @@ import CustomerProfilePage from './pages/customer/CustomerProfilePage.jsx';
 
 import { ROUTES } from './utils/routes.js';
 import { useDispatch } from 'react-redux';
-import {
-  setUser,
-  clearUser,
-  setAuthInitialized,
-} from './store/authSlice.js';
-import { getCurrentUser } from './api/authApi.js';
+import { restoreSession } from './store/authSlice.js';
 import CustomerOnlyRoute from './components/common/CustomerOnlyRoute.jsx';
 import CreateRepairRequestPage from './pages/repair-requests/CreateRepairRequestPage.jsx';
 
@@ -38,31 +34,8 @@ export default function App() {
   const dispatch = useDispatch();
 
   useEffect(() => {
-    let cancelled = false;
-
-    async function restoreAuthentication() {
-      try {
-        const result = await getCurrentUser();
-
-        if (!cancelled) {
-          dispatch(setUser(result.user));
-        }
-      } catch {
-        if (!cancelled) {
-          dispatch(clearUser());
-        }
-      } finally {
-        if (!cancelled) {
-          dispatch(setAuthInitialized(true));
-        }
-      }
-    }
-
-    restoreAuthentication();
-
-    return () => {
-      cancelled = true;
-    };
+    const restoration = dispatch(restoreSession());
+    return () => restoration.abort();
   }, [dispatch]);
 
   useEffect(() => {
@@ -95,13 +68,8 @@ export default function App() {
           <Route path={ROUTES.privacy} element={<PrivacyPolicyPage />} />
           <Route path="/info/privacy-policy" element={<PrivacyPolicyPage />} />
 
-          {/* Customer Portal Pages */}
-          <Route path={ROUTES.dashboard} element={<CustomerDashboardPage />} />
-          <Route path={ROUTES.requests} element={<CustomerRequestsPage />} />
-          <Route path={ROUTES.messages} element={<CustomerMessagesPage />} />
-          <Route path={ROUTES.history} element={<CustomerHistoryPage />} />
+          {/* Emergency guidance remains publicly accessible. */}
           <Route path={ROUTES.emergency} element={<EmergencyPage />} />
-          <Route path={ROUTES.profile} element={<CustomerProfilePage />} />
 
           {/* Customer Authentication Routes */}
           <Route path={ROUTES.signup} element={<SignUpPage role="customer" />} />
@@ -114,11 +82,17 @@ export default function App() {
           {/* Shared Verification & Password Reset */}
           <Route path={ROUTES.verifyEmail} element={<VerifyEmailPage />} />
           <Route path={ROUTES.forgotPassword} element={<ForgotPasswordPage />} />
+          <Route path={ROUTES.resetPassword} element={<ResetPasswordPage />} />
 
           {/* Fallback */}
           <Route path="*" element={<Navigate to={ROUTES.home} replace />} />
 
           <Route element={<CustomerOnlyRoute />}>
+            <Route path={ROUTES.dashboard} element={<CustomerDashboardPage />} />
+            <Route path={ROUTES.requests} element={<CustomerRequestsPage />} />
+            <Route path={ROUTES.messages} element={<CustomerMessagesPage />} />
+            <Route path={ROUTES.history} element={<CustomerHistoryPage />} />
+            <Route path={ROUTES.profile} element={<CustomerProfilePage />} />
             <Route
               path={ROUTES.createRepairRequest}
               element={<CreateRepairRequestPage />}

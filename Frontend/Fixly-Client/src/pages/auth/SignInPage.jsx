@@ -52,7 +52,7 @@ export default function SignInPage({ role = 'customer' }) {
 
 
 navigate(
-  location.state?.from?.pathname ||
+  (location.state?.from ? `${location.state.from.pathname}${location.state.from.search || ''}${location.state.from.hash || ''}` : '') ||
     (activeRole === 'customer' ? ROUTES.dashboard : ROUTES.home),
   { replace: true }
 );

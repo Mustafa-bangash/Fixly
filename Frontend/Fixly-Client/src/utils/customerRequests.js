@@ -1,0 +1,165 @@
+import { getMyRepairRequests, getMyRepairRequestOffers } from '../api/repairRequestApi.js';
+
+export const ACTIVE_REQUEST_STATUSES = ['OPEN', 'BIDDING_CLOSED', 'CONFIRMED', 'IN_PROGRESS'];
+export const CLOSED_REQUEST_STATUSES = ['COMPLETED', 'CANCELLED', 'EXPIRED'];
+const statuses = ['DRAFT', ...ACTIVE_REQUEST_STATUSES, ...CLOSED_REQUEST_STATUSES];
+
+export function validRequest(request) {
+  return request && typeof request.id === 'string' && request.id.length > 0 &&
+    statuses.includes(request.status) && typeof request.description === 'string' &&
+    typeof request.category?.name === 'string' &&
+    ['bidCount', 'mediaCount', 'photoCount', 'videoCount'].every(key => Number.isSafeInteger(request[key]) && request[key] >= 0);
+}
+
+// Fetch every bounded page without introducing pagination controls into the existing UI.
+// On partial failure, show an error rather than a misleading incomplete request list.
+export async function loadAllMyRepairRequests(signal) {
+  const requests = new Map();
+  let page = 1;
+  let total;
+  let totalPages;
+  do {
+    const result = await getMyRepairRequests({ page, limit: 100, signal });
+    const pagination = result?.pagination;
+    if (!Array.isArray(result?.requests) || !result.requests.every(validRequest) ||
+        pagination?.page !== page || pagination?.limit !== 100 ||
+        !Number.isSafeInteger(pagination?.total) || pagination.total < 0 ||
+        pagination.totalPages !== Math.ceil(pagination.total / 100) ||
+        (page > 1 && (pagination.total !== total || pagination.totalPages !== totalPages))) {
+      throw new Error('Invalid or changed request list');
+    }
+    total = pagination.total;
+    totalPages = pagination.totalPages;
+    for (const request of result.requests) requests.set(request.id, request);
+    if (result.requests.length !== Math.min(100, Math.max(0, total - (page - 1) * 100))) {
+      throw new Error('Incomplete request list');
+    }
+    page += 1;
+  } while (page <= totalPages);
+  if (requests.size !== total) throw new Error('Request list changed while loading');
+  return [...requests.values()];
+}
+
+export function requestDate(value) {
+  const date = value ? new Date(value) : null;
+  return date && Number.isFinite(date.getTime()) ? date.toLocaleString() : 'Not available';
+}
+
+export function requestError(error, detail = false) {
+  const status = error?.response?.status;
+  if (status === 401) return 'Your session has expired. Please sign in again.';
+  if (status === 403) return 'This page is available to customer accounts only.';
+  if (status === 404 && detail) return 'This request is unavailable or does not belong to your account.';
+  if (status === 400 && detail) return 'This request could not be opened.';
+  return detail ? 'Unable to load request details. Please try again.' : 'Unable to load requests. Please try again.';
+}
+
+export function requestPresentation(request) {
+  if (!request) return null;
+  return {
+    ...request,
+    service: request.category.name,
+    problem: request.description,
+    area: request.serviceArea || 'Not available',
+    urgent: request.isEmergency,
+    time: `Submitted: ${requestDate(request.submittedAt)}`,
+    // An elapsed deadline never changes the persisted status.
+    biddingClosesIn: request.biddingDeadline && Number.isFinite(Date.parse(request.biddingDeadline))
+      ? Date.parse(request.biddingDeadline) > Date.now()
+        ? `Deadline: ${requestDate(request.biddingDeadline)}`
+        : 'Deadline passed'
+      : 'No bidding deadline',
+    preferredSchedule: 'Not available',
+  };
+}
+
+
+// Dashboard selection is based on submission time, independently of list creation order.
+// A missing/invalid timestamp sorts behind actual submission times, then by ID.
+export function latestActiveRequest(requests) {
+  const submittedTime = request => {
+    const time = request.submittedAt ? Date.parse(request.submittedAt) : NaN;
+    return Number.isFinite(time) ? time : -Infinity;
+  };
+  return requests.reduce((latest, request) => {
+    if (!ACTIVE_REQUEST_STATUSES.includes(request.status)) return latest;
+    if (!latest || submittedTime(request) > submittedTime(latest) ||
+        (submittedTime(request) === submittedTime(latest) && request.id > latest.id)) {
+      return request;
+    }
+    return latest;
+  }, null);
+}
+
+
+const offerStatuses = ['PENDING', 'ACCEPTED', 'REJECTED'];
+export function validOffer(offer) {
+  const provider = offer?.provider;
+  return offer && typeof offer.id === 'string' && offer.id.length > 0 &&
+    offerStatuses.includes(offer.status) && typeof offer.price === 'string' && /^\d+(?:\.\d+)?$/.test(offer.price) &&
+    Number.isSafeInteger(offer.etaMinutes) && offer.etaMinutes >= 0 &&
+    (offer.note === null || typeof offer.note === 'string') &&
+    Number.isFinite(Date.parse(offer.createdAt)) && typeof provider?.id === 'string' &&
+    (provider.fullName === null || typeof provider.fullName === 'string') &&
+    (provider.profilePhotoUrl === null || typeof provider.profilePhotoUrl === 'string') &&
+    typeof provider.isVerified === 'boolean' && Number.isSafeInteger(provider.completedJobsCount) && provider.completedJobsCount >= 0 &&
+    Number.isSafeInteger(provider.rating?.count) && provider.rating.count >= 0 &&
+    (provider.rating.average === null || (Number.isFinite(provider.rating.average) && provider.rating.average >= 1 && provider.rating.average <= 5)) &&
+    Array.isArray(provider.verifiedSkills) && provider.verifiedSkills.every(skill => typeof skill === 'string');
+}
+
+// Load complete pages atomically in the UI; never show a partial comparison set.
+export async function loadAllMyRepairRequestOffers(requestId, signal) {
+  const offers = new Map();
+  let page = 1, total, totalPages, context;
+  do {
+    if (signal?.aborted) throw new Error('Offers request cancelled');
+    const result = await getMyRepairRequestOffers(requestId, { page, limit: 100, sort: 'newest', signal });
+    if (signal?.aborted) throw new Error('Offers request cancelled');
+    const pagination = result?.pagination;
+    const request = result?.request;
+    if (request?.id !== requestId || !statuses.includes(request.status) || typeof request.hasJob !== 'boolean' ||
+        !(request.biddingDeadline === null || Number.isFinite(Date.parse(request.biddingDeadline))) ||
+        !(request.biddingDeadlinePassed === null || typeof request.biddingDeadlinePassed === 'boolean') ||
+        !Number.isFinite(Date.parse(result.asOf)) ||
+        !Array.isArray(result.offers) || !result.offers.every(validOffer) ||
+        pagination?.page !== page || pagination?.limit !== 100 ||
+        !Number.isSafeInteger(pagination.total) || pagination.total < 0 ||
+        pagination.totalPages !== Math.ceil(pagination.total / 100) || pagination.totalPages > 1000000 ||
+        (page > 1 && (pagination.total !== total || pagination.totalPages !== totalPages ||
+          JSON.stringify(request) !== JSON.stringify(context)))) throw new Error('Invalid or changed offers');
+    context = request;
+    total = pagination.total;
+    totalPages = pagination.totalPages;
+    if (result.offers.length !== Math.min(100, Math.max(0, total - (page - 1) * 100))) throw new Error('Incomplete offers');
+    for (const offer of result.offers) {
+      if (offers.has(offer.id)) throw new Error('Offers changed while loading');
+      offers.set(offer.id, offer);
+    }
+    page += 1;
+  } while (page <= totalPages);
+  if (offers.size !== total) throw new Error('Incomplete offers');
+  return [...offers.values()];
+}
+
+export function offerPresentation(offer) {
+  const provider = offer.provider;
+  return {
+    id: offer.id, providerId: provider.id, status: offer.status,
+    name: provider.fullName?.trim() || 'Provider name unavailable',
+    profilePhotoUrl: /^https:\/\//i.test(provider.profilePhotoUrl || '') ? provider.profilePhotoUrl : null,
+    isVerified: provider.isVerified, rating: provider.rating.average ?? 'Not rated', reviewsCount: provider.rating.count,
+    jobsCompleted: provider.completedJobsCount, price: offer.price,
+    displayPrice: offer.price.replace(/^(\d+)(.*)$/, (_, integer, fraction) => integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + fraction),
+    timeSlot: `Quoted ETA: ${offer.etaMinutes} minutes`, message: offer.note,
+    trade: provider.verifiedSkills.join(', ') || 'No approved skills available',
+    skills: provider.verifiedSkills, reliability: 'Not available', workHistory: ['Not available'], reviews: [],
+    hasSiteVisit: false,
+  };
+}
+
+export function offersError(error) {
+  const status = error?.response?.status;
+  if ([400, 401, 403, 404].includes(status)) return requestError(error, true);
+  return 'Unable to load offers. Please try again.';
+}

@@ -283,14 +283,12 @@ export async function requestPasswordReset(email) {
   // Send the OTP to the registered email address.
   try {
     await sendPasswordResetEmail(user.email, otp);
-  }  catch (error) {
-  console.error(
-    "Failed to send password reset email:",
-    error.message
-  );
+  } catch {
+    // Preserve account privacy and avoid logging raw mail-provider errors.
+    console.error("Failed to send password reset email");
+  }
 
   return genericResponse;
-}
 }
 
 /**

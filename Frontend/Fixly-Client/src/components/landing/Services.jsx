@@ -1,3 +1,6 @@
+import { useEffect, useState } from 'react';
+import { getServiceCategories } from '../../api/repairRequestApi.js';
+import { approvedServiceCategories } from '../../utils/serviceCategories.js';
 import { useNavigate } from 'react-router-dom';
 import ImagePlaceholder from '../common/ImagePlaceholder.jsx';
 import { SERVICES } from './landingContent.js';
@@ -7,9 +10,25 @@ import { ROUTES } from '../../utils/routes.js';
 export default function Services() {
   const navigate = useNavigate();
 
-  const startService = () => {
-    // Navigates directly to customer signup/request page
-    navigate(ROUTES.signup);
+  const [categories, setCategories] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    getServiceCategories().then(result => {
+      if (!Array.isArray(result.categories)) throw new Error('Invalid categories');
+      if (active) setCategories(approvedServiceCategories(result.categories));
+    }).catch(() => { if (active) setError('Unable to load services. Please try again.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [attempt]);
+  const availableServices = SERVICES.flatMap(service => {
+    const category = categories.find(item => item.name === service.code);
+    return category ? [{ ...service, categoryId: category.id }] : [];
+  });
+  const startService = categoryId => {
+    navigate(`${ROUTES.createRepairRequest}?categoryId=${encodeURIComponent(categoryId)}`);
   };
 
   return (
@@ -20,12 +39,15 @@ export default function Services() {
       >
         Services
       </h2>
+      {loading && <p role="status" className="mb-4 text-sm text-muted">Loading services...</p>}
+      {error && <div role="alert" className="mb-4 text-sm text-danger">{error} <button type="button" className="font-semibold text-brand hover:underline" onClick={() => { setError(''); setLoading(true); setAttempt(value => value + 1); }}>Try again</button></div>}
+      {!loading && !error && !availableServices.length && <p className="mb-4 text-sm text-muted">No service categories are currently available.</p>}
       <div className="grid grid-cols-2 gap-5 tablet:grid-cols-4">
-        {SERVICES.map((service) => (
+        {availableServices.map((service) => (
           <button
             key={service.code}
             type="button"
-            onClick={() => startService(service.code)}
+            onClick={() => startService(service.categoryId)}
             className="cursor-pointer text-left transition-transform hover:-translate-y-1 focus-visible:outline-2 focus-visible:outline-navy"
           >
             <ImagePlaceholder

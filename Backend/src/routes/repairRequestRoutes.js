@@ -7,6 +7,9 @@ import {
 } from "../middleware/authMiddleware.js";
 
 import {
+  getMyRepairRequestOffersController,
+  listMyRepairRequestsController,
+  getMyRepairRequestController,
   createRepairRequestDraftController,
   getServiceCategoriesController,
   submitRepairRequestController,
@@ -32,5 +35,9 @@ router.get(
   "/categories",
   getServiceCategoriesController,
 );
+
+router.get("/", requireAuth, requireRole("CUSTOMER"), listMyRepairRequestsController);
+router.get("/:requestId/offers", requireAuth, requireRole("CUSTOMER"), getMyRepairRequestOffersController);
+router.get("/:requestId", requireAuth, requireRole("CUSTOMER"), getMyRepairRequestController);
 
 export default router;

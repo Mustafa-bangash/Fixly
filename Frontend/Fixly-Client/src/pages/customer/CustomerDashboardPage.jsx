@@ -1,23 +1,48 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useSelector } from 'react-redux';
-import { selectCurrentUser } from '../../store/authSlice.js';
+import { useDispatch, useSelector } from 'react-redux';
+import { restoreSession, selectCurrentUser } from '../../store/authSlice.js';
+import { getServiceCategories } from '../../api/repairRequestApi.js';
+import { approvedServiceCategories } from '../../utils/serviceCategories.js';
+import { latestActiveRequest, loadAllMyRepairRequests, requestDate, requestError } from '../../utils/customerRequests.js';
 import { ROUTES } from '../../utils/routes.js';
-
-// Popular services list with simple icons and details
-const POPULAR_SERVICES = [
-  { id: 'ac', name: 'AC Repair', desc: 'Cooling, gas refill, servicing', icon: '❄️' },
-  { id: 'electrician', name: 'Electrician', desc: 'Wiring, lights, power switches', icon: '⚡' },
-  { id: 'plumber', name: 'Plumber', desc: 'Leakage, taps, pipes, drains', icon: '🔧' },
-  { id: 'appliance', name: 'Appliance Repair', desc: 'Washing machine, fridge, oven', icon: '🔌' },
-  { id: 'carpenter', name: 'Carpenter', desc: 'Doors, windows, cupboards, wood', icon: '🪚' },
-  { id: 'cleaning', name: 'Cleaning', desc: 'Deep home cleaning, water tanks', icon: '🧹' },
-];
 
 export default function CustomerDashboardPage() {
   const navigate = useNavigate();
   const user = useSelector(selectCurrentUser);
+  const dispatch = useDispatch();
+  const [activeRequestState, setActiveRequestState] = useState({ ownerId: null, request: null, loaded: false, error: '' });
+  useEffect(() => {
+    const controller = new AbortController();
+    if (!user?.id) return () => controller.abort();
+    loadAllMyRepairRequests(controller.signal).then(requests => {
+      if (!controller.signal.aborted) setActiveRequestState({ ownerId: user.id, request: latestActiveRequest(requests), loaded: true, error: '' });
+    }).catch(error => {
+      if (controller.signal.aborted) return;
+      setActiveRequestState({ ownerId: user.id, request: null, loaded: true, error: requestError(error) });
+      if (error.response?.status === 401) dispatch(restoreSession());
+    });
+    return () => controller.abort();
+  }, [user?.id, dispatch]);
+  const loadingRequest = !activeRequestState.loaded || activeRequestState.ownerId !== user?.id;
+  const activeRequest = !loadingRequest ? activeRequestState.request : null;
+  const activeRequestError = !loadingRequest ? activeRequestState.error : '';
   const [searchQuery, setSearchQuery] = useState('');
+  const [services, setServices] = useState([]);
+  const [loadingServices, setLoadingServices] = useState(true);
+  const [servicesError, setServicesError] = useState('');
+  const [serviceAttempt, setServiceAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    getServiceCategories().then(result => {
+      if (!Array.isArray(result.categories)) throw new Error('Invalid categories');
+      if (active) setServices(approvedServiceCategories(result.categories));
+    }).catch(() => {
+      if (active) setServicesError('Unable to load services. Please try again.');
+    }).finally(() => { if (active) setLoadingServices(false); });
+    return () => { active = false; };
+  }, [serviceAttempt]);
+
 
   // 1. Time ke mutabiq dynamic greeting (Good morning, afternoon, evening)
   const getGreeting = () => {
@@ -30,9 +55,9 @@ export default function CustomerDashboardPage() {
   const displayName = user?.fullName || 'Customer';
 
   // 2. Search filter - user jo type karega us k mutabiq services filter hon gi
-  const filteredServices = POPULAR_SERVICES.filter((svc) =>
+  const filteredServices = services.filter((svc) =>
     svc.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    svc.desc.toLowerCase().includes(searchQuery.toLowerCase())
+    (svc.description || '').toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   return (
@@ -73,7 +98,7 @@ export default function CustomerDashboardPage() {
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search for a service (e.g. AC, plumber, wiring)..."
+                  placeholder="Search for a service (e.g. plumber, electrician, cleaning)..."
                   className="w-full rounded-xl bg-white px-4 py-3 text-sm text-ink placeholder-muted shadow-xs outline-none focus:ring-2 focus:ring-brand"
                 />
               </div>
@@ -87,27 +112,30 @@ export default function CustomerDashboardPage() {
               <span className="text-xs font-medium text-muted">Islamabad & Rawalpindi</span>
             </div>
 
+            {loadingServices && <p role="status" className="mb-3 text-sm text-muted">Loading services...</p>}
+            {servicesError && <div role="alert" className="mb-3 text-sm text-danger">{servicesError} <button type="button" className="font-semibold text-brand hover:underline" onClick={() => { setServicesError(''); setLoadingServices(true); setServiceAttempt(value => value + 1); }}>Try again</button></div>}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
               {filteredServices.map((service) => (
-                <div
+                <button
+                  type="button"
                   key={service.id}
-                  onClick={() => navigate(ROUTES.createRepairRequest)}
+                  onClick={() => navigate(`${ROUTES.createRepairRequest}?categoryId=${encodeURIComponent(service.id)}`)}
                   className="group flex flex-col items-center justify-center rounded-xl border border-line bg-white p-5 text-center shadow-2xs hover:border-brand hover:shadow-xs transition-all cursor-pointer"
                 >
                   <span className="text-3xl mb-2 group-hover:scale-110 transition-transform">
-                    {service.icon}
+                    🔧
                   </span>
                   <h3 className="text-base font-bold text-navy group-hover:text-brand">
                     {service.name}
                   </h3>
                   <p className="mt-1 text-xs text-muted leading-tight">
-                    {service.desc}
+                    {service.description || 'Tell us what needs repairing.'}
                   </p>
-                </div>
+                </button>
               ))}
             </div>
 
-            {filteredServices.length === 0 && (
+            {!loadingServices && !servicesError && filteredServices.length === 0 && (
               <div className="rounded-xl border border-dashed border-line bg-white p-6 text-center text-sm text-muted">
                 No services found matching &ldquo;{searchQuery}&rdquo;.
               </div>
@@ -142,7 +170,7 @@ export default function CustomerDashboardPage() {
             <div className="flex items-center justify-between border-b border-line pb-3">
               <h3 className="text-base font-bold text-navy">Active Request</h3>
               <span className="rounded-full bg-brand-light px-2.5 py-0.5 text-xs font-semibold text-brand">
-                In Progress
+                {activeRequest?.status || (loadingRequest ? 'Loading...' : '')}
               </span>
             </div>
             
@@ -152,10 +180,10 @@ export default function CustomerDashboardPage() {
                   ❄️
                 </div>
                 <div>
-                  <h4 className="text-sm font-bold text-navy">AC Cooling & Gas Refill</h4>
-                  <p className="text-xs text-muted">Request ID: #FX-2188</p>
+                  <h4 className="text-sm font-bold text-navy">{activeRequest?.category.name || (loadingRequest ? 'Loading requests...' : activeRequestError || 'No active requests.')}</h4>
+                  <p className="text-xs text-muted">{activeRequest?.submittedAt ? `Submitted: ${requestDate(activeRequest.submittedAt)}` : ''}</p>
                   <p className="text-xs font-medium text-brand mt-1">
-                    3 service providers sent offers
+                    {activeRequest ? `${activeRequest.bidCount} bids received` : ''}
                   </p>
                 </div>
               </div>
@@ -163,6 +191,7 @@ export default function CustomerDashboardPage() {
               <div className="mt-4 pt-3 border-t border-line flex gap-2">
                 <Link
                   to={ROUTES.requests}
+                  state={activeRequest ? { requestId: activeRequest.id } : undefined}
                   className="flex-1 rounded-lg bg-brand py-2 text-center text-xs font-bold text-white hover:bg-[#1648a0] transition-colors"
                 >
                   View Offers
@@ -181,14 +210,14 @@ export default function CustomerDashboardPage() {
           <div className="rounded-xl border border-line bg-white p-5 shadow-2xs">
             <h3 className="text-sm font-bold text-navy">Seasonal Maintenance Tip</h3>
             <p className="mt-1.5 text-xs text-muted leading-relaxed">
-              Before the hot summer peak in Rawalpindi & Islamabad, get your AC filters cleaned and gas pressure checked to avoid high electricity bills.
+              Regular deep cleaning helps keep rooms, floors, and frequently used surfaces clean. Choose a cleaning service that suits your home.
             </p>
             <div className="mt-3">
               <Link
-                to={ROUTES.createRepairRequest}
+                to={`${ROUTES.createRepairRequest}?service=${encodeURIComponent('Deep House Cleaning')}`}
                 className="text-xs font-bold text-brand hover:underline"
               >
-                Schedule AC checkup →
+                Plan a deep house clean →
               </Link>
             </div>
           </div>

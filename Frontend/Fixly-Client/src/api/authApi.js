@@ -76,3 +76,21 @@ export async function getCurrentUser() {
   const response = await api.get('/auth/me');
   return response.data;
 }
+
+/** Request a recovery code without revealing whether an account exists. */
+export async function requestPasswordReset(email) {
+  const response = await api.post('/auth/forgot-password', {
+    email: email.trim().toLowerCase(),
+  });
+  return response.data;
+}
+
+/** Reset with an emailed OTP; passwords are sent exactly as entered. */
+export async function resetPassword({ email, otp, newPassword }) {
+  const response = await api.post('/auth/reset-password', {
+    email: email.trim().toLowerCase(),
+    otp: otp.trim(),
+    newPassword,
+  });
+  return response.data;
+}

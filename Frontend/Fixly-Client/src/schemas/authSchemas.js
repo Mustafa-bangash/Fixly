@@ -65,3 +65,14 @@ export const forgotPasswordSchema = z.object({
     .trim()
     .email('Please enter a valid email address'),
 });
+
+// Recovery uses the backend's existing six-digit OTP and 8–72 character rule.
+export const resetPasswordSchema = z.object({
+  email: forgotPasswordSchema.shape.email,
+  otp: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code from your email'),
+  newPassword: z.string().min(8, 'Password must be at least 8 characters').max(72, 'Password cannot exceed 72 characters'),
+  confirmPassword: z.string().min(1, 'Please confirm your password'),
+}).refine(data => data.newPassword === data.confirmPassword, {
+  message: 'The two passwords do not match',
+  path: ['confirmPassword'],
+});

@@ -1,0 +1,296 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { transformWithOxc } from 'vite';
+import { categoryFromContext, emergencyFromContext, validateDraft, validateMedia, confirmedSubmission } from '../src/utils/repairRequest.js';
+
+const url=code=>`data:text/javascript,${encodeURIComponent(code)}`;
+const source=path=>readFile(new URL(path,import.meta.url),'utf8');
+const apiUrl=url((await source('../src/api/axiosInstance.js')).replace("'axios'",JSON.stringify(import.meta.resolve('axios'))).replace('import.meta.env.VITE_API_URL','undefined'));
+const {default:api}=await import(apiUrl);
+const repairApiUrl=url((await source('../src/api/repairRequestApi.js')).replace('"./axiosInstance.js"',JSON.stringify(apiUrl)));
+const customerRequestsUrl=url((await source('../src/utils/customerRequests.js')).replace("'../api/repairRequestApi.js'",JSON.stringify(repairApiUrl)));
+const profileApiUrl=url((await source('../src/api/profileApi.js')).replace("'./axiosInstance.js'",JSON.stringify(apiUrl)));
+const hooks=url(`export const useState=v=>globalThis.repairUI.useState(v);export const useRef=v=>globalThis.repairUI.useRef(v);export const useEffect=(fn,deps)=>globalThis.repairUI.useEffect(fn,deps);`);
+const router=url(`export const useLocation=()=>globalThis.repairUI.location;export const useNavigate=()=>globalThis.repairUI.navigate;export const Link='a';`);
+const redux=url(`const dispatch=()=>{};export const useDispatch=()=>dispatch;export const useSelector=fn=>fn({auth:{user:{id:'customer-1',role:'CUSTOMER',fullName:'Customer'}}});`);
+const auth=url(`export const selectCurrentUser=s=>s.auth.user;export const restoreSession=()=>({type:'restoreSession'});`);
+const uiSource=(await source('../src/components/repair-requests/RepairRequestUI.jsx')).replace("'react'",JSON.stringify(import.meta.resolve('react')));
+const uiTransformed=await transformWithOxc(uiSource,'RepairRequestUI.jsx',{jsx:{runtime:'automatic'}});
+const uiUrl=url(uiTransformed.code.replace(/from (["'])react\/jsx-runtime\1/g,`from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`));
+const presentation=await import(uiUrl);
+
+async function compile(path,extra={}){
+ let code=await source(path);
+ const mapping={'../../utils/customerRequests.js':customerRequestsUrl,'../../components/repair-requests/RepairRequestUI.jsx':uiUrl,react:hooks,'react-router-dom':router,'react-redux':redux,'../../api/repairRequestApi.js':repairApiUrl,'../../api/profileApi.js':profileApiUrl,'../../store/authSlice.js':auth,'../../utils/routes.js':import.meta.resolve('../src/utils/routes.js'),'../../utils/serviceCategories.js':import.meta.resolve('../src/utils/serviceCategories.js'),'../../utils/repairRequest.js':import.meta.resolve('../src/utils/repairRequest.js'),...extra};
+ for(const [specifier,target]of Object.entries(mapping))code=code.replace(`'${specifier}'`,JSON.stringify(target));
+ const result=await transformWithOxc(code,path,{jsx:{runtime:'automatic'}});
+ return (await import(url(result.code.replace(/from (["'])react\/jsx-runtime\1/g,`from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)))).default;
+}
+const Page=await compile('../src/pages/repair-requests/CreateRepairRequestPage.jsx');
+const Emergency=await compile('../src/pages/customer/EmergencyPage.jsx');
+const Dashboard=await compile('../src/pages/customer/CustomerDashboardPage.jsx');
+const Marketing=await compile('../src/components/landing/Services.jsx',{
+ '../utils/routes.js':import.meta.resolve('../src/utils/routes.js'),
+ '../common/ImagePlaceholder.jsx':url(`export default function Image(){return null;}`),
+ './landingContent.js':url(`export const SERVICES=[{code:'Plumbing',label:'Plumbing'}];`),
+});
+const Login=await compile('../src/pages/auth/SignInPage.jsx',{
+ 'react-hook-form':url(`export const useForm=()=>({register:()=>({}),handleSubmit:fn=>fn,formState:{errors:{},isSubmitting:false}});`),
+ '@hookform/resolvers/zod':import.meta.resolve('@hookform/resolvers/zod'),
+ '../../schemas/authSchemas.js':import.meta.resolve('../src/schemas/authSchemas.js'),
+ '../../store/authSlice.js':url(`export const setUser=user=>({type:'auth/setUser',payload:user});export const setPendingAuth=()=>({});`),
+ '../../api/authApi.js':url(`export const loginUser=async()=>({user:{id:'customer-1',role:'CUSTOMER'}});`),
+ '../../layouts/AuthLayout.jsx':url(`export default function Layout({children}){return children;}`),
+});
+const categories=[{id:'plumbing-id',name:'Plumbing',description:'Pipes and leaks'},{id:'electric-id',name:'Electrician',description:'Wiring'}];
+const fields={categoryId:'plumbing-id',description:'Leaking kitchen pipe',serviceArea:'Islamabad',detailedAddress:'House 10',isComplexJob:false,isEmergency:false,emergencyType:null};
+const draft={id:'draft-1',status:'DRAFT',...fields};
+const submitted={...draft,status:'OPEN',submittedAt:'2026-10-28T00:00:00Z',biddingDeadline:'2026-10-30T00:00:00Z',biddingDurationMinutes:2880};
+const children=node=>['RepairSteps','RepairSummary','RequestReference','UploadIcon'].includes(node?.type?.name)?node.type(node.props):node?.props?.children;
+const text=node=>['string','number'].includes(typeof node)?String(node):Array.isArray(node)?node.map(text).join(' '):node?.props?text(children(node)):'';
+function all(node,predicate){if(Array.isArray(node))return node.flatMap(child=>all(child,predicate));if(!node||typeof node!=='object')return [];return [...(predicate(node)?[node]:[]),...all(children(node),predicate)];}
+const storage=new Map();globalThis.sessionStorage={getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)};
+globalThis.window={addEventListener(){},removeEventListener(){},confirm:()=>true};
+function harness(Component=Page,{search='',keepMarker=false,initialResponse,from}={}){
+ if(!keepMarker)storage.clear();
+ let tree,cursor=0,queue=[],respond=async config=>{
+  if(config.url==='/repair-requests')return {requests:[],pagination:{page:1,limit:100,total:0,totalPages:0}};
+  if(config.url==='/repair-requests/categories')return {categories};
+  if(config.url==='/profile/me')return {profile:{id:'customer-1',customerProfile:{savedAddressText:'Saved house, Islamabad'}}};
+  if(config.url==='/repair-requests/drafts')return {draft:{...draft,...JSON.parse(config.data)}};
+  if(config.url==='/upload/draft-1/media')return {success:true,data:{requestId:'draft-1',images:[{mediaUrl:'https://example.com/photo.jpg'}],video:null}};
+  if(config.url==='/repair-requests/draft-1/submit')return {request:submitted};
+  throw new Error('Unexpected endpoint');
+ };
+ if(initialResponse)respond=initialResponse;
+ const slots=[],calls=[],navigation=[];
+ api.defaults.adapter=async config=>{calls.push(config);return {data:await respond(config),status:200,statusText:'OK',headers:{},config};};
+ const ui={location:{search,state:from?{from}:null},navigate:(...args)=>navigation.push(args),
+  useState(initial){const index=cursor++;if(!(index in slots))slots[index]=typeof initial==='function'?initial():initial;return [slots[index],next=>{slots[index]=typeof next==='function'?next(slots[index]):next;}];},
+  useRef(initial){const index=cursor++;return slots[index]||=( {current:initial});},
+  useEffect(callback,deps){const index=cursor++;const old=slots[index];if(!old||deps.some((value,i)=>value!==old.deps[i])){old?.cleanup?.();slots[index]={deps};queue.push(()=>{slots[index].cleanup=callback();});}},
+ };
+ function render(){cursor=0;queue=[];globalThis.repairUI=ui;tree=Component({});queue.forEach(run=>run());return tree;}
+ render();
+ return {calls,navigation,render,get tree(){return tree;},respond:fn=>{respond=fn;},
+  async settle(){await new Promise(resolve=>setTimeout(resolve,0));render();},
+  input(id,value){all(tree,node=>node.props?.id===id)[0].props.onChange({target:{value,checked:value}});render();},
+  button(label){return all(tree,node=>node.type==='button'&&text(node).trim()===label)[0];},
+  async fill(){for(const [id,value]of Object.entries(fields))if(['categoryId','description','serviceArea','detailedAddress'].includes(id))this.input(id,value);},
+  async save(){const promise=all(tree,node=>node.type==='form')[0].props.onSubmit({preventDefault(){}});render();await promise;render();},
+  async selectImage(){const image=new File(['photo'],'test.jpg',{type:'image/jpeg'});await all(tree,node=>node.props?.id==='repairImages')[0].props.onChange({target:{files:[image],value:'x'}});render();},
+  async upload(){const promise=this.button('Upload & Continue').props.onClick();render();await promise;render();},
+  async submit(){const promise=this.button('Submit Request').props.onClick();render();await promise;render();},
+ };
+}
+
+test('loads real categories and offers saved address only after an explicit choice',async()=>{
+ const h=harness();assert.match(text(h.tree),/Loading service categories/);await h.settle();
+ assert.ok(all(h.tree,node=>node.type==='option'&&node.props.value==='plumbing-id').length);
+ assert.equal(all(h.tree,node=>node.props?.id==='detailedAddress')[0].props.value,'');
+ h.button('Use my saved address').props.onClick();h.render();assert.equal(all(h.tree,node=>node.props?.id==='detailedAddress')[0].props.value,'Saved house, Islamabad');
+});
+test('category failures and empty states can be retried',async()=>{
+ const h=harness(Page,{initialResponse:async()=>{throw new Error('offline');}});await h.settle();assert.match(text(h.tree),/Unable to load service categories/);
+ h.respond(async()=>({categories:[]}));h.button('Reload categories').props.onClick();h.render();await h.settle();assert.match(text(h.tree),/No service categories/);
+ h.respond(async()=>({categories}));h.button('Reload categories').props.onClick();h.render();await h.settle();assert.ok(all(h.tree,node=>node.props?.id==='categoryId').length);
+});
+test('validates draft payload fields and rejects unsupported area/category/emergency',()=>{
+ validateDraft(fields,categories);
+ for(const change of [{categoryId:'fake'},{description:''},{description:'x'.repeat(5001)},{serviceArea:'Karachi'},{detailedAddress:''},{detailedAddress:'x'.repeat(501)},{isEmergency:true,emergencyType:'fake'}])assert.throws(()=>validateDraft({...fields,...change},categories));
+});
+test('draft creation uses exact payload and blocks repeated clicks',async()=>{
+ const h=harness();await h.settle();await h.fill();let finish;
+ h.respond(()=>new Promise(resolve=>{finish=resolve;}));
+ const handler=all(h.tree,node=>node.type==='form')[0].props.onSubmit;
+ const first=handler({preventDefault(){}});await Promise.resolve();await handler({preventDefault(){}});
+ assert.equal(h.calls.filter(call=>call.url==='/repair-requests/drafts').length,1);
+ assert.deepEqual(JSON.parse(h.calls.at(-1).data),fields);finish({draft});await first;h.render();assert.match(text(h.tree),/Your repair details are saved/);
+});
+test('recoverable draft errors preserve input; uncertain creation blocks blind retry',async()=>{
+ const h=harness();await h.settle();await h.fill();h.respond(async()=>{throw {response:{status:400,data:{message:'Invalid address'}}};});await h.save();
+ assert.match(text(h.tree),/Invalid address/);assert.equal(all(h.tree,node=>node.props?.id==='description')[0].props.value,fields.description);
+ h.respond(async()=>{throw new Error('network');});await h.save();assert.match(text(h.tree),/couldn’t confirm that your repair details were saved/);assert.equal(h.button('Save & Continue').props.disabled,true);
+});
+test('media validation matches file type, size, count and nonempty rules',()=>{
+ const image=new File(['x'],'test.jpg',{type:'image/jpeg'});const video=new File(['x'],'test.mp4',{type:'video/mp4'});validateMedia([image],video);
+ for(const images of [[],Array(11).fill(image),[new File(['x'],'wrong.webp',{type:'image/webp'})],[{name:'large.png',type:'image/png',size:100*1024*1024+1}],[new File([],'empty.jpg',{type:'image/jpeg'})]])assert.throws(()=>validateMedia(images,null));
+ assert.throws(()=>validateMedia([],{name:'bad.mov',type:'video/quicktime',size:1}));
+});
+test('uploads multipart images once, reports progress and submits the confirmed request',async()=>{
+ const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();
+ let finish;h.respond(config=>{config.onUploadProgress?.({loaded:1,total:2});return new Promise(resolve=>{finish=resolve;});});
+ const handler=h.button('Upload & Continue').props.onClick;const pending=handler();await Promise.resolve();await handler();h.render();
+ assert.equal(h.calls.filter(call=>call.url==='/upload/draft-1/media').length,1);assert.equal(all(h.tree,node=>node.props?.role==='progressbar')[0].props['aria-valuenow'],50);
+ const upload=h.calls.at(-1);assert.ok(upload.data instanceof FormData);assert.deepEqual([...upload.data.keys()],['images']);assert.notEqual(upload.headers.get('Content-Type'),'application/json');
+ finish({success:true,data:{requestId:'draft-1',images:[{mediaUrl:'https://example.com/photo.jpg'}],video:null}});await pending;h.render();
+ let submitFinish;h.respond(()=>new Promise(resolve=>{submitFinish=resolve;}));const submit=h.button('Submit Request').props.onClick;
+ const submission=submit();await Promise.resolve();await submit();assert.equal(h.calls.filter(call=>call.url==='/repair-requests/draft-1/submit').length,1);
+ submitFinish({request:submitted});await submission;h.render();assert.match(text(h.tree),/repair request has been submitted/);assert.doesNotMatch(text(h.tree),/provider assigned|booking confirmed/i);
+ assert.equal(storage.has('fixly_repair_customer-1'),false);
+});
+test('unconfirmed media upload cannot be repeated or submitted on the same draft',async()=>{
+ const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();h.respond(async()=>{throw new Error('response lost');});await h.upload();
+ assert.match(text(h.tree),/Some files may already be stored/);assert.equal(h.button('Upload & Continue').props.disabled,true);assert.equal(h.button('Submit Request'),undefined);
+ const count=h.calls.length;await h.button('Upload & Continue').props.onClick();assert.equal(h.calls.length,count);
+});
+test('expired submission disables further submission and retains draft context',async()=>{
+ const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();await h.upload();h.respond(async()=>{throw {response:{status:410,data:{message:'Draft expired'}}};});await h.submit();
+ assert.match(text(h.tree),/Draft expired|draft has expired/);assert.equal(h.button('Submit Request').props.disabled,true);assert.match(text(h.tree),/draft-1/);
+});
+test('unexpected media/submission responses never claim success',async()=>{
+ assert.equal(confirmedSubmission({request:{...submitted,id:'another-draft'}},'draft-1'),false);
+ assert.equal(confirmedSubmission({request:{...submitted,biddingDeadline:'invalid'}},'draft-1'),false);
+ const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();h.respond(async()=>({success:true,data:{requestId:'other',images:[],video:null}}));await h.upload();assert.doesNotMatch(text(h.tree),/Your files are saved/);
+});
+test('refresh marker explains interruption without attempting draft retrieval or resumption',async()=>{
+ const first=harness();await first.settle();await first.fill();await first.save();
+ const refreshed=harness(Page,{keepMarker:true});await refreshed.settle();assert.match(text(refreshed.tree),/couldn’t restore your previous request/);assert.equal(refreshed.calls.every(call=>call.method==='get'),true);assert.equal(all(refreshed.tree,node=>node.props?.id==='description')[0].props.value,'');
+});
+test('navigation context resolves only actual unique categories and valid emergency types',()=>{
+ assert.equal(categoryFromContext(categories,'?service=Plumber'),'plumbing-id');assert.equal(categoryFromContext(categories,'?categoryId=electric-id'),'electric-id');assert.equal(categoryFromContext(categories,'?categoryId=fake'),'');assert.equal(categoryFromContext(categories,'?service=nonexistent'),'');
+ assert.equal(emergencyFromContext('?emergencyType=FLOODING'),'FLOODING');assert.equal(emergencyFromContext('?emergencyType=unknown'),'');
+});
+test('creation preselects emergency/category context but keeps controls editable',async()=>{
+ const h=harness(Page,{search:'?service=Plumber&emergencyType=FLOODING'});await h.settle();assert.equal(all(h.tree,node=>node.props?.id==='categoryId')[0].props.value,'plumbing-id');assert.equal(all(h.tree,node=>node.props?.id==='emergencyType')[0].props.value,'FLOODING');
+ h.input('categoryId','electric-id');assert.equal(all(h.tree,node=>node.props?.id==='categoryId')[0].props.value,'electric-id');
+});
+test('dashboard, marketing services and emergency actions preserve navigation intent',async()=>{
+ const dashboard=harness(Dashboard);await dashboard.settle();const service=all(dashboard.tree,node=>node.type==='button'&&text(node).includes('Plumbing'))[0];service.props.onClick();assert.match(dashboard.navigation[0][0],/categoryId=plumbing-id/);
+ const marketing=harness(Marketing);await marketing.settle();all(marketing.tree,node=>node.type==='button')[0].props.onClick();assert.match(marketing.navigation[0][0],/categoryId=plumbing-id/);
+ const emergency=harness(Emergency);all(emergency.tree,node=>node.type==='button'&&text(node).includes('Flooding or water'))[0].props.onClick();emergency.render();all(emergency.tree,node=>node.type==='button'&&text(node).includes('Request Urgent'))[0].props.onClick();assert.match(emergency.navigation[0][0],/emergencyType=FLOODING/);assert.match(emergency.navigation[0][0],/service=Plumber/);
+});
+
+
+test('video duration is checked and a valid video uses the exact multipart field',async()=>{
+ const original=globalThis.document;let duration=301;
+ globalThis.document={createElement:()=>({duration,removeAttribute(){},load(){},set src(value){queueMicrotask(()=>this.onloadedmetadata());}})};
+ try{
+  const h=harness();await h.settle();await h.fill();await h.save();
+  const select=()=>all(h.tree,node=>node.props?.id==='repairVideo')[0].props.onChange({target:{files:[new File(['video'],'test.mp4',{type:'video/mp4'})],value:'x'}});
+  await select();h.render();assert.match(text(h.tree),/must not exceed 5 minutes/);
+  duration=300;await select();h.render();
+  h.respond(async()=>({success:true,data:{requestId:'draft-1',images:[],video:{mediaUrl:'https://example.com/video.mp4'}}}));
+  await h.upload();assert.deepEqual([...h.calls.at(-1).data.keys()],['video']);assert.equal(h.calls.at(-1).data.get('video').type,'video/mp4');
+ }finally{if(original===undefined)delete globalThis.document;else globalThis.document=original;}
+});
+
+test('unconfirmed final submission can safely retry using the same request ID',async()=>{
+ const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();await h.upload();
+ h.respond(async()=>{throw new Error('network');});await h.submit();assert.match(text(h.tree),/may already be available/);
+ h.respond(async()=>({request:submitted,alreadySubmitted:true}));await h.submit();assert.match(text(h.tree),/repair request has been submitted/);
+ const submissions=h.calls.filter(call=>call.url.endsWith('/submit'));assert.equal(submissions.length,2);assert.equal(submissions[0].url,submissions[1].url);
+});
+
+test('customer login retains the selected category/emergency query from the route guard',async()=>{
+ const h=harness(Login,{from:{pathname:'/repair-requests/new',search:'?service=Plumber&emergencyType=FLOODING',hash:''}});
+ await all(h.tree,node=>node.type==='form')[0].props.onSubmit({identifier:'customer@example.com',password:'example-only'});
+ assert.equal(h.navigation[0][0],'/repair-requests/new?service=Plumber&emergencyType=FLOODING');
+});
+
+
+test('legacy categories cannot be selected by ID or alias as approved services',()=>{
+ const legacy=[{id:'old-electrical',name:'Electrical'},{id:'old-hvac',name:'HVAC'},{id:'old-carpentry',name:'Carpentry'},...categories];
+ assert.equal(categoryFromContext(legacy,'?service=Electrician'),'electric-id');
+ assert.equal(categoryFromContext(legacy,'?categoryId=old-electrical'),'');
+ assert.equal(categoryFromContext(legacy,'?service=Electrical'),'');
+ assert.equal(categoryFromContext(legacy,'?service=AC'),'');
+ assert.equal(categoryFromContext(legacy,'?service=Cleaning'),'');
+});
+
+test('dashboard and request category selection hide provisional services returned by the API',async()=>{
+ const response=async config=>config.url==='/profile/me'?{profile:{id:'customer-1',customerProfile:{}}}:{categories:[...categories,{id:'old-electrical',name:'Electrical'},{id:'hvac',name:'HVAC'},{id:'roof',name:'Roofing'}]};
+ const dashboard=harness(Dashboard,{initialResponse:response});await dashboard.settle();
+ assert.equal(all(dashboard.tree,node=>node.type==='button'&&/Electrical|HVAC|Roofing/.test(text(node))).length,0);
+ const creation=harness(Page,{initialResponse:response});await creation.settle();
+ assert.equal(all(creation.tree,node=>node.type==='option'&&['old-electrical','hvac','roof'].includes(node.props.value)).length,0);
+});
+
+test('landing definitions contain exactly the eight approved customer-facing labels',async()=>{
+ const definitions=(await source('../src/components/landing/landingContent.js')).replace(/^import (\w+) from '[^']+';$/gm,'const $1 = "test-image";');
+ const {SERVICES}=await import(url(definitions));
+ assert.deepEqual(SERVICES.map(service=>service.label),['Plumbing','Electrician','Carpenter','Painter','Sofa Cleaning','Washroom Cleaning','Deep House Cleaning','Water Tank Cleaning']);
+ assert.deepEqual(SERVICES.map(service=>service.code),SERVICES.map(service=>service.label));
+});
+
+test('saved details show a compact read-only summary with secondary reference and no restart action',async()=>{
+ const h=harness();await h.settle();await h.fill();await h.save();
+ assert.match(text(h.tree),/Your repair details are saved/);assert.match(text(h.tree),/House 10/);assert.match(text(h.tree),/Plumbing/);
+ const references=all(h.tree,node=>node.type==='details');assert.equal(references.length,1);assert.match(text(references[0]),/draft-1/);
+ assert.equal(all(h.tree,node=>node.type==='h1'&&text(node).includes('draft-1')).length,0);
+ assert.equal(h.button('Start another draft'),undefined);assert.equal(h.button('Start a new request'),undefined);
+ assert.equal(all(h.tree,node=>node.type==='form').length,0);assert.equal(h.button('Submit Request'),undefined);
+ assert.match(text(h.tree),/won’t be able to continue it after a refresh/);
+});
+
+test('selected photos can be removed before upload and cannot be removed while upload is pending',async()=>{
+ const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();
+ let preview=all(h.tree,node=>node.type?.name==='MediaPreview')[0];assert.ok(preview);preview.props.onRemove(preview.props.item.id);h.render();
+ assert.equal(all(h.tree,node=>node.type?.name==='MediaPreview').length,0);assert.equal(h.button('Upload & Continue').props.disabled,true);
+ await h.selectImage();preview=all(h.tree,node=>node.type?.name==='MediaPreview')[0];
+ let finish;h.respond(()=>new Promise(resolve=>{finish=resolve;}));const pending=h.button('Upload & Continue').props.onClick();await Promise.resolve();
+ preview.props.onRemove(preview.props.item.id);h.render();assert.equal(all(h.tree,node=>node.type?.name==='MediaPreview').length,1);
+ assert.equal(all(h.tree,node=>node.type?.name==='MediaPreview')[0].props.disabled,true);
+ finish({success:true,data:{requestId:'draft-1',images:[{mediaUrl:'https://example.com/photo.jpg'}],video:null}});await pending;h.render();
+ assert.equal(h.calls.some(call=>call.method==='delete'),false);
+});
+
+test('photo picker rejects unsupported, empty, oversized and excessive selections',async()=>{
+ const h=harness();await h.settle();await h.fill();await h.save();
+ const choose=async files=>{await all(h.tree,node=>node.props?.id==='repairImages')[0].props.onChange({target:{files,value:'x'}});h.render();};
+ const good=new File(['x'],'photo.jpg',{type:'image/jpeg'});
+ for(const files of [[new File(['x'],'bad.webp',{type:'image/webp'})],[new File([],'empty.jpg',{type:'image/jpeg'})],[{name:'large.jpg',type:'image/jpeg',size:100*1024*1024+1}],Array(11).fill(good)]){
+  await choose(files);assert.ok(all(h.tree,node=>node.props?.role==='alert').length);assert.equal(all(h.tree,node=>node.type?.name==='MediaPreview').length,0);
+ }
+});
+
+test('combined photos and video are confirmed together before final submission',async()=>{
+ const original=globalThis.document;globalThis.document={createElement:()=>({duration:15,removeAttribute(){},load(){},set src(value){queueMicrotask(()=>this.onloadedmetadata());}})};
+ try{
+  const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();
+  await all(h.tree,node=>node.props?.id==='repairVideo')[0].props.onChange({target:{files:[new File(['clip'],'repair.mp4',{type:'video/mp4'})],value:'x'}});h.render();
+  const video=all(h.tree,node=>node.type?.name==='MediaPreview'&&node.props.isVideo)[0];assert.ok(video);
+  h.respond(async()=>({success:true,data:{requestId:'draft-1',images:[{mediaUrl:'https://example.com/image.jpg'}],video:{mediaUrl:'https://example.com/video.mp4'}}}));
+  await h.upload();assert.deepEqual([...h.calls.at(-1).data.keys()],['images','video']);
+  assert.match(text(h.tree),/Your files are saved/);assert.match(text(h.tree),/1 video/);assert.ok(h.button('Submit Request'));
+ }finally{if(original===undefined)delete globalThis.document;else globalThis.document=original;}
+});
+
+test('completed upload handlers cannot repeat a previously confirmed upload',async()=>{
+ const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();const handler=h.button('Upload & Continue').props.onClick;
+ await handler();const count=h.calls.length;await handler();assert.equal(h.calls.length,count);
+});
+
+test('authorization/validation submission failures never advance to success',async()=>{
+ for(const status of [400,401,403,404]){
+  const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();await h.upload();
+  h.respond(async()=>{throw {response:{status,data:{message:'Unable to submit this request'}}};});await h.submit();
+  assert.match(text(h.tree),/Unable to submit this request/);assert.equal(h.button('Go to Dashboard'),undefined);assert.ok(h.button('Submit Request'));
+ }
+});
+
+test('success shows submitted summary, completed steps and dashboard navigation only',async()=>{
+ const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();await h.upload();await h.submit();
+ assert.match(text(h.tree),/Your repair request has been submitted!/);assert.match(text(h.tree),/Submitted successfully/);
+ assert.equal(all(h.tree,node=>node.props?.['aria-current']==='step').length,0);
+ assert.equal(all(h.tree,node=>node.type==='li'&&text(node).includes('completed')).length,3);
+ h.button('Go to Dashboard').props.onClick();assert.equal(h.navigation[0][0],'/dashboard');
+ assert.equal(h.button('View My Requests'),undefined);assert.doesNotMatch(text(h.tree),/provider assigned|offer received|bidding activity/i);
+});
+
+test('unknown transfer totals are indeterminate and 100 percent is not upload confirmation',async()=>{
+ const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();let finish;
+ h.respond(config=>{config.onUploadProgress({loaded:1});return new Promise(resolve=>{finish=resolve;});});
+ const pending=h.button('Upload & Continue').props.onClick();await Promise.resolve();h.render();
+ assert.equal(all(h.tree,node=>node.props?.role==='progressbar')[0].props['aria-valuenow'],undefined);
+ assert.doesNotMatch(text(h.tree),/0% transferred|Your files are saved/);
+ h.calls.at(-1).onUploadProgress({loaded:200,total:100});h.render();
+ assert.equal(all(h.tree,node=>node.props?.role==='progressbar')[0].props['aria-valuenow'],100);assert.match(text(h.tree),/Finishing up/);assert.equal(h.button('Submit Request'),undefined);
+ finish({success:true,data:{requestId:'draft-1',images:[{mediaUrl:'https://example.com/image.jpg'}],video:null}});await pending;h.render();assert.ok(h.button('Submit Request'));
+});
+
+test('progress and media controls provide accessible states and responsive layout',()=>{
+ const steps=presentation.RepairSteps({current:2});const items=all(steps,node=>node.type==='li');assert.equal(items.length,3);assert.equal(items[1].props['aria-current'],'step');assert.match(text(items[0]),/completed/);
+ const summary=presentation.RepairSummary({request:draft,categoryName:'Plumbing'});assert.equal(summary.props['aria-label'],'Repair summary');assert.ok(all(summary,node=>node.props?.className?.includes('sm:grid-cols-2')).length);
+});
