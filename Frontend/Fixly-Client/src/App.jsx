@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+﻿import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import socket from './services/socket';
 import PublicLayout from './layouts/PublicLayout.jsx';
@@ -25,6 +25,13 @@ import EmergencyPage from './pages/customer/EmergencyPage.jsx';
 import CustomerProfilePage from './pages/customer/CustomerProfilePage.jsx';
 
 import { ROUTES } from './utils/routes.js';
+import ProviderOnlyRoute from './components/common/ProviderOnlyRoute.jsx';
+import ProviderOnboardingPage from './pages/provider/ProviderOnboardingPage.jsx';
+import ProviderDashboardPage from './pages/provider/ProviderDashboardPage.jsx';
+import ProviderRequestsPage from './pages/provider/ProviderRequestsPage.jsx';
+import ProviderJobDetailPage from './pages/provider/ProviderJobDetailPage.jsx';
+import ProviderEarningsPage from './pages/provider/ProviderEarningsPage.jsx';
+import ProviderReviewsPage from './pages/provider/ProviderReviewsPage.jsx';
 import { useDispatch } from 'react-redux';
 import { restoreSession } from './store/authSlice.js';
 import CustomerOnlyRoute from './components/common/CustomerOnlyRoute.jsx';
@@ -97,6 +104,15 @@ export default function App() {
               path={ROUTES.createRepairRequest}
               element={<CreateRepairRequestPage />}
             />
+          </Route>
+
+          <Route element={<ProviderOnlyRoute />}>
+            <Route path={ROUTES.providerOnboarding} element={<ProviderOnboardingPage />} />
+            <Route path={ROUTES.providerDashboard} element={<ProviderDashboardPage />} />
+            <Route path={ROUTES.providerRequests} element={<ProviderRequestsPage />} />
+            <Route path={ROUTES.providerJobDetail} element={<ProviderJobDetailPage />} />
+            <Route path={ROUTES.providerEarnings} element={<ProviderEarningsPage />} />
+            <Route path={ROUTES.providerReviews} element={<ProviderReviewsPage />} />
           </Route>
 
         </Route>
