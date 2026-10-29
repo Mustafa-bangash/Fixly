@@ -19,5 +19,11 @@ export const ROUTES = {
   privacy: '/privacy',
   info: (slug) => `/info/${slug}`,
   createRepairRequest: '/repair-requests/new',
+  providerOnboarding: '/provider/onboarding',
+  providerDashboard: '/provider/dashboard',
+  providerRequests: '/provider/requests',
+  providerJobDetail: '/provider/job/:id',
+  providerEarnings: '/provider/earnings',
+  providerReviews: '/provider/reviews',
 };
 
