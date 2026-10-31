@@ -94,8 +94,6 @@ export default function App() {
           <Route path={ROUTES.forgotPassword} element={<ForgotPasswordPage />} />
           <Route path={ROUTES.resetPassword} element={<ResetPasswordPage />} />
 
-          {/* Fallback */}
-          <Route path="*" element={<Navigate to={ROUTES.home} replace />} />
 
           <Route element={<CustomerOnlyRoute />}>
             <Route path={ROUTES.dashboard} element={<CustomerDashboardPage />} />
@@ -118,6 +116,8 @@ export default function App() {
             <Route path={ROUTES.providerReviews} element={<ProviderReviewsPage />} />
           </Route>
 
+          {/* Fallback */}
+          <Route path="*" element={<Navigate to={ROUTES.home} replace />} />
         </Route>
       </Routes>
     </BrowserRouter>

@@ -1,6 +1,4 @@
 import { useState } from 'react';
-import { ROUTES } from '../../utils/routes.js';
-import { Link } from 'react-router-dom';
 
 const MOCK_JOBS = [
   { id: 'J-1042', title: 'Kitchen sink pipe leaking', cat: 'Plumber', area: 'Satellite Town', city: 'Rawalpindi', posted: '2 hours ago', closesIn: '30 hrs', cust: 'Sana A.', media: 2, emergency: false },
