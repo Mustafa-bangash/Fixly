@@ -1,0 +1,89 @@
+1. FUNCTIONALITY NAME
+Private conversations, persisted messages and Socket.IO - implemented backend; frontend supports existing customer conversations.
+
+2. PURPOSE
+Keep repair-specific discussions private and persist messages before broadcasting them to authorized participants.
+
+3. HIGH-LEVEL ARCHITECTURE
+HTTP /conversations -> requireAuth -> conversationService -> PostgreSQL
+HTTP /:id/messages -> messageService -> Message + Conversation.updatedAt transaction
+Socket handshake cookie -> socketAuth -> room join -> getAccessibleConversation
+message:send -> sendMessage -> DB commit -> room message:new
+HTTP message POST persists but does NOT emit Socket.IO event
+
+4. SOURCE CODE MAP
+src/routes/conversationRoutes.js and messageRoutes.js (mergeParams).
+src/controllers/conversationController.js: open/list/detail.
+src/controllers/messageController.js: send/history.
+src/services/conversationService.js: createOrGetConversation, listMyConversations,
+getAccessibleConversation, assertCanSendMessage.
+src/services/messageService.js: sendMessage/getConversationMessages.
+src/middleware/socketAuth.js and src/app.js: handshake/events/rooms.
+
+5. EXECUTION FLOW
+1. HTTP participant identity comes from verified session; ADMIN excluded by services.
+2. Open resolves owner/target provider; returns existing authorized conversation,
+   including history after another provider is booked.
+3. New conversation requires OPEN request, matching booking if any, existing provider
+   profile and a request broadcast or bid for that provider. Upsert prevents duplicates.
+4. List filters by customerId/providerId and includes latest message + counterpart.
+5. Message read validates membership, fetches latest bounded rows, reverses ascending.
+6. Send checks membership, OPEN conversation and booked job participants if job exists.
+7. Transaction creates Message with authenticated sender and updates conversation time.
+8. Socket send additionally requires joined room; server broadcasts persisted message.
+
+6. DATABASE AND DATA MODEL
+Conversation(requestId,customerId,providerId,status,createdAt,updatedAt), unique
+(requestId,providerId). Message has senderId/content/sentAt and optional legacy
+jobId/conversationId. RequestBroadcast/Bid gate new provider involvement; Job gates
+post-booking writes. Conversation migration 20261012223509 preserves legacy job links.
+
+7. API CONTRACTS
+All HTTP routes require auth, cookie or supported Bearer token:
+GET /api/conversations -> {conversations}; POST same {requestId,providerId?} ->
+200 {message,conversation}; providerId required for customer, provider defaults self.
+GET /api/conversations/:conversationId -> {conversation}.
+GET /:conversationId/messages?limit=50 -> {messages}, latest 1-100, oldest first;
+limit coerced/clamped (invalid noninteger defaults 50), no history cursor.
+POST /:conversationId/messages {content} -> 201 {message,data:<saved message>}.
+Socket uses fixly_token cookie only: emit conversation:join {conversationId},
+receive conversation:joined; emit message:send {conversationId,content}, receive
+message:new; conversation:leave exits room; chat:error carries {event,message}.
+Errors: 400 missing/content >5000, 403 membership/locked/booking, 404 missing, 500 unknown.
+
+8. FRONTEND/BACKEND COMMUNICATION
+messagingApi.js GETs list/detail/history; useCustomerMessages loads/validates them.
+useConversationChat joins/sends via socket and reconciles persisted messages on
+reconnect. Existing UI has no conversation-creation client; customer needs recorded
+conversation. See ../../Frontend/Fixly-Client/developer-notes/chat.txt.
+
+9. SECURITY AND VALIDATION
+Sender ID never comes from body. Customer cannot read another customer's room;
+provider cannot open another provider's room. Locked/history membership remains
+readable but locked send is rejected. Message text trimmed and React renders text.
+Handshake checks User verification/role/tokenVersion; room joins recheck membership.
+
+10. ERROR HANDLING AND EDGE CASES
+Socket join is separate from send; emitting before joined room fails.
+HTTP POST success does not notify connected recipients. Room errors lack correlated
+send IDs; no ack/idempotency token exists. Conversation/message controllers log raw
+unexpected errors unlike newer auth/profile/request sanitizers; see security.txt.
+
+11. TESTING
+Frontend ../../Frontend/Fixly-Client/test/messagingRead.test.js covers HTTP boundaries, room events, uncertain
+send/reconnect, membership UI and stale-owner results using mocked sockets/API.
+No dedicated backend chat/socket test file exists; auth/profile tests are not chat
+service authorization coverage. Live multi-browser behavior remains unverified here.
+
+12. MAINTENANCE GUIDE
+Change HTTP and socket send behavior together because they share sendMessage.
+Keep DB commit before broadcast, participant checks and unique conversation key.
+If adding delivery IDs/older-history cursor, update frontend reconciliation and
+contracts. Verify authorization on every new read/send entry point.
+
+13. KNOWN LIMITATIONS
+No read receipts, presence, unread counts, attachments, typing indicators, older
+history cursor, distributed socket adapter or explicit conversation lock workflow.
+Socket auth is at connection time; existing connections do not revalidate current
+User/tokenVersion on every event. Job checks and message writes are not one shared
+transaction, leaving a booking/lock race for future review; no code changed here.

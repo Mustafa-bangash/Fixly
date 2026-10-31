@@ -1,0 +1,78 @@
+1. FUNCTIONALITY NAME
+Completed job history projection - implemented opt-in customer reads.
+
+2. PURPOSE
+Expose recorded completed work, payment, review and warranty without equating a quote or completion with actual payment.
+
+3. HIGH-LEVEL ARCHITECTURE
+GET owned repair requests + history=completed
+  -> eligibility in DB before count/page -> completed Job + public provider
+  -> optional Payment/Rating/Warranty + other bid prices -> completedJob DTO
+  -> CustomerHistoryPage
+
+4. SOURCE CODE MAP
+src/services/repairRequestService.js: completedHistory, historyEligibility,
+completedJobSelect/historyProjection, completedJobProfile, providerRatingAggregates;
+listMyRepairRequests/getMyRepairRequest switch projection explicitly.
+src/routes/repairRequestRoutes.js and controllers/repairRequestController.js reuse
+existing read URLs. ../docs/customer-request-read-api.md contains extended contract.
+
+5. EXECUTION FLOW
+1. Validate history selector and compatible list status.
+2. Require owned request COMPLETED plus related Job owned by same customer,
+   status COMPLETED and nonnull completedAt.
+3. Count/page that eligible set, order job completion DESC then request ID DESC.
+4. Read public job relations and aggregate provider ratings once per page.
+5. Project nullable records truthfully; opt-in detail includes ordinary public media.
+6. No GET updates completion/payment/warranty status or creates RepairHistory rows.
+
+6. DATABASE AND DATA MODEL
+RepairRequest -> Job -> ProviderProfile/User, acceptedBid, Payment, Rating,
+Warranty. Separate RepairHistory model is NOT the data source. Payment/rating/
+warranty presence never defines eligibility. acceptedBidPrice is null if linked
+request/provider associations mismatch. Rating must match customer/provider.
+Both list and opt-in detail use RepeatableRead; no history-specific migration.
+
+7. API CONTRACTS
+GET /api/repair-requests?history=completed[&status=COMPLETED&page=1&limit=20]
+-> {requests,pagination}; GET /:requestId?history=completed -> {request}.
+Each base request gains completedJob:{id,completedAt,provider:{fullName,
+profilePhotoUrl,isVerified,completedJobsCount,ratingAverage,ratingCount},
+acceptedBidPrice,payment,customerRating,warranty,otherBidPrices}.
+payment:{amount,method,walletProvider,status,paidAt}; rating:{stars,writtenReview,
+createdAt}; warranty:{issuedAt,expiresAt,status}. Optional relations nullable.
+Decimal fields are strings. Other prices are PENDING/REJECTED bids, no identities.
+Auth+CUSTOMER required; invalid selector/status 400, missing/foreign/ineligible 404.
+Ordinary status=COMPLETED WITHOUT history retains old projection and eligibility.
+
+8. FRONTEND/BACKEND COMMUNICATION
+repairRequestApi.getCompletedRepairHistory/getCompletedRepair explicitly opt in;
+useCompletedHistory fetches pages/details and refreshes on window focus.
+See ../../Frontend/Fixly-Client/developer-notes/completed-history.txt.
+
+9. SECURITY AND VALIDATION
+Request AND job ownership checked before pagination. Public projections exclude
+provider contacts/documents/coordinates, payouts, claims and other review text.
+Persisted statuses remain authoritative; dates do not repair inconsistent records.
+
+10. ERROR HANDLING AND EDGE CASES
+Missing payment is null, not paid quote. Payment PENDING/DISPUTED must not label
+amount as paid. Missing warranty is not expired coverage. Job/request status mismatch
+excludes history but ordinary owned detail may remain readable. Zero ratings has
+null average; no invented currency, appointment or receipt ID.
+
+11. TESTING
+node --import tsx --test test/completedHistory.test.js
+Covers all eligibility conditions, pre-pagination filtering, ownership, sorting,
+null relations, exact Decimal projection, privacy and ordinary-read compatibility.
+Mocked persistence does not prove actual eligible completed jobs exist locally.
+
+12. MAINTENANCE GUIDE
+Keep eligibility identical for count/list/detail. Review associations before
+adding nested data; update frontend validCompletedRepair/presentation fixtures.
+Do not replace payment amount with accepted bid amount as a fallback.
+
+13. KNOWN LIMITATIONS
+No job completion creation workflow, payment processor, rating submission,
+warranty claim creation, receipt download or RepairHistory writer. Frontend view
+is implemented now; older backend doc language describing it as future is stale.

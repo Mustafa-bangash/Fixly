@@ -1,0 +1,85 @@
+1. FUNCTIONALITY NAME
+Customer conversations and real-time messaging - implemented for existing authorized conversations.
+
+2. PURPOSE
+Show persisted discussion history and send through live room transport without inventing delivery success after uncertain outcomes.
+
+3. HIGH-LEVEL ARCHITECTURE
+CustomerMessagesPage -> useCustomerMessages -> messagingApi GET list/detail/history
+                           |-> owned request GET -> category cache
+                           |-> useConversationChat -> socket singleton
+cookie handshake -> conversation:join -> conversation:joined -> reconcile HTTP
+send draft -> volatile message:send -> persisted message:new -> deduplicate + confirm
+reconnect/timeout/error -> HTTP reconcile, never automatic resend
+
+4. SOURCE CODE MAP
+src/pages/customer/CustomerMessagesPage.jsx: conversation list/bubbles/composer.
+src/hooks/useCustomerMessages.js: HTTP list/history/permission loading, category
+lookup cache, owner/selection/revision guards, focus refresh and session retry.
+src/hooks/useConversationChat.js: validPersistedMessage/mergeMessages, connect/join/
+receive/send/reconciliation, uncertain draft state and timer.
+src/api/messagingApi.js: read-only HTTP adapters.
+src/services/socket.js: credentialed autoConnect:false singleton on API origin.
+
+5. EXECUTION FLOW
+1. Load recorded conversations and resolve service categories from owned requests.
+2. Select first/current conversation; load authorized detail and latest 100 messages.
+3. Enable socket only for confirmed initialized CUSTOMER with no session error.
+4. Connect, install listeners, join selected room; join acknowledgement triggers
+   HTTP reconciliation to close history/join and reconnect gaps.
+5. Send only when joined, authorized and backend-derived conversation/job permits.
+6. Trim 1-5000 character draft and volatile-emit once; no optimistic persisted bubble.
+7. Confirm only a newly persisted matching own message absent from pre-send IDs;
+   clear unchanged matching draft then release pending state.
+8. Receive deduplicates by ID/orders by timestamp+ID and updates latest preview.
+9. Disconnect/error/15-second timeout preserves uncertain draft; no automatic resend.
+
+6. DATABASE AND DATA MODEL
+No browser message DB. Server Conversation/Message/Job define participants and
+permission. Drafts are per-user/per-conversation in memory only. Category cache is
+scoped to current user. Server returns recent history, not an older-message cursor.
+
+7. API CONTRACTS
+GET /api/conversations -> {conversations}; GET /:id -> {conversation};
+GET /:id/messages?limit=100 -> {messages}. Owned request detail resolves category.
+Socket emits conversation:join/leave {conversationId}, message:send
+{conversationId,content}; receives conversation:joined/message:new/chat:error.
+No client HTTP message POST or conversation POST adapter is present, though backend
+supports them. Backend HTTP sends do not broadcast. See backend chat.txt.
+
+8. FRONTEND/BACKEND COMMUNICATION
+withCredentials applies to HTTP and socket handshake. HTTP history is authority
+for missed events; socket emit alone is not confirmation. Auth connection failures
+stop socket retries and trigger restoreSession; listeners clean up on selection/
+unmount/session changes. App's socket listeners only log connect/disconnect.
+
+9. SECURITY AND VALIDATION
+Route + enabled state + expected participants/IDs validate responses/events.
+No verification badge, unread count, sample provider identity or fake rating.
+Backend enforces actual room participation and booked-provider sends; frontend
+permission checks are only UI gating. React renders message text, not raw HTML.
+
+10. ERROR HANDLING AND EDGE CASES
+Empty list/history are honest empty states. 403/404 membership failures block
+composer. Unknown chat:error cannot be correlated to one send, so state is uncertain.
+No send ID/ack exists; matching content reconciliation cannot distinguish identical
+text sent simultaneously from another tab. History refresh merges events received
+while GET was pending; stale owner/selection data is ignored.
+
+11. TESTING
+node --test test/messagingRead.test.js
+Tests transform JSX/hooks with mocked socket/HTTP: read mapping, category failure,
+room joins/reconnect, send bounds, uncertainty, deduplication and owner isolation.
+No live two-browser Socket.IO/PostgreSQL test or backend chat-specific suite exists.
+
+12. MAINTENANCE GUIDE
+Keep HTTP read permissions and real-time gating aligned. Test out-of-order
+history/events, stale joins, disconnect during send, same-content messages and
+unmount cleanup after transport changes. A future reliable send ID must be added
+on both server and client before assuming exactly-once delivery.
+
+13. KNOWN LIMITATIONS
+No create-conversation UI, provider chat page, read receipts/unread counts,
+attachments, presence/typing, older history paging or automatic uncertain resend.
+Already-connected server sockets are not reauthenticated per event. Views elsewhere
+that link Chat only open this existing-conversations screen.

@@ -1,0 +1,72 @@
+1. FUNCTIONALITY NAME
+Compare Offers and recorded offer detail - implemented read-only customer integration.
+
+2. PURPOSE
+Compare persisted quote/provider data while making absent hiring, reviews and reliability features explicit.
+
+3. HIGH-LEVEL ARCHITECTURE
+selected request -> getMyRepairRequest detail
+                 -> loadAllMyRepairRequestOffers -> all pages + stable context
+                 -> validOffer -> offerPresentation -> offers / offer_detail view
+confirm/site-visit/pay/rate controls -X-> unsupportedAction, no backend writes
+
+4. SOURCE CODE MAP
+src/pages/customer/CustomerRequestsPage.jsx: offersAttempt/offersState,
+selectedOffer owner/request keys and offer detail UI.
+src/utils/customerRequests.js: validOffer/loadAllMyRepairRequestOffers,
+offerPresentation/offersError. src/api/repairRequestApi.js: getMyRepairRequestOffers.
+
+5. EXECUTION FLOW
+1. Opening offers starts abortable load for current user and request.
+2. Fetch newest pages at 100, validate request context/asOf/pagination/status/data.
+3. Require stable totals/context between pages; reject duplicate or missing IDs.
+4. Map exact decimal quote string, real ETA/note, professional badge, rating/count
+   and approved skills. Offer ID stays distinct from provider user ID.
+5. Selecting detail resolves against currently loaded offers; closing/owner change
+   clears state. Unsupported downstream actions do not send writes.
+
+6. DATABASE AND DATA MODEL
+Backend Bid, ProviderProfile/User, approved ProviderSkill/ServiceCategory and
+Rating aggregate. No synthetic provider records in client. Missing review bodies,
+work history/reliability and site visit data are not fabricated.
+
+7. API CONTRACTS
+GET /api/repair-requests/:id/offers?page=N&limit=100&sort=newest ->
+{request:{id,status,biddingDeadline,biddingDeadlinePassed,hasJob},offers,pagination,asOf}.
+Each offer has id/status/price/etaMinutes/note/createdAt and public provider data.
+Backend also accepts status and sort priceAsc/etaAsc; UI loader currently uses newest.
+Visible statuses PENDING/ACCEPTED/REJECTED; DRAFT empty, WITHDRAWN hidden.
+401/403/404/400 mapped safely; other failure shows retryable unavailable state.
+
+8. FRONTEND/BACKEND COMMUNICATION
+Credentialed Axios supplies session; abort signal and owner/request/attempt keys
+stop stale comparisons. Backend ownership and public projections described in
+../../../Backend/developer-notes/offers.txt. Historical visibility is not hiring
+permission; elapsed deadline and accepted bid are contextual data only.
+
+9. SECURITY AND VALIDATION
+Client validates decimal-string price and finite rating [1,5] when present;
+provider photo used only for HTTPS URL. Backend determines membership and fields.
+No fixed default rating/professional verification is invented.
+
+10. ERROR HANDLING AND EDGE CASES
+No approved skills -> truthful empty label; rating null -> Not rated; missing
+name/photo/note handled separately. Partial paging failure shows error rather than
+incomplete comparison. Ranking badges hidden; multiple offers from one provider
+remain distinct. Amount formatting preserves decimal string, not float rounding.
+
+11. TESTING
+node --test test/customerRequests.test.js
+Includes offers status/history/decimals/empty/errors/multipage validation and
+stale-selection boundaries. Backend ../../../Backend/test/customerOffers.test.js tests DTO separately.
+No live provider offer creation or acceptance is tested by these read fixtures.
+
+12. MAINTENANCE GUIDE
+Keep validOffer, presentation and backend projection aligned. If adding hiring,
+create separate server-authorized mutation and eligible-set rules; do not infer
+eligibility from GET. Test totals/context changing between pages and duplicate bids.
+
+13. KNOWN LIMITATIONS
+No actual bid acceptance, job creation, site visit, ranking, review-detail feed,
+provider bidding client or selected-provider conversation creation. Existing tracking/
+payment/rating screens in same file are not evidence of working write APIs.

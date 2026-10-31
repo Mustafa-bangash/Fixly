@@ -1,0 +1,74 @@
+1. FUNCTIONALITY NAME
+Customer profile/settings and accessible photo menu - implemented API integration.
+
+2. PURPOSE
+Edit actual customer profile data and keep shared displayed identity consistent only after server confirmation.
+
+3. HIGH-LEVEL ARCHITECTURE
+CustomerProfilePage -> profileSlice thunk -> profileApi -> /profile/me
+ confirmed profile -> profile reducer + syncProfileUser -> auth/header cache
+ProfilePhotoControl -> validate file -> FormData photo -> cloud-backed backend
+logout success/clearUser -> profile state reset
+
+4. SOURCE CODE MAP
+src/pages/customer/CustomerProfilePage.jsx: keyed form, save/photo/remove/logout.
+src/store/profileSlice.js: fetchProfile/saveProfile/uploadProfilePhoto/removeProfilePhoto,
+submitProfilePhoto; shared requestId/owner checks and busy/error/success state.
+src/utils/profileValidation.js: buildProfilePatch and validateProfilePhoto.
+src/components/common/ProfilePhotoControl.jsx: initials/photo, keyboard menu,
+hidden file input, outside-click/blur/Escape closing and pending announcements.
+src/api/profileApi.js; src/store/authSlice.js: syncProfileUser.
+
+5. EXECUTION FLOW
+1. Fetch on current-user mount, abort on cleanup; accept only matching CUSTOMER.
+2. Initialize form from fetched profile, email read-only.
+3. buildProfilePatch validates and sends only changed name/phone/address text.
+4. Server response replaces confirmed form and synchronizes auth public fields.
+5. Validate local static format/size, dispatch upload with photo FormData; remove
+   uses DELETE. Server does content validation and external storage.
+6. Photo menu handles focus/navigation without sending requests just on opening.
+
+6. DATABASE AND DATA MODEL
+Backend User and CustomerProfile hold profile/address; no browser DB.
+UI text address clear sends null but never overwrites stored coordinates.
+Redux profile is reset on confirmed logout/clearUser; user-specific keyed state
+prevents another account's profile being displayed.
+
+7. API CONTRACTS
+GET/PATCH /api/profile/me -> {message,profile}.
+PATCH /api/profile/me/photo multipart photo; DELETE same -> same profile envelope.
+JSON PATCH UI only fullName,phone,savedAddressText. Backend also supports coordinate
+pairs and provider fields not exposed here. Errors: 400 invalid, 401/404 session,
+409 phone/photo conflict, 413 >5 MiB, 502/503 cloud failure, 500 unexpected.
+
+8. FRONTEND/BACKEND COMMUNICATION
+profileApi clears shared JSON content type for photo multipart; Axios sends
+cookie. Thunk captures userId/requestId and ignores stale results. Matching 401/404
+clears authentication; other errors keep existing values. Backend details:
+../../../Backend/developer-notes/profiles.txt.
+
+9. SECURITY AND VALIDATION
+Name >=2 trimmed chars, optional +/10-15 digit phone, text address <=1000.
+Photo JPEG/PNG/WebP nonempty <=5 MiB. File is not put in Redux when invalid.
+Client UI is customer-specific; backend guards role/ownership and protected fields.
+
+10. ERROR HANDLING AND EDGE CASES
+No-change save shows local message without request. Failed save/photo does not
+claim success or replace confirmed user. Busy state locks edits and duplicate
+photo requests. Unavailable storage does not invalidate cookie session.
+Header uses text initial avatar, not this photo menu (header-connectivity.txt).
+
+11. TESTING
+node --test test/profileIntegration.test.js test/avatarMenu.test.js test/authBoundary.test.js
+Covers change-only patches, GPS preservation, stale/aborted responses, errors,
+file checks, menu focus/keyboard behavior and session reset using isolated hooks.
+
+12. MAINTENANCE GUIDE
+Extend buildProfilePatch, form fields, thunk validation and backend allowlists
+in concert. Keep request owner and stale result guards when adding parallel flows.
+After changing photo controls test keyboard menu, native picker and busy behavior.
+
+13. KNOWN LIMITATIONS
+No email change, GPS picker, account deletion, direct password change or provider
+profile editor. Backend cleanup can require manual orphan reconciliation; UI does
+not manage Cloudinary public IDs. Native file interaction remains manual testing.

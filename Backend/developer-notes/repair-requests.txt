@@ -1,0 +1,90 @@
+1. FUNCTIONALITY NAME
+Repair request creation, submission and owned reads - implemented customer API.
+
+2. PURPOSE
+Save a repair description before attaching media, then open a validated request for bidding and expose only the owning customer's records.
+
+3. HIGH-LEVEL ARCHITECTURE
+CUSTOMER -> draft POST -> RepairRequest(DRAFT)
+         -> media POST -> RequestMedia + lastActivityAt
+         -> submit POST -> transaction -> OPEN + submittedAt + biddingDeadline
+         -> list/detail GET -> ownership + explicit projections -> frontend
+
+4. SOURCE CODE MAP
+src/routes/repairRequestRoutes.js: CUSTOMER middleware and route order.
+src/controllers/repairRequestController.js: draft/submit/categories/list/detail handlers.
+src/services/repairRequestService.js: createRepairRequestDraft,
+validateSubmissionFields, submitRepairRequest, listMyRepairRequests,
+getMyRepairRequest, publicRequestSelect/publicRequest, positiveInteger.
+Upload and expiry dependencies are in media-storage.txt and draft-cleanup.txt.
+
+5. EXECUTION FLOW
+1. Draft creation validates fields, finds category and creates a server-owned row.
+2. Media upload attaches persisted assets; local file selection alone is insufficient.
+3. Submit checks owner/state/inactivity and validates stored details/media.
+4. Conditionally update still-active DRAFT to OPEN in a transaction, saving deadline.
+5. A fully initialized OPEN row is an idempotent repeat submission.
+6. List counts and pages owned rows in RepeatableRead; detail scopes by owner+ID.
+7. Projection adds media/bid counts; full media array appears only in detail.
+
+6. DATABASE AND DATA MODEL
+RepairRequest -> User(CUSTOMER), ServiceCategory, RequestMedia, Bid and optional Job.
+Fields include text location, optional coordinates and draft/bidding lifecycle.
+DRAFT created with null bidding timestamps; normal bidding lasts 2880 minutes.
+Emergency bidding uses EMERGENCY_BIDDING_DURATION_MINUTES, default 15, integer 15-30.
+Activity expiry 24 hours. Counts exclude WITHDRAWN bids and cleanup-pending/failed
+media. All statuses are persisted enum values; elapsed deadline does not close jobs.
+Relevant migrations: draft lifecycle 20261015143142, nullable coordinates
+20261015151616, cleanup/EXPIRED 20261017144250; see database.txt.
+
+7. API CONTRACTS
+POST /api/repair-requests/drafts {categoryId,description,isComplexJob?,isEmergency?,
+emergencyType?,serviceArea,detailedAddress} -> 201 {message,draft}.
+POST /api/repair-requests/:requestId/submit -> 200
+{message,alreadySubmitted,request}; no body fields required.
+GET /api/repair-requests?page=1&limit=20&status=OPEN ->
+{requests,pagination:{page,limit,total,totalPages}}. Status optional; page <=1000000,
+limit <=100; strict decimal integer strings, no unknown/repeated list parameters.
+GET /api/repair-requests/:requestId -> {request}, UUID 8-4-4-4-12 format.
+Read fields: id/categoryId/description/emergency/complex/status/location/coordinates,
+createdAt/submittedAt/biddingDurationMinutes/biddingDeadline/category,
+bidCount/mediaCount/photoCount/videoCount. Detail adds ordered public media.
+All these routes require auth+CUSTOMER. Public categories documented in categories-admin.txt.
+History selector and offers have separate canonical notes.
+
+8. FRONTEND/BACKEND COMMUNICATION
+repairRequestApi.js -> CreateRepairRequestPage, CustomerRequestsPage and dashboard.
+No client customerId is trusted. Frontend passes real API category/request IDs.
+See ../../Frontend/Fixly-Client/developer-notes/repair-requests.txt and requests.txt.
+
+9. SECURITY AND VALIDATION
+Description trimmed 1-5000 chars; address 1-500; area normalized to Islamabad or
+Rawalpindi. Booleans must be actual booleans. Emergency enum GAS_LEAK,
+ELECTRICAL_SPARK or FLOODING; non-emergency stores null. Category must exist.
+Submission needs 1+ valid available photo/video, <=10 photos and <=1 video.
+Private reads omit raw ownership, cleanup metadata and Cloudinary administration IDs.
+
+10. ERROR HANDLING AND EDGE CASES
+Draft fields/category invalid 400/404; submit foreign owner 403, missing 404,
+wrong state/concurrent modification 409, stale draft 410 (expiry changes commit).
+Reads mask foreign/missing as identical 404; invalid UUID/query 400.
+Separate pages can change between HTTP requests despite per-response snapshot.
+Detail only validates history selector; unrelated query keys are not rejected as
+strictly as list keys. They cannot override server-side ownership.
+
+11. TESTING
+node --import tsx --test test/repairRequest.test.js test/repairRequestRead.test.js
+Creation/submission/upload mocks, expired drafts, deadlines, ownership, counts,
+projections, pagination and safe errors. Live DB transactions/media not proven.
+
+12. MAINTENANCE GUIDE
+Keep count and row filters identical. Add fields through service selections and
+controller DTO plus frontend validators. Test state transitions and idempotent
+submission before changing deadlines/expiry. Never imply that a read schedules
+broadcasts or authorizes bid acceptance.
+
+13. KNOWN LIMITATIONS
+No draft PATCH, deletion, dedicated resume flow, public provider job feed, bid
+creation, booking/cancellation, job progression or bidding-deadline worker.
+Owned GET can read DRAFT rows; the creation UI does not implement safe restoration.
+A submitted OPEN request does not automatically notify matching providers.

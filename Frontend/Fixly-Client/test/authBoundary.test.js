@@ -120,3 +120,25 @@ test('API base normalizes origins, /api suffixes and trailing slashes; credentia
     assert.equal(api.defaults.withCredentials, true);
   }
 });
+
+test('provider sessions restore with their server role', async () => {
+  const store = makeStore();
+  const provider = { id: 'provider-1', role: 'PROVIDER' };
+  getCurrentUser = async () => ({ user: provider });
+  await store.dispatch(auth.restoreSession());
+  assert.equal(store.getState().auth.isAuthenticated, true);
+  assert.deepEqual(store.getState().auth.user, provider);
+});
+
+test('late restoration never replaces a newly authenticated user of another role', async () => {
+  for (const [oldRole, newRole] of [['CUSTOMER', 'PROVIDER'], ['PROVIDER', 'CUSTOMER']]) {
+    const store = makeStore();
+    let finish;
+    getCurrentUser = () => new Promise(resolve => { finish = resolve; });
+    const pending = store.dispatch(auth.restoreSession());
+    store.dispatch(auth.setUser({ id: 'new-user', role: newRole }));
+    finish({ user: { id: 'old-user', role: oldRole } });
+    await pending;
+    assert.deepEqual(store.getState().auth.user, { id: 'new-user', role: newRole });
+  }
+});

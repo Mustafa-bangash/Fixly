@@ -1,0 +1,78 @@
+1. FUNCTIONALITY NAME
+Authorization, validation, session cookies and errors - implemented controls with documented gaps.
+
+2. PURPOSE
+Keep roles, ownership and secret-bearing state separate across HTTP and socket entry points.
+
+3. HIGH-LEVEL ARCHITECTURE
+HTTP -> requireAuth(JWT + current User) -> requireRole -> controller -> ownership service
+Socket cookie -> socketAuth -> join membership -> send permission
+public auth endpoints -> input rules + IP limiter -> OTP/account policy
+pending cookie -> hashed challenge lookup (NOT requireAuth)
+
+4. SOURCE CODE MAP
+src/middleware/authMiddleware.js: requireAuth/requireRole.
+src/middleware/socketAuth.js: cookie-only socket identity.
+src/middleware/rateLimitMiddleware.js: shared IP policies.
+src/utils/validators.js, cookieOptions.js, apperror.js, profilePhotoDiagnostics.js.
+Controllers own error mapping; services own field/relationship validation.
+
+5. EXECUTION FLOW
+1. HTTP prefers Bearer token when present, otherwise fixly_token cookie.
+2. JWT verification checks signature/time and id/role claims.
+3. DB lookup confirms account existence, verified status, role and integer tokenVersion.
+4. Middleware sets req.user from DB; route role/service ownership further constrain.
+5. Controller maps AppError status/message and safe unexpected error responses.
+6. Socket handshake validates analogous claims, later events check membership.
+
+6. DATABASE AND DATA MODEL
+User.role/isVerified/tokenVersion are session authority; ProviderProfile.isVerified
+is distinct professional status. PendingProviderRegistration is not a User and
+cannot satisfy authenticated routes. Unique constraints and conditional mutations
+protect races beyond application prechecks (database.txt).
+
+7. API CONTRACTS
+Auth failure 401; deleted HTTP account 404; role denial 403. User-facing errors
+usually {message}, upload errors also success:false. Signup validation includes
+errors array. Auth P2002 -> 409. Production login cookie uses HttpOnly/Secure/
+SameSite=Lax/path /; logout clears matching cookie without DB revocation.
+IP limits per 15 minutes: signup/request five, login/verify ten. New pending resume
+also consumes verify limiter; recovery uses request/verify limiter respectively.
+
+8. FRONTEND/BACKEND COMMUNICATION
+Frontend cached identity is display data, never proof of authentication. Route
+guards wait for /auth/me. Credentialed Axios and cookie-only socket share origin.
+See ../../Frontend/Fixly-Client/developer-notes/sessions-routing.txt and api-state.txt.
+
+9. SECURITY AND VALIDATION
+No client role/user ID can override signup route role or owned request scoping.
+Password/OTP rules in customer-auth.txt/otp-email.txt. Profile edits use allowlists;
+owned photo IDs constrain deletion. CORS is configured to CLIENT_URL, not wildcard.
+SameSite cookie behavior depends on deployment scheme/site; CORS alone is not a
+general authorization or CSRF defense.
+
+10. ERROR HANDLING AND EDGE CASES
+HTTP auth logs only allowlisted database/network codes. Auth/request controllers
+return generic 500; profile logs classify operations. Chat controllers still log
+raw errors, socketAuth logs raw error.message, and cleanup startup sanitizer has
+narrow URL redaction: do not assume universal secret-safe logging.
+Socket auth reads tokenVersion before a missing-user guard; catch maps that failure
+to generic auth rejection. This was observed, not corrected in documentation work.
+
+11. TESTING
+test/providerAuth.test.js and test/profile.test.js cover cookie attributes,
+role/session boundaries, protected fields and redaction; request/offer/history
+tests cover ownership. No comprehensive backend socket or CSRF suite exists.
+Run commands from testing-operations.txt; tests use external-service mocks.
+
+12. MAINTENANCE GUIDE
+When adding routes, explicitly select public/auth/role/membership requirements.
+Test missing/wrong-role/foreign/deleted/stale identities and sanitize diagnostic
+fields. Never log requests containing passwords/OTP/recovery secrets or API keys.
+Inspect source exceptions rather than generalizing from one sanitized controller.
+
+13. KNOWN LIMITATIONS
+No explicit CSRF token middleware, distributed IP limiter, refresh tokens or
+revocation list. Logout does not revoke copied JWT; password reset version bumps
+affect later HTTP/handshake checks, not already-connected sockets. No global error
+middleware. These are boundaries for future review, not features added here.

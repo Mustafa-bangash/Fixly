@@ -1,12 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useDispatch } from 'react-redux';
-import { signInSchema } from '../../schemas/authSchemas.js';
+import { signInSchema, forgotPasswordSchema } from '../../schemas/authSchemas.js';
 import { setUser, setPendingAuth } from '../../store/authSlice.js';
 import { loginUser } from '../../api/authApi.js';
 import { ROUTES } from '../../utils/routes.js';
+import { authPath, providerLoginDestination } from '../../utils/authNavigation.js';
+import usePendingProviderRegistration from '../../hooks/usePendingProviderRegistration.js';
 import AuthLayout from '../../layouts/AuthLayout.jsx';
 
 export default function SignInPage({ role = 'customer' }) {
@@ -16,9 +18,15 @@ export default function SignInPage({ role = 'customer' }) {
   const navigate = useNavigate();
   const location = useLocation();
   const dispatch = useDispatch();
+  const registration = usePendingProviderRegistration(isProvider);
 
   const [serverError, setServerError] = useState('');
   const [unverifiedEmail, setUnverifiedEmail] = useState('');
+  const [needsVerification, setNeedsVerification] = useState(false);
+  const loginRequest = useRef(0);
+  const loginPending = useRef(false);
+
+  useEffect(() => () => { loginRequest.current += 1; loginPending.current = false; }, [activeRole]);
   const [showPassword, setShowPassword] = useState(false);
 
   // Success message if user just verified their email
@@ -37,9 +45,13 @@ export default function SignInPage({ role = 'customer' }) {
   });
 
   const onSubmit = async (data) => {
+    if (loginPending.current) return;
+    loginPending.current = true;
+    const requestId = ++loginRequest.current;
     try {
       setServerError('');
       setUnverifiedEmail('');
+      setNeedsVerification(false);
 
       // Call the centralized login API with dynamic role
       const result = await loginUser(activeRole, {
@@ -47,32 +59,42 @@ export default function SignInPage({ role = 'customer' }) {
         password: data.password,
       });
 
-      // Save user to Redux state
+      if (requestId !== loginRequest.current) return;
+      if (!result.user?.id || result.user.role !== activeRole.toUpperCase()) {
+        throw new Error('Invalid login response');
+      }
       dispatch(setUser(result.user));
 
 
-navigate(
-  (location.state?.from ? `${location.state.from.pathname}${location.state.from.search || ''}${location.state.from.hash || ''}` : '') ||
-    (activeRole === 'customer' ? ROUTES.dashboard : ROUTES.home),
-  { replace: true }
-);
+      navigate(
+        isProvider ? providerLoginDestination(location.state?.from) :
+          ((location.state?.from ? `${location.state.from.pathname}${location.state.from.search || ''}${location.state.from.hash || ''}` : '') || ROUTES.dashboard),
+        { replace: true }
+      );
 
     } catch (err) {
+      if (requestId !== loginRequest.current) return;
       const status = err.response?.status;
       const message =
         err.response?.data?.message || 'Invalid email or password. Please try again.';
 
       if (status === 403) {
         // Account not verified yet
-        setUnverifiedEmail(data.identifier);
+        setNeedsVerification(true);
+        // A failed phone login returns no trustworthy email. Never reuse another
+        // pending account's email; the existing verification form can collect it.
+        const email = forgotPasswordSchema.safeParse({ email: data.identifier });
+        setUnverifiedEmail(isProvider ? (email.success ? email.data.email.toLowerCase() : '') : data.identifier);
       }
       setServerError(message);
+    } finally {
+      if (requestId === loginRequest.current) loginPending.current = false;
     }
   };
 
   const handleGoToVerification = () => {
     dispatch(setPendingAuth({ email: unverifiedEmail, role: activeRole }));
-    navigate(ROUTES.verifyEmail, { state: { email: unverifiedEmail, role: activeRole } });
+    navigate(authPath(ROUTES.verifyEmail, activeRole), { state: { email: unverifiedEmail, role: activeRole, enterEmail: isProvider && !unverifiedEmail, ...(isProvider ? { legacyVerification: true } : {}) } });
   };
 
   return (
@@ -108,7 +130,7 @@ navigate(
           className="mb-4 rounded-lg border border-danger/30 bg-red-50 p-3 text-sm text-danger font-medium"
         >
           {serverError}
-          {unverifiedEmail && (
+          {needsVerification && (
             <div className="mt-2">
               <button
                 type="button"
@@ -122,7 +144,15 @@ navigate(
         </div>
       )}
 
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+      {isProvider && (
+        <div className="mb-4 text-sm text-muted">
+          {registration.pending && <Link to={authPath(ROUTES.verifyEmail, 'provider')} className="block font-semibold text-brand hover:underline">Continue pending registration</Link>}
+          {registration.error && <p role="alert">{registration.error} <button type="button" onClick={registration.retry} className="font-semibold text-brand hover:underline">Check again</button></p>}
+          <Link to={ROUTES.providerRegistrationRecovery} className="font-semibold text-brand hover:underline">Recover an interrupted registration</Link>
+        </div>
+      )}
+
+      <form onSubmit={event => handleSubmit(onSubmit)(event)} className="space-y-4">
         {/* Email or Phone */}
         <div>
           <label
@@ -160,7 +190,8 @@ navigate(
               Password
             </label>
             <Link
-              to={ROUTES.forgotPassword}
+              to={authPath(ROUTES.forgotPassword, activeRole)}
+              state={isProvider ? { role: activeRole } : undefined}
               className="text-xs font-semibold text-brand hover:underline"
             >
               Forgot password?

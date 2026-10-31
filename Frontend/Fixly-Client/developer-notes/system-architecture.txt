@@ -1,0 +1,83 @@
+1. FUNCTIONALITY NAME
+React/Vite application architecture - implemented SPA with mixed live and prototype features.
+Inspection baseline: 2026-10-30, feature/provider-backend-integration.
+P2.4 frontend pending-auth integration added on the same branch.
+Source paths here are relative to Frontend/Fixly-Client/.
+
+2. PURPOSE
+Provide public information, account forms and protected customer/provider portals while sharing session and API infrastructure.
+
+3. HIGH-LEVEL ARCHITECTURE
+index.html -> src/main.jsx -> StrictMode -> Redux Provider(store) -> App
+ App -> restoreSession thunk -> Axios /auth/me -> cookie-authenticated backend
+     -> BrowserRouter -> PublicLayout -> OfflineBanner/Header/Outlet/Footer
+                          |-> public/auth pages + provider registration recovery
+                          |-> CustomerOnlyRoute -> customer pages
+                          |-> ProviderOnlyRoute -> provider pages (mostly demos)
+ Page -> api/*.js -> axiosInstance(withCredentials) -> Express -> PostgreSQL/services
+ CustomerMessages hooks -> socket singleton -> Socket.IO on backend HTTP origin
+
+4. SOURCE CODE MAP
+src/main.jsx: createRoot/StrictMode/Redux boot; src/App.jsx: restore and routes.
+src/utils/routes.js: centralized URLs; src/layouts/: shared frame and AuthLayout.
+src/store/store.js: auth/profile/ui reducers; src/api/: domain HTTP adapters.
+src/hooks/: customer chat/history and abortable provider pending-status checks;
+services/socket.js: transport. RecoverProviderRegistrationPage reuses AuthLayout.
+api/authApi.js has dedicated pending and credential-omitting legacy adapters.
+src/components/common/: guards, avatar menu, offline banner, image/button primitives.
+src/components/repair-requests/RepairRequestUI.jsx: steps/summary/reference/previews.
+src/index.css: shared styling/theme; vite.config.js: React and Tailwind plugins.
+package.json: npm run dev/build/lint/preview. No npm test script.
+
+5. EXECUTION FLOW
+1. Browser mounts React; store starts with cached identity but unauthenticated state.
+2. App dispatches abortable session restoration and registers socket log listeners.
+3. BrowserRouter matches page; guarded routes wait for confirmed session/role.
+4. Pages fetch through domain APIs; local state/hooks handle most request data.
+5. Profile thunk results synchronize auth display data; ui tracks browser connectivity.
+6. Chat hook, not App boot, connects the initially disconnected socket singleton.
+
+6. DATABASE AND DATA MODEL
+No browser ORM/database. Local storage fixly_user caches public identity; Redux
+pendingEmail/pendingRole is in-memory navigation state. Repair sessionStorage holds
+only per-user stage/reference markers. Server PostgreSQL remains authoritative.
+See ../../../Backend/developer-notes/database.txt.
+
+7. API CONTRACTS
+Shared Axios base derives from VITE_API_URL or localhost:5000 and normalizes one
+/api suffix. No Vite API proxy is configured. HTTP credentials are always included.
+Socket URL derives origin from that base. Explicit public legacy verify/resend
+override to Fetch credentials:omit; all pending/session flows retain credentials.
+Details in api-state.txt and provider-auth.txt.
+No direct browser Brevo/Cloudinary credential access.
+
+8. FRONTEND/BACKEND COMMUNICATION
+Auth -> authApi; profiles -> profileApi; repair/offer/history/dashboard/categories
+-> repairRequestApi; conversations/history -> messagingApi; sending -> Socket.IO.
+Backend counterpart: ../../../Backend/developer-notes/system-architecture.txt.
+
+9. SECURITY AND VALIDATION
+Guards are UI access control; backend enforces actual role/ownership. User data
+from storage never authenticates by itself. Unmount/owner/request-ID checks prevent
+many stale responses from reintroducing data for an earlier account.
+
+10. ERROR HANDLING AND EDGE CASES
+No global Axios retry/401 interceptor or global React error boundary is present.
+Each page/slice owns loading/error/empty states. Unknown routes redirect home.
+StrictMode can repeat effects in development; cleanup/abort logic is significant.
+
+11. TESTING
+Read testing-maintenance.txt for commands and harness limits. P2.4: 257/257 tests passed, modified-file lint and production build passed; full
+lint has two pre-existing unused imports in ProviderRequestsPage (unchanged). Tests use
+Node with Vite-transformed JSX and isolated hook/router/API boundaries.
+
+12. MAINTENANCE GUIDE
+Trace page -> domain adapter -> backend route/service before modifying a contract.
+Keep layout/common components shared. Use feature notes and update indexes when
+adding a real endpoint; do not assume a provider page's local success persists.
+
+13. KNOWN LIMITATIONS
+Provider portals largely use mock arrays/local state. Pending-provider resume/recovery UI is now integrated;
+actual browser/backend cookie/CORS and live email checks remain outstanding. Several downstream booking/payment/claim actions are
+placeholders. No React Native/Expo/maps integration found in these source trees;
+root README technology list is broader than verified implementation.

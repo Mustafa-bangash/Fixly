@@ -1,0 +1,71 @@
+1. FUNCTIONALITY NAME
+Abandoned draft expiry and durable repair-media cleanup - implemented scheduled backend work.
+
+2. PURPOSE
+Prevent abandoned drafts from remaining active forever and retry known cloud deletions without exposing unavailable media.
+
+3. HIGH-LEVEL ARCHITECTURE
+app startup / five-minute interval -> runDraftCleanup
+   -> expireAbandonedDrafts -> DRAFT inactive >=24h -> EXPIRED + PENDING media
+   -> cleanupPendingMedia -> Cloudinary destroy -> delete media row
+                                    failure -> FAILED + retryAt + attempts
+
+4. SOURCE CODE MAP
+src/app.js: runScheduledDraftCleanup and per-process cleanupRunning guard.
+src/services/draftCleanupService.js: expireAbandonedDrafts, cleanupPendingMedia,
+runDraftCleanup, getRetryTime, deleteCloudinaryAsset.
+src/controllers/uploadController.js and services/repairRequestService.js:
+inline expiry enforcement before upload/submit.
+prisma/migrations/20261017144250_expire_abandoned_drafts_cleanup/migration.sql.
+
+5. EXECUTION FLOW
+1. Select oldest 100 stale DRAFT candidates by lastActivityAt.
+2. Conditional transactional update rechecks stale status/activity and marks media
+   PENDING with immediate retry time.
+3. Select oldest 100 due PENDING/FAILED media rows.
+4. Destroy cloud asset using image/video resource type; ok/not found is success.
+5. Conditionally delete cleanup row; on failure increment attempts and save safe
+   error category plus exponential retry delay, capped at 60 minutes.
+6. Return expired/processed/cleaned/failed counts for startup logging.
+
+6. DATABASE AND DATA MODEL
+RepairRequest.status/lastActivityAt and RequestMedia cleanupStatus,
+cleanupAttempts/cleanupLastError/cleanupRetryAt/publicId. Expired request itself
+remains; media rows are deleted after confirmed cleanup. Indexes support stale
+drafts and due media. No generic asset queue and no pending-provider purge.
+
+7. API CONTRACTS
+No public cleanup endpoint. Upload/submit may return 410 after expiry mutation
+commits. Owned reads omit media unless cleanupStatus=NOT_REQUIRED.
+runDraftCleanup is an internal service callable by server scheduling.
+
+8. FRONTEND/BACKEND COMMUNICATION
+The creation UI handles 410, stops upload/submit and offers explicit restart.
+It cannot recover deleted media or resume by replaying a stored interruption marker.
+See frontend repair-requests.txt.
+
+9. SECURITY AND VALIDATION
+Conditional updates avoid expiring a draft with refreshed activity. Error metadata
+is categorized rather than raw provider/connection text. No permanent User or
+provider registration data is touched by this cleanup worker.
+
+10. ERROR HANDLING AND EDGE CASES
+Missing publicId cannot be deleted automatically: row remains FAILED for retry.
+Not-found cloud assets are idempotent success. Recording cleanup failure can itself
+fail and is safely logged. Uploaded activity refreshes the 24-hour repair timer;
+provider pending expiry is different and fixed from signup.
+
+11. TESTING
+test/repairRequest.test.js covers inline stale-draft expiry/media scheduling.
+No dedicated cleanup-worker test file is present. Full regression command in
+testing-operations.txt does not establish real deletion/retry scheduling behavior.
+
+12. MAINTENANCE GUIDE
+Change expiry in worker, upload controller and submit service together.
+Inspect failed cleanup rows and classified logs; verify reference ownership before
+manual deletion. Keep retry delay bounded and batches small.
+
+13. KNOWN LIMITATIONS
+Timer and running guard are process-local. Multiple instances may process the
+same media concurrently; cloud deletion is idempotent but there is no distributed
+claim/lease. No maximum retry count or alerting system; sustained failures persist.

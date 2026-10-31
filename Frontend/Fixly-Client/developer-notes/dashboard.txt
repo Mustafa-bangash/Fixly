@@ -1,0 +1,67 @@
+1. FUNCTIONALITY NAME
+Customer dashboard - implemented account/category/active-request integration; static informational cards.
+
+2. PURPOSE
+Show actual available services and the customer's latest active submitted request as entry points into repair workflows.
+
+3. HIGH-LEVEL ARCHITECTURE
+authSlice user -> greeting/name
+categories GET -> approved name filter -> client search -> real category-ID link
+all owned request pages -> latestActiveRequest -> Active Request -> requests/offers
+static seasonal tip/trust copy -> category/emergency navigation
+
+4. SOURCE CODE MAP
+src/pages/customer/CustomerDashboardPage.jsx: category/search/active card state.
+src/utils/customerRequests.js: loadAllMyRepairRequests/latestActiveRequest/requestDate.
+src/utils/serviceCategories.js: approvedServiceCategories.
+src/api/repairRequestApi.js: categories and paginated request calls.
+src/store/authSlice.js: confirmed identity.
+
+5. EXECUTION FLOW
+1. Load categories with explicit loading/error/retry and filter approved names.
+2. Load all owned requests after user ID is available; ignore aborted results.
+3. Choose latest submitted OPEN/BIDDING_CLOSED/CONFIRMED/IN_PROGRESS, tie by ID.
+4. Missing timestamps sort behind real dates; input list is not mutated.
+5. Display category, persisted status, submission time and bid count, including zero.
+6. View Offers navigates /requests with requestId state; Chat opens /messages.
+7. Search filters loaded names/descriptions locally; tile opens preselected draft.
+
+6. DATABASE AND DATA MODEL
+No dashboard database or personalized reminder record is read. Server sources
+are ServiceCategory and owned RepairRequest/Bid/media counts. Redux auth name is
+confirmed public identity. See ../../../Backend/developer-notes/dashboard.txt.
+
+7. API CONTRACTS
+GET /api/repair-requests/categories -> {categories}.
+GET /api/repair-requests?page=N&limit=100 -> {requests,pagination}, cookie CUSTOMER.
+No separate /dashboard API. Page requests do not include customerId.
+
+8. FRONTEND/BACKEND COMMUNICATION
+Shared Axios -> repairRequestApi; all-page loader verifies completeness. Backend
+list order is createdAt, but active selection uses submittedAt. Category names are
+not substituted for returned IDs when building request URLs.
+
+9. SECURITY AND VALIDATION
+CustomerOnlyRoute protects screen; backend enforces customer ownership. User/
+attempt association prevents old-account active card appearing. Never use provider
+mock stats as a customer fallback.
+
+10. ERROR HANDLING AND EDGE CASES
+Loading, no-active and failure states remain distinct; 401 triggers restoreSession.
+Category fetch can retry independently. Server error does not yield a demo request.
+Passed deadline does not change status or imply offer acceptance availability.
+
+11. TESTING
+node --test test/dashboardIntegration.test.js test/repairRequestIntegration.test.js
+Includes selection across pages/statuses/timestamp ties, zero bids, failures,
+navigation and category context with mocked adapters.
+
+12. MAINTENANCE GUIDE
+Change latestActiveRequest deliberately, independently of list sort. Recheck
+all-page validation and navigation state if request DTO/route changes. Preserve
+truthful empty/error display when extending cards.
+
+13. KNOWN LIMITATIONS
+Static seasonal cleaning tip/trust statements are not personalized reminders or
+verification evidence. No live notification totals, provider matching or scheduled
+maintenance integration. Active-request refresh is on mount/user change, not polling.

@@ -1,0 +1,132 @@
+1. FUNCTIONALITY NAME
+Provider authentication and pending registration - migrated and verified on local PostgreSQL 2026-10-30; frontend integration partial.
+
+2. PURPOSE
+Keep unverified new providers out of permanent identity/profile tables and allow
+interrupted registration to resume without email-only access to stored details.
+
+3. HIGH-LEVEL ARCHITECTURE
+signup fields -> PendingProviderRegistration (24 hours; hashed password/challenge)
+             |-> five-minute OTP -> Brevo
+pending cookie -> resume/resend -> locked pending row
+email -> generic recovery request -> emailed OTP + recovery secret
+recovery secret + NEW password -> rotate pending cookie (no account yet)
+cookie + correct OTP -> ONE transaction -> verified User + unverified ProviderProfile
+                                      -> delete pending row -> separate login
+
+4. SOURCE CODE MAP
+src/services/pendingProviderService.js: signupPendingProvider, resumePendingProvider,
+resendPendingProvider, recoverPendingProvider, redeemPendingProvider,
+verifyPendingProvider; locked serializes mutations; issue enforces send policy.
+src/controllers/authControllers.js: providerSignup, pendingProviderController,
+pending cookie options and provider-specific verify/resend dispatch.
+src/services/authService.js: signupUser delegates PROVIDER; shared login enforces role.
+src/routes/authRoutes.js; src/services/emailService.js; prisma/schema.prisma.
+prisma/migrations/20261030000000_pending_provider_registration/migration.sql.
+
+5. EXECUTION FLOW
+1. Validate and normalize signup; reject permanent email/phone collisions.
+2. Delete expired pending rows for that email; create pending hash-only registration
+   and OTP in one transaction. Valid pending email cannot be overwritten.
+3. Send mail after commit; return pending state and scoped cookie even if mail fails.
+4. Resume authenticates cookie hash and returns only pending flag/expiry.
+5. Recovery email request discloses no stored details. Eligible request replaces OTP
+   and stores a separate recovery hash; mail contains OTP plus a 64-hex secret.
+6. Confirm recovery needs secret and new password, consumes secret and rotates
+   challenge/password hash. The old browser loses access; original password is lost.
+7. Verify locks and rereads the row, validates OTP/attempt count/expiry, increments
+   attempt count, and creates User/profile then deletes pending row atomically.
+   Wrong OTP returns from transaction so its attempt count commits.
+8. Client must log in afterward. No pending operation grants dashboard authority.
+
+6. DATABASE AND DATA MODEL
+Pending model stores fullName/email/phone/passwordHash/challengeHash/expiresAt,
+codeHash/otpExpiresAt/attemptCount/lastSentAt/requestTimes/recoveryHash/
+recoveryExpiresAt/createdAt. Unique email and challenge/recovery hashes; phone
+is not unique here, so a pending signup cannot reserve another person's phone.
+User email/phone uniqueness is enforced at final creation. Provider User isVerified
+becomes true; ProviderProfile.isVerified explicitly remains false.
+Expiry is fixed at 24 hours, documented constant; resend/recovery never extend it.
+Expired pending data is deleted lazily by next signup for the same email.
+
+7. API CONTRACTS
+All paths under /api/auth/provider:
+POST /signup {fullName,email,phone,password} -> 201 {message,pending:true,expiresAt}.
+Mail failure -> 503 with pending fields AND cookie, no permanent account.
+GET /pending-registration (cookie) -> 200 {pending:true,expiresAt}.
+POST /verify-email {otp} (cookie) -> 200 {message}, clears pending cookie.
+POST /resend-otp {} (cookie) -> 200 {message}; cooldown/cap 429, mail failure 503.
+POST /recover-registration {email} -> 200 generic conditional {message} for valid
+email whether unknown/expired/limited/delivery-failed. Infrastructure errors can 500.
+POST /recover-registration/confirm {recoveryToken,newPassword} -> 200
+{pending:true,expiresAt} and rotated cookie; OTP still required.
+Invalid/expired challenge or OTP 400; exhausted OTP 429; conflicts P2002 -> 409.
+POST /login {identifier,password} uses common login; pending identity -> 401.
+No token, password or registration details are returned in pending JSON.
+
+8. FRONTEND/BACKEND COMMUNICATION
+Same-browser signup->OTP may work with automatically sent credentials, but UI
+still requires email and has no pending-state boot/resume or recovery clients.
+Its signup 503 handler matches the older permanent-account message, not new pending
+503 semantics. See ../../Frontend/Fixly-Client/developer-notes/provider-auth.txt.
+P2.4 must handle pending responses/503, resume, expiry/restart, cookie-bound OTP,
+recovery request/secret/new-password confirmation, and separate verified login.
+Do not implement those frontend changes as part of this backfill.
+
+9. SECURITY AND VALIDATION
+32 random bytes form each cookie/recovery secret; database stores SHA-256 hashes.
+OTP is crypto-random six digits, bcrypt cost 10; five-minute expiry and five tries.
+60-second cooldown and five sends per rolling hour share signup/resend/recovery
+history. Failed sends count. New resend replaces OTP and clears recovery secret.
+FOR UPDATE + reread prevents stale challenge/secret reuse and duplicate creation.
+Cookie fixly_pending_provider: HttpOnly, SameSite=Lax, Secure in production,
+path /api/auth/provider; maxAge ends at original pending expiry.
+New password on cross-device recovery avoids activating an attacker's chosen one.
+
+10. ERROR HANDLING AND EDGE CASES
+Uniqueness conflict rolls back User/profile creation and pending deletion.
+Concurrent successful verifications have one winner. Incorrect/expired/exhausted
+codes never create accounts. Missing/expired pending cookie does not reveal data.
+Legacy unverified PROVIDER User rows still verify with {email,otp} and resend with
+{email} when no pending cookie exists. Cookie presence selects pending handling,
+so a stale pending cookie can obstruct a legacy verification until cleared/replaced.
+Existing accounts are neither converted nor deleted.
+
+11. TESTING
+node --import tsx --test test/providerAuth.test.js
+Covers no permanent signup writes, one-time verification, invalid/expired/exhausted
+codes, fifth attempt, concurrent guesses/verification/resend, uniqueness rollback,
+secure cookie, resume, recovery, expiry/restart, limits and delivery failures.
+The checked-in test uses mocked transactions. Separate local PostgreSQL integration
+verification on 2026-10-30 passed all 18 scenarios (testing-operations.txt): pending
+signup/no permanent account, single-use finalization, incorrect/expired codes,
+concurrent wrong guesses capped at five, correct fifth guess, resend cooldown/hour
+cap, scoped-cookie resume, secure cross-device recovery and expired secret,
+duplicate pending/permanent email, concurrent signup/verification, expiry/restart,
+simulated mail failure, legacy-unverified-provider compatibility, permanent-phone
+conflict rollback, customer auth and HTTP limits.
+The harness used real Express/auth routes/services/Prisma/PostgreSQL and real
+bcrypt, with only Brevo fetch intercepted. It captured codes/secrets in memory,
+never logs, and used manual Cookie headers instead of a native browser cookie jar.
+Timing boundaries were tested by backdating only disposable pending records.
+26 mail requests were intercepted, zero sent. Real inbox delivery remains unverified.
+
+12. MAINTENANCE GUIDE
+Migration is additive: one table, three unique indexes and expiry index (plus
+primary-key index). Applied locally with ./node_modules/.bin/prisma migrate deploy
+--config prisma7.config.ts, followed by client generate. No User/profile alterations,
+backfill or destructive SQL. Local target/checksum/drift checks and exact commands
+are recorded in database.txt and testing-operations.txt.
+Keep this lifecycle canonical; ../docs/pending-provider-registration.md is the
+preserved historical pre-migration handoff, not current local migration status.
+Changes to lifetimes affect cookies, tests and email content.
+
+13. KNOWN LIMITATIONS
+Migration/lifecycle verified on local fixly_db only, not production. The original
+5 Users and 1 ProviderProfile were unchanged; all 19 disposable test identities
+were removed, with zero pending rows left. No scheduled pending retention purge.
+IP limits remain in-memory; per-pending limits are PostgreSQL-backed. No recovery
+UI yet, professional verification submission/review or automatic login after OTP.
+Brevo credentials/sender variable presence was checked without exposing values;
+API-key validity, sender authorization, delivery, spam handling and native browser
+cookie/CORS behavior still need separately approved live/browser verification.

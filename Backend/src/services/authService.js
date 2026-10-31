@@ -1,4 +1,5 @@
 import bcrypt from "bcrypt";
+import { validateSignupInput, validatePassword } from "../utils/validators.js";
 import jwt from "jsonwebtoken";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
@@ -20,7 +21,14 @@ const publicUserFields = {
   createdAt: true,
 };
 
-export async function signupUser({ fullName, email, phone, password },role) {
+export async function signupUser(input, role) {
+  if (role === "PROVIDER") {
+    const { signupPendingProvider } = await import("./pendingProviderService.js");
+    return signupPendingProvider(input);
+  }
+  const errors = validateSignupInput(input);
+  if (errors.length) throw new AppError("Invalid input", 400);
+  const { fullName, email, phone, password } = input;
 
   if (!["CUSTOMER", "PROVIDER"].includes(role)) {
   throw new AppError("Invalid signup role", 400);
@@ -65,13 +73,10 @@ const user = await prisma.user.create({
   // Send the OTP to the customer's email using Brevo.
   try {
     await sendVerificationEmail(user.email, otp);
-  } catch (error) {
+  } catch {
     // The customer account and OTP already exist in PostgreSQL.
     // Keep the account so the customer can request another OTP later.
-    console.error(
-      "Failed to send signup verification email:",
-      error.message
-    );
+    console.error("Failed to send signup verification email");
 
     throw new AppError(
       "Your account was created, but we couldn't send the verification email. Please request a new code.",
@@ -84,11 +89,20 @@ const user = await prisma.user.create({
   return user;
 }
 
-export async function loginUser({ identifier, password, expectedRole }) {
+export async function loginUser({ identifier, password, expectedRole } = {}) {
+  if (typeof identifier !== "string" || !identifier.trim() ||
+      typeof password !== "string" || !password) {
+    throw new AppError("Email or phone, and password are required", 400);
+  }
+  // Reject overlong input before bcrypt can silently truncate it.
+  if (Buffer.byteLength(password, "utf8") > 72) {
+    throw new AppError("Password must be at most 72 UTF-8 bytes", 400);
+  }
   const value = identifier.trim();
 
   const user = await prisma.user.findFirst({
     where: { OR: [{ email: value.toLowerCase() }, { phone: value }] },
+    select: { ...publicUserFields, passwordHash: true, tokenVersion: true },
   });
 
   const passwordOk = user ? await bcrypt.compare(password, user.passwordHash) : false;
@@ -117,7 +131,9 @@ export async function loginUser({ identifier, password, expectedRole }) {
   // exp is in seconds; we need milliseconds to set the cookie lifetime
   const { exp } = jwt.decode(token);
 
-  const { passwordHash, ...safeUser } = user;
+  const safeUser = Object.fromEntries(
+    Object.keys(publicUserFields).map((field) => [field, user[field]])
+  );
   return { token, tokenExpiresAt: exp * 1000, user: safeUser };
 }
 
@@ -179,38 +195,31 @@ export async function resendUserVerificationOtp(email, expectedRole) {
     },
   });
 
-  // 3. Return a generic response for unknown or verified accounts.
-  // Avoid revealing which email addresses have accounts.
-  if (!user || user.role !== expectedRole || user.isVerified) {
-    return {
-      message:
-        "If this email belongs to an unverified account, a verification code will be sent if eligible.",
-    };
-  }
-
-  // 4. Generate and store a new OTP.
-  // Our OTP service enforces cooldown and hourly limits.
-  const otp = await createEmailVerificationOtp(user.id);
-
-  // 5. Send the new OTP through Brevo.
-  try {
-    await sendVerificationEmail(user.email, otp);
-  } catch (error) {
-    console.error(
-      "Failed to resend verification email:",
-      error.message
-    );
-
-    throw new AppError(
-      "Unable to send verification email. Please try again later.",
-      503
-    );
-  }
-
-  return {
+  const genericResponse = {
     message:
       "If this email belongs to an unverified account, a verification code will be sent if eligible.",
   };
+  if (!user || user.role !== expectedRole || user.isVerified) {
+    return genericResponse;
+  }
+
+  let otp;
+  try {
+    otp = await createEmailVerificationOtp(user.id);
+  } catch (error) {
+    // Keep account-specific limits private; database failures still propagate.
+    if (!(error instanceof AppError) || error.status !== 429) throw error;
+    console.info("Verification resend limited by account policy");
+    return genericResponse;
+  }
+
+  try {
+    await sendVerificationEmail(user.email, otp);
+  } catch {
+    // This response promises only conditional eligibility, never delivery.
+    console.error("Failed to resend verification email");
+  }
+  return genericResponse;
 }
 
 
@@ -315,17 +324,8 @@ export async function resetUserPassword({
     throw new AppError("Invalid reset code", 400);
   }
 
-  // Validate new password.
-  if (
-    typeof newPassword !== "string" ||
-    newPassword.length < 8 ||
-    newPassword.length > 72
-  ) {
-    throw new AppError(
-      "Password must be between 8 and 72 characters",
-      400
-    );
-  }
+  const passwordError = validatePassword(newPassword);
+  if (passwordError) throw new AppError(passwordError, 400);
 
   const cleanEmail = email.trim().toLowerCase();
 

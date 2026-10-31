@@ -1,0 +1,62 @@
+1. FUNCTIONALITY NAME
+Customer dashboard data - implemented through existing read APIs; no aggregate backend endpoint.
+
+2. PURPOSE
+Provide actual service categories and owned active-request data without fabricating jobs or offer counts.
+
+3. HIGH-LEVEL ARCHITECTURE
+CustomerDashboardPage -> GET categories -> ServiceCategory
+                      -> GET owned requests (all pages) -> RepairRequest + Bid counts
+                      -> frontend latest-active selection -> active card
+
+4. SOURCE CODE MAP
+src/routes/repairRequestRoutes.js: public categories and customer list.
+src/services/repairRequestService.js: getServiceCategories/listMyRepairRequests.
+Frontend counterpart: ../../Frontend/Fixly-Client/src/pages/customer/CustomerDashboardPage.jsx and
+../../Frontend/Fixly-Client/src/utils/customerRequests.js; see ../../Frontend/Fixly-Client/developer-notes/dashboard.txt.
+
+5. EXECUTION FLOW
+1. Public category read returns ID/name/description sorted by name.
+2. Authenticated list returns owned requests and counts with per-response snapshot.
+3. Browser fetches every page and validates list consistency.
+4. Browser chooses latest submitted active request; navigation carries its real ID.
+No dashboard query writes a database row or changes lifecycle.
+
+6. DATABASE AND DATA MODEL
+ServiceCategory, RepairRequest, Bid and RequestMedia. Active counts use recorded
+status and exclude withdrawn bids. No dashboard table, computed reminder feed or
+backend-maintained dashboard statistics exists.
+
+7. API CONTRACTS
+GET /api/repair-requests/categories -> 200 {categories:[{id,name,description}]} public.
+GET /api/repair-requests?page=N&limit=100 -> {requests,pagination}, auth+CUSTOMER.
+Full validation/errors live in repair-requests.txt. No /api/dashboard route.
+
+8. FRONTEND/BACKEND COMMUNICATION
+Browser selects OPEN/BIDDING_CLOSED/CONFIRMED/IN_PROGRESS, ordered by submittedAt
+then ID. Backend list default is createdAt order, so frontend selection must not
+assume the first row is latest submitted. Category tiles use returned database IDs.
+
+9. SECURITY AND VALIDATION
+Ownership from req.user only. Categories are public intentionally, while request
+address/detail fields require authenticated ownership. Frontend search does not
+change backend authorization.
+
+10. ERROR HANDLING AND EDGE CASES
+No active request is an empty state, not an API failure. API/network/401 failures
+must not produce sample cards. Expired bidding deadline does not imply closed status.
+Separate-page consistency limitations are described in repair-requests.txt.
+
+11. TESTING
+Backend: test/repairRequestRead.test.js and test/seedCategories.test.js.
+Frontend: ../../Frontend/Fixly-Client/test/dashboardIntegration.test.js. Commands in testing-operations.txt;
+no independent backend dashboard tests because no aggregate endpoint exists.
+
+12. MAINTENANCE GUIDE
+Change base read DTO with dashboard, requests and history validators in mind.
+For a future dashboard aggregate route, preserve ownership and truthful zero/null
+semantics; do not reuse provider mock statistics.
+
+13. KNOWN LIMITATIONS
+Maintenance tip and trust copy are static frontend content. No personalized
+reminder service, unread notification count, booking workflow or live provider stats.

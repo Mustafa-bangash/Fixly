@@ -1,0 +1,138 @@
+1. FUNCTIONALITY NAME
+Frontend testing and developer-note maintenance - P2.4 auth integration verified with isolated frontend tests.
+
+2. PURPOSE
+Locate evidence for each integration and prevent mocked tests or historical reports from being mistaken for live end-to-end verification.
+
+3. HIGH-LEVEL ARCHITECTURE
+Node test runner -> Vite transformWithOxc -> existing JSX handlers/hooks
+  -> mocked React/router/Redux boundaries + real API adapters -> mocked Axios/socket
+manual browser + disposable backend (separate activity) -> real native interactions
+
+4. SOURCE CODE MAP
+test/authBoundary.test.js, providerAuth.test.js, passwordRecovery.test.js:
+sessions/roles/forms/adapters; profileIntegration.test.js/avatarMenu.test.js:
+profile state/photo menu; repairRequestIntegration.test.js: staged creation;
+customerRequests.test.js: requests/offers; dashboardIntegration.test.js: active card;
+messagingRead.test.js: read + live-chat transport logic; completedHistory.test.js:
+history/payment/warranty; header.test.js: shared alerts/navigation.
+package.json: build/lint/dev/preview scripts, no test script.
+
+5. EXECUTION FLOW
+1. Read system-architecture, sessions-routing, api-state, then feature note.
+2. Follow source map to real adapter and corresponding backend route/service.
+3. Inspect test boundaries before interpreting a passing assertion.
+4. After future source changes run relevant tests, then appropriate build/lint.
+5. Update canonical feature note, status, README and cross-app contract links.
+
+6. DATABASE AND DATA MODEL
+Fixtures emulate API DTOs, not actual PostgreSQL data. Backend schema capacity
+does not prove frontend workflows. Pending provider DB migration was initially unapplied
+in the recorded original P2.3 workflow; later backend verification applied it locally (backend
+database.txt). P2.4 did not connect to DB or change schema/migrations.
+
+7. API CONTRACTS
+From Frontend/Fixly-Client:
+node --test test/*.test.js
+npm run build
+npm run lint
+Feature-specific test commands appear in each functionality note. These are usage
+instructions for normal maintenance. P2.4 executed these checks with installed
+dependencies and no configuration/dependency changes. Detailed outcomes below.
+Explicit legacy verify/resend uses Axios fetch transport; its real Request
+credentials:omit property is tested with a supplied fake fetch, no actual network.
+
+8. FRONTEND/BACKEND COMMUNICATION
+Backend isolated regression command and service boundaries are in
+../../../Backend/developer-notes/testing-operations.txt. Shared DTO changes require
+both sides' fixtures. Native file input, HttpOnly cookies/CORS, actual socket
+reconnect and real mail cannot be proven by transformed component tests.
+
+9. SECURITY AND VALIDATION
+Never embed credentials, OTPs, real identity documents or API keys in notes.
+Use synthetic fixtures; do not add automatic retry around uncertain writes just
+to make a test pass. Keep server role/ownership checks authoritative.
+
+10. ERROR HANDLING AND EDGE CASES
+Some tests inspect source strings and can fail after harmless refactors; others
+execute handlers with simplified hook scheduling rather than browser React.
+Test counts in ../docs/*.md are phase snapshots. Original backfill ran no tests.
+P2.4 executed current frontend checks; full-project lint failure below is retained
+as an unrelated pre-existing issue, not hidden by changing its business screen.
+
+11. TESTING
+P2.4 current commands/results, from Frontend/Fixly-Client:
+1. node --test test/*.test.js
+   Exit 0: all 11 isolated test-file subprocesses pass. Node's reporter in this
+   environment prints file-level totals. Direct node <file> executions below expose
+   case totals; do not call the file-level 11 count the number of cases.
+2. node test/providerAuth.test.js
+   Exit 0: 60/60 cases, including actual Zod resolver validation and real API
+   adapters with fake boundaries; signup/503/no-session, cookie-only OTP, resend/
+   attempt limits and Retry-After, pending status/resume/expiry/retry, cross-device
+   recovery/secret validation/new password, stale responses/duplicates, customer
+   and legacy compatibility, protected roles and safe login destinations.
+   Separate real Axios fetch-adapter case confirms Request.credentials=omit for
+   both same-origin/cross-origin target layouts, with a supplied fake fetch.
+3. Direct node invocation of every test/*.test.js, each in its own subprocess:
+   authBoundary 10, avatarMenu 4, completedHistory 26, customerRequests 41,
+   dashboardIntegration 13, header 10, messagingRead 41, passwordRecovery 10,
+   profileIntegration 13, providerAuth 60, repairRequestIntegration 29.
+   Total 257 passed; zero failures, skipped or cancelled. A temporary Python loop
+   ran node <file> and summed TAP totals; it did not change repository files.
+4. npm run lint
+   Exit 1: exactly two pre-existing no-unused-vars errors, ROUTES and Link imports
+   in src/pages/provider/ProviderRequestsPage.jsx lines 2/3. File is unchanged.
+5. ./node_modules/.bin/eslint src/App.jsx src/api/authApi.js src/hooks/usePendingProviderRegistration.js src/pages/auth/SignUpPage.jsx src/pages/auth/SignInPage.jsx src/pages/auth/VerifyEmailPage.jsx src/pages/auth/RecoverProviderRegistrationPage.jsx src/schemas/authSchemas.js src/utils/routes.js src/utils/pendingRegistration.js test/providerAuth.test.js test/repairRequestIntegration.test.js
+   Exit 0: all modified/new code/test files pass lint without rule/config changes.
+6. npm run build
+   Exit 0: production bundle generated. Existing >500 kB chunk warning remains;
+   main JS approximately 740.27 kB / 214.16 kB gzip in this run.
+7. git diff --check (repository root): whitespace check passed.
+
+The existing provider test harness was updated for the real P2.3 response bodies,
+separate pending-status calls, conditional schemas and async Zod resolver execution.
+Legacy JSX tests substitute the Axios adapter; a separate test exercises the real
+fetch adapter to prevent that substitution hiding credential behavior. Repair
+workflow test's SignIn import now stubs the new pending hook at its isolated boundary;
+no repair business code changed. Early harness import/scheduling failures were
+corrected, then all checks above rerun. No backend/DB/mail tests were invoked here.
+
+Manual browser/backend checklist still outstanding (use approved mail delivery or
+an isolated stub; do not send real email implicitly):
+- Existing signup/login/verify appearance at mobile/desktop; new recovery controls
+  follow AuthLayout and existing typography/classes. Native file/UI screenshots
+  and screen-reader behavior have not been signed off by these Node tests.
+- Pending signup receives HttpOnly cookie; no provider dashboard access. Refresh/
+  close/return through provider login/signup or direct provider verify; resume needs
+  only OTP, never original password/name/phone. Cookie-blocked flow fails safely.
+- Cross-device request remains generic, secret/new password confirmation rotates
+  cookie, old cookie loses access, OTP still required, then separate login.
+- Legacy verification with a different/stale pending cookie: check browser Network
+  shows cookie-omitting fetch; pending cookie remains available for later resume.
+- Production HTTPS/Secure/SameSite/CORS configuration; Retry-After may be unavailable
+  to cross-origin JS without server exposed headers, so conservative fallback applies.
+- Correct/expired/exhausted codes, rate limits and interrupted network outcomes with
+  actual backend; no automated write retries or success before server confirmation.
+
+Known gaps: native browser E2E, real inbox delivery, uploads/conversion, professional
+provider workflows and backend chat races/cloud/SQL behavior beyond prior tests.
+P2.3 181/181 backend regressions and 18/18 native SQL cases were previously recorded;
+those are not frontend tests executed during this phase.
+
+12. MAINTENANCE GUIDE
+Keep one canonical .txt note per functionality; keep all 13 sections even when
+API/DB is not applicable, and state why. Paths in source maps are application-root
+relative; cross-app note references are relative to this directory. Update status
+when a mock becomes integrated, and refresh both README indexes. Preserve historical
+Markdown reports instead of silently rewriting earlier claims.
+
+13. KNOWN LIMITATIONS
+Documentation discrepancies are canonically recorded in backend
+../../../Backend/developer-notes/testing-operations.txt. Key frontend consequences:
+My Requests and completed history now use real read APIs despite earlier phase
+wording; root technology list/template README are not current architecture guides.
+P2.4 now updates authApi documentation/tests to the pending/recovery contracts.
+Older backend frontend-status paragraphs and prior Markdown handoffs remain
+historical snapshots; current frontend behavior is canonical in provider-auth.txt.
+Only auth integration changed: no backend/schema/migration/CSS/business-screen edits.

@@ -1,0 +1,84 @@
+1. FUNCTIONALITY NAME
+Backend application architecture - implemented modular Express application.
+Inspection baseline: 2026-10-30, feature/provider-backend-integration.
+Paths in this note are relative to Backend/.
+
+2. PURPOSE
+Serve authenticated marketplace APIs, persist business data, store media and
+support private conversations. Route existence below is verified in src/app.js;
+a schema model alone does not establish a working feature.
+
+3. HIGH-LEVEL ARCHITECTURE
+React/Axios --credentialed HTTP--> Express + cookie-parser + CORS
+                                      |
+                      auth / profile / repair-requests / upload / conversations
+                                      |
+                           controllers -> services -> PrismaPg -> PostgreSQL
+                                              |-> Brevo (email)
+                                              |-> Sharp / ffprobe / ffmpeg -> Cloudinary
+Browser Socket.IO <-> same HTTP server -> socketAuth -> conversation/message services
+Startup + 5-minute interval -> runDraftCleanup -> PostgreSQL + Cloudinary
+
+4. SOURCE CODE MAP
+src/app.js: constructs Express, HTTP server and Socket.IO; mounts routers and timer.
+src/routes/: authRoutes, profileRoutes, repairRequestRoutes, uploadRoutes,
+conversationRoutes and nested messageRoutes define the actual HTTP surface.
+src/controllers/: parse HTTP inputs and map service results/errors.
+src/services/: validation, persistence, external-service and transaction logic.
+src/config/prisma.js: dotenv + generated TypeScript client + pg adapter.
+src/config/cloudinary.js: environment-backed SDK configuration.
+package.json: npm run dev invokes nodemon/tsx; npm start invokes node src/app.js.
+
+5. EXECUTION FLOW
+1. Importing app.js loads configuration and immediately starts background cleanup.
+2. CORS uses CLIENT_URL with credentials; JSON and cookie parsing precede routers.
+3. Authenticated routes establish req.user before role checks and controllers.
+4. Services query Prisma or external providers, then controllers return JSON.
+5. Socket connections authenticate separately; joins and sends check participants.
+6. HTTP server listens on PORT or 5000; cleanup repeats every five minutes.
+
+6. DATABASE AND DATA MODEL
+PostgreSQL via Prisma; see database.txt for relationships and migration inventory.
+DB transaction boundaries live in services, not in a global request transaction.
+Cloudinary binary assets and Brevo email are outside PostgreSQL transactions.
+
+7. API CONTRACTS
+Mounted prefixes: /api/auth, /api/profile, /api/repair-requests, /api/upload,
+/api/conversations. Auth/profile/request/offer/history/chat contracts are in the
+corresponding notes. There is no dedicated dashboard, notification, payment,
+provider bid-write, job progression or health endpoint in the mounted routers.
+
+8. FRONTEND/BACKEND COMMUNICATION
+The frontend shares one credentialed Axios instance; Socket.IO uses its origin.
+See ../../Frontend/Fixly-Client/developer-notes/system-architecture.txt.
+HTTP CORS origin and cookie host/scheme must agree with the browser deployment.
+
+9. SECURITY AND VALIDATION
+requireAuth checks signed JWT against the current User and tokenVersion.
+requireRole and service ownership checks add separate boundaries. Pending-provider
+cookies never act as authenticated sessions; see security.txt.
+
+10. ERROR HANDLING AND EDGE CASES
+Controllers implement their own error handlers; there is no universal JSON error
+middleware or startup readiness gate. Cleanup failure does not stop listening.
+External-service success and database success can diverge; see media-storage.txt.
+Importing app.js in a test would also start timers/listening; tests use routers.
+
+11. TESTING
+See testing-operations.txt. Backend has no npm test or lint script.
+HTTP tests build isolated Express apps; they do not boot app.js or live services.
+Use npm run dev for normal development after approved database/configuration setup.
+The plain-node start path imports generated .ts files; verify Node runtime support.
+
+12. MAINTENANCE GUIDE
+Add behavior through route -> controller -> service and register its router in
+app.js. Keep import-time side effects out of service tests. Trace a failing call
+through its mounted prefix, middleware and service before inspecting dependencies.
+Update the relevant feature note and frontend contract together.
+
+13. KNOWN LIMITATIONS
+No graceful-shutdown handling, external job queue, cluster-wide cleanup lock or
+readiness endpoint is present. P2.3 pending migration was subsequently applied and
+its lifecycle verified against local PostgreSQL on 2026-10-30 (database.txt and
+testing-operations.txt). No production deployment or live external integration
+was verified; original documentation backfill itself made no runtime changes.

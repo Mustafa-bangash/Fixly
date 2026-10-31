@@ -12,6 +12,7 @@ import PrivacyPolicyPage from './pages/PrivacyPolicyPage.jsx';
 // Authentication Pages
 import SignUpPage from './pages/auth/SignUpPage.jsx';
 import VerifyEmailPage from './pages/auth/VerifyEmailPage.jsx';
+import RecoverProviderRegistrationPage from './pages/auth/RecoverProviderRegistrationPage.jsx';
 import SignInPage from './pages/auth/SignInPage.jsx';
 import ForgotPasswordPage from './pages/auth/ForgotPasswordPage.jsx';
 import ResetPasswordPage from './pages/auth/ResetPasswordPage.jsx';
@@ -79,12 +80,14 @@ export default function App() {
           <Route path={ROUTES.emergency} element={<EmergencyPage />} />
 
           {/* Customer Authentication Routes */}
-          <Route path={ROUTES.signup} element={<SignUpPage role="customer" />} />
-          <Route path={ROUTES.login} element={<SignInPage role="customer" />} />
+          <Route path={ROUTES.signup} element={<SignUpPage key="customer" role="customer" />} />
+          <Route path={ROUTES.login} element={<SignInPage key="customer" role="customer" />} />
 
           {/* Provider Authentication Routes */}
-          <Route path={ROUTES.providerSignup} element={<SignUpPage role="provider" />} />
-          <Route path={ROUTES.providerLogin} element={<SignInPage role="provider" />} />
+          <Route path={ROUTES.providerSignup} element={<SignUpPage key="provider" role="provider" />} />
+          <Route path={ROUTES.providerLogin} element={<SignInPage key="provider" role="provider" />} />
+
+          <Route path={ROUTES.providerRegistrationRecovery} element={<RecoverProviderRegistrationPage />} />
 
           {/* Shared Verification & Password Reset */}
           <Route path={ROUTES.verifyEmail} element={<VerifyEmailPage />} />

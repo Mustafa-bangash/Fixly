@@ -1,0 +1,71 @@
+1. FUNCTIONALITY NAME
+My Requests list and details - implemented customer read integration; downstream write views incomplete.
+
+2. PURPOSE
+Let customers inspect their actual submitted/closed requests and recorded media without showing fabricated jobs.
+
+3. HIGH-LEVEL ARCHITECTURE
+CustomerRequestsPage -> loadAllMyRepairRequests -> paged GET -> validated map
+ -> active/closed tabs -> selected real request ID -> detail GET + media
+ -> Compare Offers internal view -> offers loader (offers.txt)
+legacy tracking/payment/rating shells -> unsupportedAction (no write)
+
+4. SOURCE CODE MAP
+src/pages/customer/CustomerRequestsPage.jsx: list/detail/offers internal view states,
+owner/request/attempt matching, retry controls and unsupportedAction.
+src/utils/customerRequests.js: validRequest/loadAllMyRepairRequests,
+ACTIVE_REQUEST_STATUSES/CLOSED_REQUEST_STATUSES, requestPresentation/requestError.
+src/api/repairRequestApi.js: getMyRepairRequests/getMyRepairRequest.
+
+5. EXECUTION FLOW
+1. Fetch all bounded pages at limit 100 on user/list attempt.
+2. Validate envelopes/counts/unique IDs/page lengths; fail whole list on partial data.
+3. Group OPEN/BIDDING_CLOSED/CONFIRMED/IN_PROGRESS vs COMPLETED/CANCELLED/EXPIRED;
+   DRAFT rows are deliberately absent from both visible submitted groups.
+4. Compare action selects ID and fetches detail plus offers; navigation state from
+   dashboard can open the offers view directly.
+5. Validate requested detail ID and media array, hide stale owner/selection results.
+6. Retry list/detail independently; 401 requests session restoration.
+
+6. DATABASE AND DATA MODEL
+Read-only RepairRequest/ServiceCategory/available RequestMedia and nonwithdrawn
+Bid counts. Backend ownership is authenticated customer; no local DB/cache of
+requests beyond component state. Detail uses public media URLs directly.
+
+7. API CONTRACTS
+GET /api/repair-requests?page=N&limit=100 -> {requests,pagination}.
+GET /api/repair-requests/:requestId -> {request} including public media.
+400 malformed ID/query, 401 session, 403 wrong role, 404 missing/foreign.
+Read APIs do not create bookings or mutate status. See backend repair-requests.txt.
+
+8. FRONTEND/BACKEND COMMUNICATION
+Credentialed repairRequestApi and AbortController handle requests. List loader
+rejects totals that change between pages; owner/attempt keys stop stale displays.
+Public count fields and persisted status supply cards; deadlines are formatted,
+not transformed into new statuses.
+
+9. SECURITY AND VALIDATION
+Route uses CustomerOnlyRoute and backend repeats checks. No client customerId or
+hardcoded request UUID. Text rendered as React content; media validators check
+expected IDs/types/URLs before accepting detail.
+
+10. ERROR HANDLING AND EDGE CASES
+Empty vs loading vs failed are distinct. Missing timestamp becomes Not available;
+passed deadline remains status as stored. Cancel/report/confirm/pay/rate actions
+that use unsupportedAction alert that nothing changed. Prototype view JSX does
+not establish backend lifecycle support.
+
+11. TESTING
+node --test test/customerRequests.test.js test/dashboardIntegration.test.js
+Covers pagination, state groups, details, stale owners, masking errors, real counts,
+media and offers integration with mocked Axios. Browser E2E not included.
+
+12. MAINTENANCE GUIDE
+Change validRequest and card/detail presentation with DTO changes. Keep DRAFT
+visibility intentional. When adding a write, create an explicit API client and
+refresh confirmed state; do not turn a local view transition into fake persistence.
+
+13. KNOWN LIMITATIONS
+No cancel/report/booking/payment/rating mutation integration, live job tracking,
+preferred scheduling or server draft resume. Chat links navigate to existing message
+list rather than creating a conversation for a selected provider.

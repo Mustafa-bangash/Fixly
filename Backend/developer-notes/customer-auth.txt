@@ -1,0 +1,79 @@
+1. FUNCTIONALITY NAME
+Customer registration and session management - implemented backend.
+
+2. PURPOSE
+Create customer identities, prove email ownership and authorize later requests through a server-validated cookie session.
+
+3. HIGH-LEVEL ARCHITECTURE
+signup -> validate -> bcrypt -> User + CustomerProfile -> OtpCode -> Brevo
+verify email + OTP -> consume OtpCode + set User.isVerified
+login -> bcrypt + expectedRole + verified check -> JWT cookie
+/me -> requireAuth -> current User -> public projection
+
+4. SOURCE CODE MAP
+src/routes/authRoutes.js: /customer signup/login/verify-email/resend-otp, /me, /logout.
+src/controllers/authControllers.js: customerSignup, loginController,
+verifyEmailController, resendOtpController, logout, getCurrentUserController.
+src/services/authService.js: signupUser, loginUser, verifyUserEmail,
+resendUserVerificationOtp, getCurrentUser and publicUserFields.
+src/utils/validators.js, cookieOptions.js; src/middleware/authMiddleware.js.
+See otp-email.txt for OtpCode behavior and password-recovery.txt for reset.
+
+5. EXECUTION FLOW
+1. Signup validates types/name/email/phone/password, lowercases and trims email.
+2. Check existing User email/phone; bcrypt hash and nested-create CUSTOMER profile.
+3. Store verification OTP and send through Brevo; no login cookie yet.
+4. Verification finds the expected-role unverified User and consumes its OTP.
+5. Login checks password, route-selected role and verification before issuing JWT.
+6. /me validates the session against current DB state; logout clears its cookie.
+
+6. DATABASE AND DATA MODEL
+User + CustomerProfile are created together; OTP creation/delivery is later and
+not part of that nested write. User.isVerified defaults false. tokenVersion starts
+at zero. OtpCode persists hash/purpose/channel/expiry/attempts/use state.
+Profile and token-version migrations are listed in database.txt.
+
+7. API CONTRACTS
+POST /api/auth/customer/signup {fullName,email,phone,password} -> 201 {message,user}.
+Public user: id,role,fullName,email,phone,isVerified,profilePhotoUrl,createdAt.
+POST /customer/verify-email {email,otp} -> 200 {message}; already verified -> 409.
+POST /customer/resend-otp {email} -> 200 conditional generic {message}.
+POST /customer/login {identifier,password} -> 200 {user} + fixly_token cookie.
+GET /api/auth/me -> 200 {user}, requires auth; POST /api/auth/logout -> 200 {message}.
+Paths abbreviated above remain under /api/auth. Invalid input 400, duplicate 409,
+wrong password/account/role 401, correct credentials but unverified 403, IP limit 429.
+Signup mail failure -> 503 after permanent account creation; use resend.
+
+8. FRONTEND/BACKEND COMMUNICATION
+../../Frontend/Fixly-Client/src/api/authApi.js sends credentialed requests through axiosInstance.js.
+SignUpPage -> pending email/role in Redux -> VerifyEmailPage -> SignInPage.
+SignInPage sets auth user only after login, not signup or verification.
+See ../../Frontend/Fixly-Client/developer-notes/customer-auth.txt and sessions-routing.txt.
+
+9. SECURITY AND VALIDATION
+Route chooses CUSTOMER regardless of submitted role. Password minimum eight
+characters, maximum 72 UTF-8 bytes; bcrypt cost 10. Backend phone allows optional
++ and 10-15 digits. Cookie is HttpOnly, SameSite=Lax, path /, Secure in production;
+maxAge derives from JWT exp. JWT carries id/role/tokenVersion, never password.
+
+10. ERROR HANDLING AND EDGE CASES
+Normalization does not unify different phone representations. Uniqueness races
+can pass prechecks but DB still rejects. Brevo failure leaves recoverable customer
+account; customer frontend does not implement the provider-only legacy 503 branch.
+Logout clears cookie but does not increment tokenVersion/revoke copied JWTs.
+
+11. TESTING
+From Backend: node --import tsx --test test/providerAuth.test.js test/passwordRecovery.test.js
+Includes customer signup, login/session restoration, role isolation, OTP and reset
+regressions. Prisma/mail are mocked; no fresh live delivery proof.
+
+12. MAINTENANCE GUIDE
+Change publicUserFields carefully: frontend restoration expects user.id/role.
+Keep cookie clear/set attributes aligned. Exercise customer and provider endpoints
+together after shared auth changes; do not route new providers into this permanent
+customer signup path. See provider-registration.txt.
+
+13. KNOWN LIMITATIONS
+No refresh-token service, password-change screen API, email-change flow, phone
+verification or JWT revocation list. Customer signup intentionally still creates
+an unverified permanent account; pending registration applies only to providers.

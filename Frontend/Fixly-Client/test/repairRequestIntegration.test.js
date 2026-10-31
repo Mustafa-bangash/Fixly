@@ -36,6 +36,8 @@ const Marketing=await compile('../src/components/landing/Services.jsx',{
  './landingContent.js':url(`export const SERVICES=[{code:'Plumbing',label:'Plumbing'}];`),
 });
 const Login=await compile('../src/pages/auth/SignInPage.jsx',{
+ '../../hooks/usePendingProviderRegistration.js':url(`export default ()=>({checking:false,pending:false,error:'',retry:()=>{}});`),
+ '../../utils/authNavigation.js':import.meta.resolve('../src/utils/authNavigation.js'),
  'react-hook-form':url(`export const useForm=()=>({register:()=>({}),handleSubmit:fn=>fn,formState:{errors:{},isSubmitting:false}});`),
  '@hookform/resolvers/zod':import.meta.resolve('@hookform/resolvers/zod'),
  '../../schemas/authSchemas.js':import.meta.resolve('../src/schemas/authSchemas.js'),

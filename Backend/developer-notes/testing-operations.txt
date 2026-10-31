@@ -1,0 +1,173 @@
+1. FUNCTIONALITY NAME
+Developer verification and documentation maintenance - isolated regressions plus local PostgreSQL P2.3 integration verified 2026-10-30.
+
+2. PURPOSE
+Help new maintainers choose safe tests, understand their evidence limits and keep one canonical note per feature.
+
+3. HIGH-LEVEL ARCHITECTURE
+test runner -> isolated routers/services -> real crypto/parsers + mocked Prisma/cloud/mail
+source inspection -> functionality notes -> README index -> cross-app contract review
+separately approved local smoke test -> actual PostgreSQL / Brevo / Cloudinary
+
+4. SOURCE CODE MAP
+test/*.test.js: auth, recovery, profiles, repair creation/reads, offers, history,
+category seed. test/emailTest.js: live email script, not an isolated .test.js file.
+package.json: no test/lint scripts. ../developer-notes/README.txt is this index.
+Existing ../docs/*.md documents are preserved, not overwritten by canonical notes.
+
+5. EXECUTION FLOW
+1. Read system architecture/database then feature notes.
+2. Match observed source to HTTP/service/schema/frontend consumer and test fixture.
+3. Run only appropriate isolated checks when changing behavior; no dependency install
+   or database action is needed merely to read these notes.
+4. Reserve real integration tests for explicitly chosen development targets.
+5. Update canonical note, indexes and counterpart references when contracts change.
+
+6. DATABASE AND DATA MODEL
+Mock fixtures do not validate native SQL. They remain the checked-in regression
+boundary. On 2026-10-30, a separate temporary integration harness used native local
+PostgreSQL and actual routes/services to verify P2.3 locking, uniqueness, attempts
+and rollback. Migration application was explicitly confirmed through Prisma status,
+empty live-schema diff and catalog indexes rather than inferred from schema.
+
+7. API CONTRACTS
+From Backend, complete isolated regression command:
+node --import tsx --test --test-reporter=spec test/*.test.js
+Feature-specific commands are listed in each note. HTTP tests bind ephemeral
+localhost ports; a sandbox may require permission. No external service or migration
+is intentionally called by these .test.js suites. Do not substitute emailTest.js.
+
+8. FRONTEND/BACKEND COMMUNICATION
+Frontend tests use Node's test runner with transformed JSX and mocked hooks,
+routers/Axios/socket boundaries; they are not native browser E2E. Counterpart:
+../../Frontend/Fixly-Client/developer-notes/testing-maintenance.txt.
+
+9. SECURITY AND VALIDATION
+Keep credentials out of notes/fixtures/logs. Tests can import configuration via
+dotenv but stub persistence/provider methods; inspect new tests for side effects.
+Do not import app.js or seedAdmin.js into a documentation-validation script.
+
+10. ERROR HANDLING AND EDGE CASES
+A test command failing because localhost listen is forbidden is an environment
+restriction, not evidence of feature failure. Historical test counts differ across
+phases. Original docs backfill ran no tests/build/migrations. The subsequent
+P2.3 migration/integration task reran all 181 backend regressions and 18 real-DB
+scenarios successfully. No frontend build/test or live external provider call.
+Initial preflight connection inside sandbox failed EPERM; permission was requested
+and localhost checks reran successfully. A first strict address check rejected
+PostgreSQL's 127.0.0.1/32 text (not bare 127.0.0.1); it stopped before any writes.
+Accepting only explicit loopback forms fixed the harness guard, not application code.
+Pre-migration status exit 1 reported the expected single pending migration; it was
+not a failed migration. No drift/conflict repair or destructive operation occurred.
+
+11. TESTING
+Coverage map:
+providerAuth/passwordRecovery: auth/OTP/pending/cookies/reset regressions.
+profile: real Sharp, HTTP validation, cloud/DB compensation mocks.
+repairRequest: transformed service/controller persistence/upload boundaries.
+repairRequestRead/customerOffers/completedHistory: real routes + mock Prisma.
+seedCategories: transaction/target mocks.
+Remaining gaps: backend chat/socket authorization suite, dedicated cleanup-worker
+coverage, media conversion pipeline and live external services. P2.3 native SQL
+concurrency has now been exercised locally; other SQL workflows remain mock-tested.
+
+LOCAL POSTGRESQL VERIFICATION RECORD - 2026-10-30 (Asia/Karachi)
+Target: localhost:5432/fixly_db, schema public; NODE_ENV unset/development default.
+Runtime server identity: database fixly_db, loopback 127.0.0.1/32, port 5432,
+pg_is_in_recovery=false. No credentials/connection URL values were printed.
+Brevo API key, sender email and sender name presence: true; no validity claim.
+
+Actual commands, run from Backend unless otherwise stated:
+1. node --input-type=module <<'JS' ... JS (read-only preflight via dotenv/pg):
+   local URL/environment guard, SELECT current_database(), inet_server_addr(),
+   inet_server_port(), pg_is_in_recovery(); ordered full-row SHA-256 fingerprints
+   for User/ProviderProfile; _prisma_migrations status and checksum inspection.
+   SQL files were hashed with Node createHash/readFile: all 12 prior checksums match.
+2. ./node_modules/.bin/prisma migrate status --config prisma7.config.ts
+   Before: exit 1, only 20261030000000_pending_provider_registration pending.
+3. ./node_modules/.bin/prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script --config prisma7.config.ts
+   Before: exit 0, only expected CREATE TABLE/indexes; no unrelated drift.
+4. ./node_modules/.bin/prisma migrate deploy --config prisma7.config.ts
+   Exit 0, exactly the existing P2.3 migration applied; all migrations successful.
+5. ./node_modules/.bin/prisma generate --config prisma7.config.ts
+   Exit 0, Prisma Client 7.10.0 regenerated in ignored src/generated/prisma.
+6. ./node_modules/.bin/prisma validate --config prisma7.config.ts
+   Exit 0, schema valid.
+7. node --check /tmp/fixly-p23-integration.mjs (from repository root)
+   Exit 0, temporary harness syntax valid.
+8. node --import tsx /tmp/fixly-p23-integration.mjs
+   Exit 0, 18/18 integration scenarios passed, zero failed (provider-registration.txt).
+9. node --import tsx --test --test-reporter=spec test/*.test.js > /tmp/fixly-p23-regression.log 2>&1
+   Exit 0, 181 passed, zero failed/skipped/cancelled; duration 12536.737772 ms.
+10. Repeat commands 2 and 3 after migration:
+    status exit 0, database up to date (13 migrations); diff exit 0, empty migration.
+11. git diff --check (repository root): whitespace validation; content fingerprints
+    also ensure only relevant Backend/developer-notes files change in this task.
+
+Harness boundaries and preservation:
+- Temporary harness imports authRoutes, services and actual Prisma client without
+  importing app.js, so no scheduled cleanup worker or normal app startup is run.
+- Ephemeral localhost Express server with real middleware/controllers/services.
+  Same-browser/recovery requests use explicit Cookie headers, not a native browser.
+- Fresh random test emails use reserved example.invalid; new phones are collision
+  checked. Legacy compatibility uses a newly created unverified legacy-shaped
+  provider, never a pre-existing account. No existing user is verified or updated.
+- Outbound fetch is replaced only at Brevo boundary; unknown network destinations
+  are rejected. 26 mail payloads captured in memory; zero real emails/provider calls.
+  OTPs/passwords/recovery secrets/API keys are never printed or written in notes.
+- Rate-limit stores reset between independent cases; explicit HTTP IP-limit case
+  tests the configured thresholds. Per-pending PostgreSQL attempt/send state is real.
+- Only test-owned expiry/lastSentAt fields are backdated for deterministic expiry/
+  cooldown boundaries, so no 24-hour wait or existing-record alteration is needed.
+- Real concurrent correct verification gives one 200 and one 400; one User/profile.
+  Concurrent signup gives 201/409. Eight wrong guesses persist exactly five tries.
+  Real permanent-phone uniqueness conflict returns 409 and rolls back pending
+  consumption/attempt increment; no provider User/profile is created in that case.
+- Table/index catalog confirms primary key, email/challenge/recovery unique indexes
+  and expiresAt index. Before tests, original User/Profile fingerprints match the
+  pre-migration snapshot. Cleanup transaction is restricted to exact newly
+  registered test IDs/emails and checks they are not baseline IDs.
+- 19 disposable identities cleaned (test OTPs/profiles/Users/pending rows only).
+  Final full-row comparison matches original 5 Users/1 ProviderProfile byte-for-byte;
+  zero pending rows remain. No reset, drop, truncate, seed or migration resolve.
+- Harness/log paths are temporary local artifacts, not versioned test files. This
+  verification did not change source code or add a permanent integration runner.
+
+Observed architecture versus expectations:
+P2.3 behavior matched the documented backend design; no implementation fix was
+needed. PostgreSQL inet address text includes /32 on this adapter/server, so target
+guards must accept exact loopback CIDR text as well as bare loopback. Applying an
+existing reviewed migration used migrate deploy (on local dev), not migrate dev.
+Brevo credential presence does not prove valid credentials or inbox delivery.
+
+12. MAINTENANCE GUIDE
+For each feature retain the 13-section note format; source paths are app-relative,
+cross-app paths note-relative. Document absent behavior explicitly instead of
+turning future schema models into implementation claims. Preserve historical docs
+and record discrepancies below; do not silently rewrite unrelated files.
+
+13. KNOWN LIMITATIONS
+Discrepancy register (source inspected 2026-10-30):
+- Root ../../README.md names React Native/Expo/maps/S3 options. No mobile project,
+  map integration or S3 backend was found in the inspected application trees.
+- Client README.md remains generic React/Vite template, not system setup guidance.
+- Client docs/repair-request-integration.md calls My Requests mocked; actual list,
+  details and offers are API-backed now. Its lint/test counts are historical.
+- ../docs/customer-request-read-api.md says future history frontend/no frontend
+  involvement in an older backend phase. Client now has useCompletedHistory and
+  CustomerHistoryPage; absence claims only apply to the earlier change's scope.
+- ../docs/profile-management.md records absent cloud config at an earlier point
+  and later user-reported manual success. Current configuration is not inspected;
+  do not treat either report as a current environment check.
+- ../docs/pending-provider-registration.md says P2.4 must implement credentialed
+  requests and separate login; Axios credentials and verify-to-login already exist.
+  Missing work is pending lifecycle/recovery integration and new 503 semantics.
+- Migration 20261007111917_add_profiles actually creates ServiceCategory.
+- Comments in authService still call OTP work TODO and authApi claims identical
+  customer/provider operations. Source already sends OTP and pending provider signup
+  has a distinct contract. All original files are preserved.
+- The preserved pre-migration ../docs/pending-provider-registration.md and frontend
+  developer-notes still describe migration/runtime checks as outstanding. Those are
+  historical snapshots; current LOCAL status is recorded in database.txt and
+  provider-registration.txt. Only Backend/developer-notes was updated as requested.
+See individual notes for missing write workflows and remaining test gaps.

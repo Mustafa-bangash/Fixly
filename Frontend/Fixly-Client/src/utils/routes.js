@@ -11,6 +11,7 @@ export const ROUTES = {
   signup: '/signup',
   providerSignup: '/provider/signup',
   providerLogin: '/provider/login',
+  providerRegistrationRecovery: '/provider/recover-registration',
   verifyEmail: '/verify-email',
   forgotPassword: '/forgot-password',
   resetPassword: '/reset-password',

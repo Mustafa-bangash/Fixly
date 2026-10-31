@@ -22,6 +22,7 @@ async function loadPage(name){
   '@hookform/resolvers/zod':import.meta.resolve('@hookform/resolvers/zod'),
   '../../api/authApi.js':authApiUrl,'../../store/authSlice.js':auth,
   '../../schemas/authSchemas.js':import.meta.resolve('../src/schemas/authSchemas.js'),
+  '../../utils/authNavigation.js':import.meta.resolve('../src/utils/authNavigation.js'),
   '../../utils/routes.js':import.meta.resolve('../src/utils/routes.js'),'../../layouts/AuthLayout.jsx':layout,
  }))code=code.replace(`'${specifier}'`,JSON.stringify(url));
  const transformed=await transformWithOxc(code,`${name}.jsx`,{jsx:{runtime:'automatic'}});
