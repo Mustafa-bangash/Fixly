@@ -1,0 +1,164 @@
+1. FUNCTIONALITY NAME
+Provider pending signup, verification, resume and registration recovery - P2.4
+frontend integration implemented; native browser/live-mail verification outstanding.
+
+2. PURPOSE
+Finish email ownership verification before a permanent provider account exists,
+resume interrupted registration without re-entering signup fields, and recover
+from another device without treating knowledge of an email as authorization.
+
+3. HIGH-LEVEL ARCHITECTURE
+/provider/signup -> SignUpPage -> pending signup POST -> pending HttpOnly cookie
+ -> structured pending response -> VerifyEmailPage -> status GET -> OTP-only POST
+ -> confirmed verification -> provider login -> authenticated session -> dashboard
+/provider/signup OR /provider/login -> status GET -> Continue pending registration
+/provider/recover-registration -> email request -> generic conditional message
+ -> emailed secret + NEW password -> confirm POST -> rotated pending cookie
+ -> existing VerifyEmailPage -> OTP -> separate provider login
+Legacy unverified account -> explicit legacy mode -> email+OTP POST, cookies OMITTED
+React auth forms -> authApi -> configured Axios -> P2.3 Express services -> PostgreSQL
+                                              -> Brevo (backend only)
+
+4. SOURCE CODE MAP
+Paths are relative to Frontend/Fixly-Client/.
+src/pages/auth/SignUpPage.jsx: shared signup, provider pending-result validation,
+structured pending 503 handling, synchronous operation lock and stale-response guard.
+src/pages/auth/SignInPage.jsx: pending resume/recovery links, existing role-selected
+login, duplicate-login guard and safe provider destination; legacy 403 handoff.
+src/pages/auth/VerifyEmailPage.jsx: pending/customer/legacy modes, OTP-only resolver,
+status/expiry gates, resend/attempt cooldowns, confirmed verify-to-login transition.
+src/pages/auth/RecoverProviderRegistrationPage.jsx: minimal AuthLayout form for
+email request and secret/new-password confirmation; local state only.
+src/hooks/usePendingProviderRegistration.js: abortable status check per entry/retry.
+src/api/authApi.js: pending status/OTP/resend/recovery adapters and credential-omitting
+legacy adapters, alongside unchanged customer/account-recovery endpoints.
+src/utils/pendingRegistration.js: pending/message response guards, safe display
+errors, Retry-After seconds/date parsing. src/schemas/authSchemas.js: OTP-only and
+recovery schemas; src/utils/authNavigation.js: role metadata/safe provider return.
+src/App.jsx and src/utils/routes.js: public recovery route and role-keyed auth forms.
+
+5. EXECUTION FLOW
+1. Signup/login provider entries check pending status once, without polling or an
+   automatic redirect; customer entries never request provider pending status.
+2. Provider signup validates existing fields and sends only signup data. Only a
+   future expiresAt plus pending:true confirms the pending response; no User expected.
+3. 201 and 503 with valid structured pending data go to the existing verification
+   route. 503 displays delivery failure, not success or permanent account creation.
+   Other errors/malformed successes remain errors. No exact message matching.
+4. Verification checks cookie status on entry. Valid pending mode hides unnecessary
+   email input and submits OTP only. It works after refresh with no saved details.
+5. No valid cookie -> clear restart/recovery actions, plus explicit legacy option.
+   Network/status failure -> retry action, no automatic navigation loop.
+6. OTP success requires a confirmed server response before clearing pending Redux
+   metadata and navigating to provider login. It never dispatches setUser.
+7. Cross-device recovery request displays the backend generic response verbatim.
+   The user enters the emailed 64-hex secret and a new password/confirmation in the
+   second form step. Request cooldown does not block entering the existing secret.
+8. Successful recovery confirmation clears secret/password form values, clears old
+   email metadata, and navigates to OTP verification with only role/expiry metadata.
+   The browser uses the rotated HttpOnly cookie; OTP is still required.
+9. Existing unverified providers can choose legacy mode or arrive from correct-
+   password login 403. Email+OTP and email resend use cookie-omitting Fetch transport
+   so a valid/stale pending cookie cannot hijack backend dispatch. Pending cookie
+   remains in the browser for later resumption; the public legacy endpoints do not
+   need an authenticated cookie. Professional onboarding is still separate.
+
+6. DATABASE AND DATA MODEL
+Frontend has no Prisma access. Backend PendingProviderRegistration holds hash-only
+password/OTP/challenge/recovery secret, fixed 24-hour expiry and send/guess limits.
+OTP completion atomically creates email-verified PROVIDER User plus professionally
+unverified ProviderProfile. Pending cookie/status is never an authenticated account.
+Backend database/migration and real-PostgreSQL verification record:
+../../../Backend/developer-notes/provider-registration.txt and database.txt there.
+P2.4 did not change backend/schema/migrations or touch the database.
+
+7. API CONTRACTS
+All API paths below are under /api/auth/provider:
+POST /signup {fullName,email,phone,password} -> 201 {message,pending:true,expiresAt};
+503 with those pending fields/cookie means retained registration with delivery error.
+GET /pending-registration -> 200 {pending:true,expiresAt}; missing/invalid/expired 400.
+POST /verify-email {otp} (pending cookie) -> 200 {message}; separate login required.
+POST /resend-otp {} (pending cookie) -> 200 {message}; 429 limits, 503 delivery failure.
+POST /recover-registration {email} -> generic conditional {message}, no details or
+proof that an eligible registration exists; valid-email limits/delivery failures
+remain generic on backend, while IP limits can return 429.
+POST /recover-registration/confirm {recoveryToken,newPassword} ->
+{pending:true,expiresAt} + rotated pending cookie; no auth session or original password.
+POST /login {identifier,password} -> {user} + authenticated cookie.
+Legacy uses the SAME verify-email URL with {email,otp}, and resend-otp with {email},
+but explicit Axios Fetch transport and withCredentials:false force credentials:omit.
+Customer/shared forgot/reset contracts remain in their own notes.
+P2.3 exposes HTTP statuses/messages, not stable application error codes.
+
+8. FRONTEND/BACKEND COMMUNICATION
+Shared Axios remains withCredentials:true for signup/status/pending OTP/recovery
+and login. Cookie fixly_pending_provider is HttpOnly, scoped /api/auth/provider,
+SameSite=Lax, Secure in production, ending at original 24-hour expiry. JS never
+reads/stores its value; browser transmits it and accepts rotation/clearance.
+Explicit legacy adapters override adapter:'fetch',withCredentials:false only for
+public verify/resend. Installed Axios maps that to Fetch credentials:omit on both
+same-origin and cross-origin deployments; XHR false alone would not omit same-origin
+cookies. A real-adapter test verifies this transport property. Default credentials
+and customer adapters remain unchanged. Local page /provider/recover-registration
+is distinct from backend /api/auth/provider/recover-registration.
+
+9. SECURITY AND VALIDATION
+Pending state cannot access ProviderOnlyRoute; only login/setUser or confirmed
+session restoration establishes authentication. Backend role/ownership remains final.
+OTP exactly six digits; recovery secret exactly 64 lowercase hexadecimal characters.
+New password >=8 characters and <=72 UTF-8 bytes, with matching confirmation;
+password bytes are never trimmed. Only email/OTP/secret surrounding whitespace is
+normalized. Secrets/passwords never enter URLs, Redux, browser storage or logs.
+Backend sends a plain email secret, not a recovery URL; frontend does not ingest
+query-string credentials. Step changes clear sensitive values and hide passwords.
+Operation refs prevent duplicate writes; cleanup generations reject late responses.
+
+10. ERROR HANDLING AND EDGE CASES
+Use HTTP status/structured pending fields for control, server messages for display.
+Bad/expired code 400 stays unverified. No-header verify 429 conservatively requires
+fresh resend; exposed Retry-After gates guesses until its interval. Resend 429/503
+starts a conservative cooldown (60 seconds unless Retry-After supplies another
+interval). Retry-After supports seconds or HTTP dates; no error-message parsing.
+Resend success clears old OTP input. Status endpoint cannot distinguish missing vs
+expired vs rotated cookie (all 400); UI does not invent that distinction.
+Local pending expiry is rechecked before a write; expiry triggers status refresh.
+Cookie rejected/blocked by browser cannot be recovered from knowing email alone.
+No automatic retry of signup/recovery confirmation/verification after uncertain
+network outcomes. Refresh/resume checks actual cookie, not navigation metadata.
+Request and confirmation recovery cooldowns are separate; switching steps cannot
+bypass the request's local timer. Legacy mode skips pending checks and omits cookies.
+
+11. TESTING
+From Frontend/Fixly-Client:
+node --test test/*.test.js
+node test/providerAuth.test.js
+The first run passes all 11 isolated test files; direct per-file runs confirm
+257/257 cases, zero failures/skips. Provider auth has 60 passing cases, including
+actual Zod resolver invocation, real API adapters with mocked Axios boundaries,
+resume/expired status, 503 structure, OTP failures/exhaustion/rate headers, recovery,
+duplicates, stale responses, roles/customer regression and legacy cookie omission.
+A separate real Axios fetch adapter + supplied fake Fetch implementation verifies
+Request.credentials='omit' without any network call. Other tests cover existing
+profile/requests/dashboard/chat/history/recovery. See testing-maintenance.txt for
+exact lint/build outcomes and manual-browser checklist. No live DB/mail in P2.4.
+
+12. MAINTENANCE GUIDE
+Keep authApi, schemas, response guards and both verification modes aligned with
+backend. Do not reintroduce email lookup for pending verification or XHR legacy
+credential suppression. If upgrading Axios, rerun the real fetch-adapter test.
+Keep status checks abortable/on-entry, avoid polling that consumes verify IP quota.
+Changing routes needs App registration, ROUTES constants, links and tests; recovery
+is public, provider business pages remain guarded. Preserve existing layout/classes;
+only small functional links/status content and the necessary recovery form were added.
+
+13. KNOWN LIMITATIONS
+Native cookie acceptance, blocked-cookie behavior, CORS and HTTPS/Secure behavior
+still need a real browser/backend check. Backend may not expose Retry-After through
+CORS; conservative fallback applies while server limits remain authoritative.
+Newly opened verification uses a conservative local 60-second resend timer because
+status endpoint supplies no lastSentAt. Backend is always the final limit authority.
+No real Brevo email was sent; key validity/sender authorization/inbox/spam and human
+cross-device secret entry remain unverified. No mobile/browser-password-manager or
+screen-reader end-to-end sign-off. Provider business screens remain prototypes.
+Earlier backend/Markdown/frontend historical reports describe pre-P2.4 status;
+this note describes current frontend integration, not new backend capabilities.

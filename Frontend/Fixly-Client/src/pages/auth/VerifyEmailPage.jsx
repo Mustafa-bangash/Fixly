@@ -1,16 +1,20 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
-import { otpSchema } from '../../schemas/authSchemas.js';
+import { otpSchema, pendingProviderOtpSchema } from '../../schemas/authSchemas.js';
 import {
   selectPendingEmail,
   selectPendingRole,
   setPendingAuth,
+  clearPendingAuth,
 } from '../../store/authSlice.js';
-import { verifyUserEmail, resendUserOtp } from '../../api/authApi.js';
+import { verifyUserEmail, resendUserOtp, verifyPendingProviderEmail, resendPendingProviderOtp, verifyLegacyProviderEmail, resendLegacyProviderOtp } from '../../api/authApi.js';
+import usePendingProviderRegistration from '../../hooks/usePendingProviderRegistration.js';
+import { authErrorMessage, confirmedAuthResponse, retryAfterSeconds } from '../../utils/pendingRegistration.js';
 import { ROUTES } from '../../utils/routes.js';
+import { authRole } from '../../utils/authNavigation.js';
 import AuthLayout from '../../layouts/AuthLayout.jsx';
 
 export default function VerifyEmailPage() {
@@ -21,21 +25,29 @@ export default function VerifyEmailPage() {
   const reduxPendingEmail = useSelector(selectPendingEmail);
   const reduxPendingRole = useSelector(selectPendingRole);
 
-  // Extract email and role from location state, Redux store, or query parameters
-  const queryParams = new URLSearchParams(location.search);
-  const roleFromQuery = queryParams.get('role');
-
-  const activeRole =
-    location.state?.role || roleFromQuery || reduxPendingRole || 'customer';
+  const hasRoleContext = location.state?.role || new URLSearchParams(location.search).get('role');
+  const activeRole = hasRoleContext ? authRole(location) : (reduxPendingRole === 'provider' ? 'provider' : 'customer');
   const isProvider = activeRole === 'provider';
+  const [legacyRequested, setLegacyRequested] = useState(location.state?.legacyVerification === true);
+  const registration = usePendingProviderRegistration(isProvider && !legacyRequested);
+  const pendingMode = isProvider && registration.pending && !legacyRequested;
+  const legacyMode = isProvider && legacyRequested;
+  const canVerify = !isProvider || pendingMode || legacyMode;
+  const operation = useRef({ busy: false, generation: 0 });
+  useEffect(() => () => { operation.current.generation += 1; operation.current.busy = false; }, [activeRole, location.key, legacyRequested]);
 
-  const emailFromState = location.state?.email || reduxPendingEmail || '';
+  // An explicit empty address is intentional after phone login. Do not fall
+  // back to a stale pending email or to a different role's account.
+  const emailFromState = typeof location.state?.email === 'string'
+    ? location.state.email : (reduxPendingRole === activeRole ? reduxPendingEmail : '');
 
   const [email, setEmail] = useState(emailFromState);
-  const [serverError, setServerError] = useState('');
+  const [serverError, setServerError] = useState(location.state?.deliveryFailed ? location.state.message : '');
   const [successMessage, setSuccessMessage] = useState('');
-  const [resendCooldown, setResendCooldown] = useState(60);
+  const [resendCooldown, setResendCooldown] = useState(location.state?.enterEmail ? 0 : 60);
   const [isResending, setIsResending] = useState(false);
+  const [verifyCooldown, setVerifyCooldown] = useState(0);
+  const [needsFreshCode, setNeedsFreshCode] = useState(false);
 
   const {
     register,
@@ -43,7 +55,7 @@ export default function VerifyEmailPage() {
     setValue,
     formState: { errors, isSubmitting },
   } = useForm({
-    resolver: zodResolver(otpSchema),
+    resolver: zodResolver(pendingMode ? pendingProviderOtpSchema : otpSchema),
     defaultValues: {
       email: emailFromState,
       otp: '',
@@ -59,63 +71,82 @@ export default function VerifyEmailPage() {
 
   // Resend cooldown timer countdown
   useEffect(() => {
-    if (resendCooldown <= 0) return;
+    if (resendCooldown <= 0 && verifyCooldown <= 0) return;
     const timer = setInterval(() => {
       setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+      setVerifyCooldown(prev => Math.max(0, prev - 1));
     }, 1000);
     return () => clearInterval(timer);
-  }, [resendCooldown]);
+  }, [resendCooldown, verifyCooldown]);
+
+  function registrationStillActive() {
+    if (pendingMode && Date.parse(registration.expiresAt) <= Date.now()) {
+      setServerError('Your pending registration has expired. Start again or recover a valid registration.');
+      registration.retry();
+      return false;
+    }
+    return true;
+  }
 
   const onSubmit = async (data) => {
+    if (!canVerify || operation.current.busy || needsFreshCode || verifyCooldown > 0 || !registrationStillActive()) return;
+    operation.current.busy = true;
+    const generation = operation.current.generation;
     try {
       setServerError('');
       setSuccessMessage('');
-
-      // Call the centralized verify API passing the dynamic role ('customer' or 'provider')
-      await verifyUserEmail(activeRole, {
-        email: data.email.trim().toLowerCase(),
-        otp: data.otp.trim(),
-      });
-
-      // Verification successful! Redirect to the relevant login page
-      const targetLoginRoute = isProvider ? ROUTES.providerLogin : ROUTES.login;
-
-      navigate(targetLoginRoute, {
-        state: {
-          verifiedSuccess: true,
-          message: 'Your email has been verified successfully. Please sign in.',
-        },
+      const result = pendingMode
+        ? await verifyPendingProviderEmail(data.otp)
+        : legacyMode ? await verifyLegacyProviderEmail(data.email, data.otp)
+          : await verifyUserEmail(activeRole, { email: data.email, otp: data.otp });
+      if (generation !== operation.current.generation) return;
+      if (!confirmedAuthResponse(result)) throw new Error('Invalid verification response');
+      dispatch(clearPendingAuth());
+      navigate(isProvider ? ROUTES.providerLogin : ROUTES.login, {
+        state: { verifiedSuccess: true, message: 'Your email has been verified successfully. Please sign in.' },
       });
     } catch (err) {
-      const message =
-        err.response?.data?.message ||
-        'Verification failed. The code may be incorrect or expired.';
-      setServerError(message);
+      if (generation !== operation.current.generation) return;
+      setServerError(authErrorMessage(err, 'Verification failed. The code may be incorrect or expired.'));
+      if (err.response?.status === 429) {
+        if (err.response.headers?.['retry-after']) setVerifyCooldown(retryAfterSeconds(err));
+        else setNeedsFreshCode(true);
+      }
+    } finally {
+      if (generation === operation.current.generation) operation.current.busy = false;
     }
   };
 
   const handleResendOtp = async () => {
-    if (resendCooldown > 0 || isResending || !email) return;
-
+    if (!canVerify || resendCooldown > 0 || operation.current.busy || !registrationStillActive()) return;
+    const parsedEmail = pendingMode ? null : otpSchema.shape.email.safeParse(email);
+    if (!pendingMode && !parsedEmail.success) {
+      setServerError('Enter your registered email address to request a code.');
+      return;
+    }
+    operation.current.busy = true;
+    const generation = operation.current.generation;
     try {
       setIsResending(true);
       setServerError('');
       setSuccessMessage('');
-
-      // Call the centralized resend OTP API passing the dynamic role
-      const response = await resendUserOtp(activeRole, email);
-
-      setSuccessMessage(
-        response.message || 'A new 6-digit code has been sent to your email.'
-      );
+      const result = pendingMode ? await resendPendingProviderOtp()
+        : legacyMode ? await resendLegacyProviderOtp(parsedEmail.data) : await resendUserOtp(activeRole, parsedEmail.data);
+      if (generation !== operation.current.generation) return;
+      if (!confirmedAuthResponse(result)) throw new Error('Invalid resend response');
+      setSuccessMessage(result.message);
+      setNeedsFreshCode(false);
+      setValue('otp', '');
       setResendCooldown(60);
     } catch (err) {
-      const message =
-        err.response?.data?.message ||
-        'Failed to resend code. Please wait a moment and try again.';
-      setServerError(message);
+      if (generation !== operation.current.generation) return;
+      setServerError(authErrorMessage(err, 'Failed to resend code. Please wait a moment and try again.'));
+      if ([429, 503].includes(err.response?.status)) setResendCooldown(retryAfterSeconds(err));
     } finally {
-      setIsResending(false);
+      if (generation === operation.current.generation) {
+        operation.current.busy = false;
+        setIsResending(false);
+      }
     }
   };
 
@@ -131,8 +162,8 @@ export default function VerifyEmailPage() {
           Check your email
         </h1>
         <p className="mt-2 text-sm text-muted">
-          We sent a 6-digit verification code to{' '}
-          <b className="text-navy">{email || 'your email'}</b>.
+          Use a 6-digit verification code for{' '}
+          <b className="text-navy">{(pendingMode && !location.state?.pendingRegistration ? '' : email) || 'your registered email address'}</b>.
         </p>
       </div>
 
@@ -154,9 +185,22 @@ export default function VerifyEmailPage() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-        {/* Email Field */}
-        <div>
+      {isProvider && !canVerify && (
+        <div className="mb-4 text-sm text-muted" role={registration.error ? 'alert' : 'status'}>
+          <p>{registration.checking ? 'Checking your pending registration...' : registration.error ||
+            'No valid pending registration was found. It may have expired, or this browser may not have its cookie. Start again or recover your registration.'}</p>
+          {!registration.checking && <>
+            {registration.error && <button type="button" onClick={registration.retry} className="font-semibold text-brand hover:underline">Check again</button>}
+            <Link to={ROUTES.providerRegistrationRecovery} className="block font-semibold text-brand hover:underline">Recover registration</Link>
+          </>}
+        </div>
+      )}
+      {needsFreshCode && <p role="alert" className="mb-4 text-sm text-danger">Request a fresh code before trying again.</p>}
+      {verifyCooldown > 0 && <p role="status" className="mb-4 text-sm text-muted">Try verification again in {verifyCooldown}s.</p>}
+
+      <form onSubmit={event => handleSubmit(onSubmit)(event)} className="space-y-4">
+        {/* Email is needed only for customers and legacy permanent accounts. */}
+        {!pendingMode && <div>
           <label htmlFor="email" className="block text-sm font-semibold text-navy">
             Email address
           </label>
@@ -177,7 +221,7 @@ export default function VerifyEmailPage() {
               {errors.email.message}
             </p>
           )}
-        </div>
+        </div>}
 
         {/* OTP Code */}
         <div>
@@ -210,7 +254,7 @@ export default function VerifyEmailPage() {
         {/* Submit Button */}
         <button
           type="submit"
-          disabled={isSubmitting}
+          disabled={isSubmitting || isResending || !canVerify || needsFreshCode || verifyCooldown > 0}
           className="mt-2 w-full rounded-lg bg-brand py-3 text-center text-base font-semibold text-white transition-colors hover:bg-[#1648a0] disabled:opacity-60 cursor-pointer"
         >
           {isSubmitting ? 'Verifying code...' : 'Verify Code'}
@@ -227,7 +271,7 @@ export default function VerifyEmailPage() {
         ) : (
           <button
             type="button"
-            disabled={isResending}
+            disabled={isResending || isSubmitting || !canVerify}
             onClick={handleResendOtp}
             className="font-semibold text-brand hover:underline cursor-pointer disabled:opacity-50"
           >
@@ -243,6 +287,8 @@ export default function VerifyEmailPage() {
         >
           ← Back to {isProvider ? 'Provider Sign Up' : 'Sign Up'}
         </Link>
+        {isProvider && <button type="button" disabled={isSubmitting || isResending} onClick={() => setLegacyRequested(value => !value)} className="block w-full font-semibold text-brand hover:underline">{legacyRequested ? 'Continue pending registration' : 'Verify an existing provider account'}</button>}
+        {isProvider && <Link to={ROUTES.providerRegistrationRecovery} className="block font-semibold text-brand hover:underline">Recover an interrupted registration</Link>}
       </div>
     </AuthLayout>
   );

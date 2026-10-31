@@ -7,10 +7,13 @@ import { resetPasswordSchema } from '../../schemas/authSchemas.js';
 import { resetPassword } from '../../api/authApi.js';
 import { clearUser, selectCurrentUser } from '../../store/authSlice.js';
 import { ROUTES } from '../../utils/routes.js';
+import { authPath, authRole } from '../../utils/authNavigation.js';
 import AuthLayout from '../../layouts/AuthLayout.jsx';
 
 export default function ResetPasswordPage() {
   const location = useLocation();
+  const role = authRole(location);
+  const loginRoute = role === 'provider' ? ROUTES.providerLogin : ROUTES.login;
   const navigate = useNavigate();
   const dispatch = useDispatch();
   const user = useSelector(selectCurrentUser);
@@ -33,7 +36,7 @@ export default function ResetPasswordPage() {
       // The backend increments tokenVersion, expiring this account's sessions.
       if (user?.email?.toLowerCase() === data.email.trim().toLowerCase()) dispatch(clearUser());
       reset();
-      navigate(ROUTES.login, { replace: true, state: { message: 'Your password has been reset successfully. Please sign in with your new password.' } });
+      navigate(loginRoute, { replace: true, state: { message: 'Your password has been reset successfully. Please sign in with your new password.' } });
     } catch (error) {
       setServerError(error.response?.data?.message || 'Unable to reset your password. Please check your connection and try again.');
     } finally {
@@ -71,13 +74,13 @@ export default function ResetPasswordPage() {
               {errors[field] && <p id={`${field}-error`} className="mt-1 text-xs font-medium text-danger">{errors[field].message}</p>}
             </div>
           ))}
-          <p className="text-xs text-muted">Use 8–72 characters.</p>
+          <p className="text-xs text-muted">Use at least 8 characters, up to 72 UTF-8 bytes.</p>
           <button type="submit" disabled={isSubmitting} className="mt-2 w-full rounded-lg bg-brand py-3 text-center text-base font-semibold text-white transition-colors hover:bg-[#1648a0] disabled:opacity-60">{isSubmitting ? 'Resetting password...' : 'Reset Password'}</button>
         </fieldset>
       </form>
       <div className="mt-6 space-y-3 border-t border-line pt-4 text-center text-sm">
-        <Link to={ROUTES.forgotPassword} state={{ email }} className="block font-semibold text-brand hover:underline">Request a new code</Link>
-        <Link to={ROUTES.login} className="block font-semibold text-brand hover:underline">Back to Sign In</Link>
+        <Link to={authPath(ROUTES.forgotPassword, role)} state={{ email, ...(role === 'provider' ? { role } : {}) }} className="block font-semibold text-brand hover:underline">Request a new code</Link>
+        <Link to={loginRoute} className="block font-semibold text-brand hover:underline">Back to Sign In</Link>
       </div>
     </AuthLayout>
   );

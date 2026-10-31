@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Link, useNavigate } from 'react-router-dom';
@@ -7,6 +7,9 @@ import { signUpSchema } from '../../schemas/authSchemas.js';
 import { setPendingAuth } from '../../store/authSlice.js';
 import { registerUser } from '../../api/authApi.js';
 import { ROUTES } from '../../utils/routes.js';
+import { authPath } from '../../utils/authNavigation.js';
+import usePendingProviderRegistration from '../../hooks/usePendingProviderRegistration.js';
+import { authErrorMessage, validPendingRegistration } from '../../utils/pendingRegistration.js';
 import AuthLayout from '../../layouts/AuthLayout.jsx';
 
 export default function SignUpPage({ role = 'customer' }) {
@@ -15,6 +18,9 @@ export default function SignUpPage({ role = 'customer' }) {
 
   const navigate = useNavigate();
   const dispatch = useDispatch();
+  const registration = usePendingProviderRegistration(isProvider);
+  const operation = useRef({ busy: false, generation: 0 });
+  useEffect(() => () => { operation.current.generation += 1; operation.current.busy = false; }, [activeRole]);
   const [serverError, setServerError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -36,27 +42,36 @@ export default function SignUpPage({ role = 'customer' }) {
   });
 
   const onSubmit = async (data) => {
+    if (operation.current.busy) return;
+    operation.current.busy = true;
+    const generation = operation.current.generation;
+    const goToVerification = (result, deliveryFailed = false, message = '') => {
+      const email = data.email.trim().toLowerCase();
+      dispatch(setPendingAuth({ email, role: activeRole }));
+      navigate(authPath(ROUTES.verifyEmail, activeRole), {
+        state: { email, role: activeRole, ...(isProvider ? {
+          pendingRegistration: true, expiresAt: result.expiresAt, deliveryFailed, message,
+        } : {}) },
+      });
+    };
     try {
       setServerError('');
-
-      // Call the centralized registration API with dynamic role
-      await registerUser(activeRole, {
-        fullName: data.fullName,
-        email: data.email,
-        phone: data.phone,
-        password: data.password,
+      const result = await registerUser(activeRole, {
+        fullName: data.fullName, email: data.email, phone: data.phone, password: data.password,
       });
-
-      // Save pending email and role in Redux
-      dispatch(setPendingAuth({ email: data.email, role: activeRole }));
-
-      // Navigate to email verification screen passing email and role in state
-      navigate(ROUTES.verifyEmail, { state: { email: data.email, role: activeRole } });
+      if (generation !== operation.current.generation) return;
+      if (isProvider && !validPendingRegistration(result)) throw new Error('Invalid pending signup response');
+      goToVerification(result);
     } catch (err) {
-      const message =
-        err.response?.data?.message ||
-        'Failed to create account. Please check your details and try again.';
-      setServerError(message);
+      if (generation !== operation.current.generation) return;
+      const message = authErrorMessage(err, 'Failed to create account. Please check your details and try again.');
+      if (isProvider && err.response?.status === 503 && validPendingRegistration(err.response.data)) {
+        goToVerification(err.response.data, true, message);
+      } else {
+        setServerError(message);
+      }
+    } finally {
+      if (generation === operation.current.generation) operation.current.busy = false;
     }
   };
 
@@ -82,7 +97,7 @@ export default function SignUpPage({ role = 'customer' }) {
         </div>
       )}
 
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+      <form onSubmit={event => handleSubmit(onSubmit)(event)} className="space-y-4">
         {/* Full Name */}
         <div>
           <label
@@ -276,6 +291,14 @@ export default function SignUpPage({ role = 'customer' }) {
             : 'Create Account'}
         </button>
       </form>
+
+      {isProvider && (
+        <div className="mt-5 text-center text-sm text-muted">
+          {registration.pending && <Link to={authPath(ROUTES.verifyEmail, 'provider')} className="block font-semibold text-brand hover:underline">Continue pending registration</Link>}
+          {registration.error && <p role="alert">{registration.error} <button type="button" onClick={registration.retry} className="font-semibold text-brand hover:underline">Check again</button></p>}
+          <Link to={ROUTES.providerRegistrationRecovery} className="font-semibold text-brand hover:underline">Recover an interrupted registration</Link>
+        </div>
+      )}
 
       {/* Footer Navigation Links */}
       <div className="mt-6 border-t border-line pt-4 text-center text-sm text-muted">

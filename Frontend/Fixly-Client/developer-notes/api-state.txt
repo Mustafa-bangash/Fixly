@@ -1,0 +1,87 @@
+1. FUNCTIONALITY NAME
+HTTP API adapters, Redux and asynchronous data boundaries - implemented shared infrastructure.
+
+2. PURPOSE
+Keep transport configuration in one place and prevent stale or incomplete data from being treated as confirmed application state.
+
+3. HIGH-LEVEL ARCHITECTURE
+page/form -> domain api module -> axiosInstance -> /api backend (cookies)
+ session/profile result -> thunk -> Redux -> confirmed identity cache
+ requests/offers/history/chat result -> page/hooks -> validators -> local state
+ upload progress -> callback only; persisted success -> explicit response guards
+
+4. SOURCE CODE MAP
+src/api/axiosInstance.js: base URL normalization/withCredentials/JSON default.
+authApi.js: signup/login/verify/resend/logout/me/reset plus pending-provider status,
+OTP-only verify/resend, registration recovery request/confirmation and explicit
+legacy provider verify/resend adapters. utils/pendingRegistration.js validates
+pending/messages/errors and parses Retry-After without matching message strings.
+profileApi.js: GET/PATCH/photo/delete; repairRequestApi.js: categories/draft/upload/
+submit/owned requests/history/offers; messagingApi.js: conversation/history reads.
+src/store/store.js: auth/profile/ui slices only, not RTK Query.
+src/utils/customerRequests.js, src/utils/completedHistory.js and
+src/utils/repairRequest.js: DTO validation.
+src/hooks/: localized abort/owner/attempt guards; services/socket.js: shared origin.
+
+5. EXECUTION FLOW
+1. Trim VITE_API_URL, remove trailing slashes/repeated /api suffix then append /api;
+   fallback origin localhost:5000.
+2. Domain adapter selects endpoint and normalizes permitted input, returns data.
+3. File adapters build FormData and unset JSON header for native boundary handling.
+4. Thunks/hooks validate expected result before state transitions.
+5. Abort unmounted loads; owner/ID/request generation checks reject stale results.
+6. List helpers fetch complete bounded pages, reject duplicate/incomplete data and
+   inconsistent totals rather than silently displaying partial results.
+
+6. DATABASE AND DATA MODEL
+No direct browser DB. auth cache in localStorage, repair interruption markers in
+sessionStorage, profile/session Redux state and page-local read datasets.
+Passwords/OTP/files are not persisted as recovery records. Backend persists data.
+
+7. API CONTRACTS
+All domain HTTP requests share /api prefix. Defaults keep withCredentials:true.
+Only explicit legacy provider verification/resend uses adapter:fetch and
+withCredentials:false, producing credentials:omit even same-origin. This prevents
+a different/stale HttpOnly pending cookie selecting the backend pending branch;
+the public legacy endpoints still require email+OTP proof (verify) or generic resend.
+Pending status/OTP/recovery/login and customer adapters keep credentials enabled.
+No global response interceptor, auth header injection, generic retry or RTK Query
+cache. Error object commonly read as error.response.status/data.message.
+Axios per-call AbortSignal supported on reads/profile actions; write flows use locks.
+Feature endpoint contracts belong to the respective notes, not duplicated here.
+
+8. FRONTEND/BACKEND COMMUNICATION
+Set VITE_API_URL to backend origin or /api base, and backend CLIENT_URL to frontend
+origin. No Vite dev proxy is configured. Socket origin derives from API base.
+Cookie host, scheme, CORS and deployment paths must be compatible. Backend counterpart:
+../../../Backend/developer-notes/system-architecture.txt.
+
+9. SECURITY AND VALIDATION
+Backend owns identity/role/ownership; route metadata and validators are not security
+authority. Secrets remain server-side. LocalStorage user is public display metadata,
+never token. Validate response role/ID before establishing auth state.
+
+10. ERROR HANDLING AND EDGE CASES
+401 handling is feature-local: some dispatch restoreSession, profile matching
+401/404 clears user; auth restore distinguishes transient failure vs confirmed logout.
+Do not blindly add automatic write retry: draft/upload/chat can have uncertain remote
+outcomes. Axios upload byte progress is separate from DB commit.
+
+11. TESTING
+node --test test/*.test.js from client root (no npm test script).
+Tests use real adapters with substituted Axios transport and transformed hooks;
+not actual HTTP/browser server integration. A supplied fake Fetch also exercises
+the installed real Axios fetch adapter and asserts cookie omission for legacy
+requests. All 257 cases pass; see testing-maintenance.txt.
+
+12. MAINTENANCE GUIDE
+Add endpoint functions to the relevant API module; preserve normalization,
+credentials and multipart boundary handling. Update runtime response validators,
+fixtures and feature notes whenever backend shape changes. Model loading/error/
+empty state separately and retain owner scope across concurrent responses.
+
+13. KNOWN LIMITATIONS
+No centralized data cache/revalidation policy, global session interceptor or
+automatic schema generation from backend. Some simple fetches use active flags
+rather than network cancellation. P2.4 pending-provider adapters and abortable on-entry status hook are now
+implemented; provider-auth.txt describes payloads and authentication boundaries.

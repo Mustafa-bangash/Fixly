@@ -2,7 +2,8 @@ import api from './axiosInstance.js';
 
 /**
  * Centralized Authentication API service for Fixly
- * Both Customer and Provider share the exact same 4 authentication operations.
+ * Customer and legacy provider operations share adapters; pending providers use
+ * dedicated cookie-bound operations below.
  * The 'role' parameter ('customer' or 'provider') determines the API route.
  */
 
@@ -92,5 +93,53 @@ export async function resetPassword({ email, otp, newPassword }) {
     otp: otp.trim(),
     newPassword,
   });
+  return response.data;
+}
+
+// Pending registration is a separate cookie-bound flow, never a login session.
+export async function getPendingProviderRegistration(signal) {
+  const response = await api.get('/auth/provider/pending-registration', { signal });
+  return response.data;
+}
+
+export async function verifyPendingProviderEmail(otp) {
+  const response = await api.post('/auth/provider/verify-email', { otp: otp.trim() });
+  return response.data;
+}
+
+export async function resendPendingProviderOtp() {
+  const response = await api.post('/auth/provider/resend-otp', {});
+  return response.data;
+}
+
+export async function recoverProviderRegistration(email) {
+  const response = await api.post('/auth/provider/recover-registration', {
+    email: email.trim().toLowerCase(),
+  });
+  return response.data;
+}
+
+export async function confirmProviderRegistrationRecovery({ recoveryToken, newPassword }) {
+  const response = await api.post('/auth/provider/recover-registration/confirm', {
+    recoveryToken: recoveryToken.trim(), newPassword,
+  });
+  return response.data;
+}
+
+// Explicit legacy verification is public email+OTP proof. Fetch credentials:omit
+// avoids a different/stale pending HttpOnly cookie taking precedence, even when
+// frontend and API are same-origin (XHR withCredentials:false cannot do that).
+const legacyVerificationOptions = { adapter: 'fetch', withCredentials: false };
+export async function verifyLegacyProviderEmail(email, otp) {
+  const response = await api.post('/auth/provider/verify-email', {
+    email: email.trim().toLowerCase(), otp: otp.trim(),
+  }, legacyVerificationOptions);
+  return response.data;
+}
+
+export async function resendLegacyProviderOtp(email) {
+  const response = await api.post('/auth/provider/resend-otp', {
+    email: email.trim().toLowerCase(),
+  }, legacyVerificationOptions);
   return response.data;
 }

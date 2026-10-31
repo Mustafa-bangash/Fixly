@@ -1,0 +1,83 @@
+1. FUNCTIONALITY NAME
+Customer repair creation and image/video uploads - implemented staged API workflow.
+
+2. PURPOSE
+Collect details, persist evidence, then submit once with honest handling of interrupted or uncertain writes.
+
+3. HIGH-LEVEL ARCHITECTURE
+category/profile GET -> editable details -> draft POST -> read-only summary
+ -> local previews -> multipart media POST -> confirmed review -> submit POST
+ -> confirmed OPEN/deadline -> success -> dashboard
+sessionStorage marker -> interruption warning (NOT automatic draft restore)
+
+4. SOURCE CODE MAP
+src/pages/repair-requests/CreateRepairRequestPage.jsx: workflow state/locks,
+metadata validation, save/upload/submit/restart handlers.
+src/api/repairRequestApi.js: categories/draft/media/submit adapters.
+src/utils/repairRequest.js: categoryFromContext/emergencyFromContext,
+validateDraft/validateMedia/confirmedMedia/confirmedSubmission/readDraftMarker/writeDraftMarker.
+src/utils/serviceCategories.js: approved names.
+src/components/repair-requests/RepairRequestUI.jsx: steps, summary, reference,
+MediaPreview object-URL cleanup. src/api/profileApi.js: optional saved address.
+
+5. EXECUTION FLOW
+1. Guard CUSTOMER route; load categories and optional saved text address.
+2. categoryId/service query chooses only a real available category; emergencyType
+   query recognizes allowed enum. Saved address is used only by explicit choice.
+3. Validate/save details once; require returned DRAFT ID before advancing.
+4. Select/remove local previews. Inspect MP4 metadata with a 15-second timeout;
+   revoke preview/probe object URLs. Critical controls lock synchronously.
+5. Upload FormData once. Progress only numeric when transfer total is known;
+   verify response success, request ID, counts and media URLs before advancing.
+6. Submit same ID after confirmed media; validate OPEN/submission/deadline fields.
+7. Clear interruption marker only on confirmed submission or deliberate reset.
+
+6. DATABASE AND DATA MODEL
+Server RepairRequest/RequestMedia, no local binary persistence. sessionStorage
+fixly_repair_<userId> stores stage/reference only, not details/files/passwords.
+Backend determines 24-hour activity expiry and normal/emergency deadlines.
+See ../../../Backend/developer-notes/repair-requests.txt and media-storage.txt.
+
+7. API CONTRACTS
+GET /api/repair-requests/categories; GET /api/profile/me for optional address.
+POST /api/repair-requests/drafts {categoryId,description,isComplexJob,isEmergency,
+emergencyType,serviceArea,detailedAddress} -> {message,draft}.
+POST /api/upload/:id/media multipart images/video -> {success,data:{requestId,
+images,video}}. POST /api/repair-requests/:id/submit -> {message,alreadySubmitted,request}.
+401 session, 400 validation, 404 unavailable, 409 changed, 410 expired, 500 pipeline.
+No draft-edit/delete or upload-reconciliation API is invented by the client.
+
+8. FRONTEND/BACKEND COMMUNICATION
+Axios includes cookie, FormData boundary and byte progress callback. Backend
+uses authenticated ID, cloud storage and transactional associations. Browser local
+file/100% progress never substitutes for confirmed persistence.
+
+9. SECURITY AND VALIDATION
+Description 1-5000, address 1-500 chars; area Islamabad/Rawalpindi; real category ID.
+Up to ten nonempty JPEG/PNG photos, one MP4 <=300 seconds; each <=100 MiB.
+Backend revalidates format/state/ownership. Pending operation refs prevent duplicate
+clicks before React state updates.
+
+10. ERROR HANDLING AND EDGE CASES
+Draft creation without confirmable response blocks blind retry because a row may
+exist. Any failed/unconfirmed upload becomes uncertain and blocks repeat upload
+on that draft; 410 also marks expired. Submit may safely retry same ID through
+backend idempotency without reuploading. Reload warns but cannot restore earlier
+form/files. Explicit restart confirms earlier request is NOT deleted.
+
+11. TESTING
+node --test test/repairRequestIntegration.test.js
+29 cases include validation, preselection, address choice, duplicates, response
+confirmation, uncertain outcomes, interruption and retry; Node mocks native browser
+parts. Actual file picker, large uploads/conversion and DB persistence need manual
+approved-local testing; ../docs/repair-request-integration.md records prior checks.
+
+12. MAINTENANCE GUIDE
+Keep transitions tied to server confirmations and preserve uncertainty handling.
+Change media limits in UI helpers, page checks and backend together. Test object-URL
+cleanup/unmount, mixed media, interrupted uploads and repeat submit after changes.
+
+13. KNOWN LIMITATIONS
+No restoration/editing of an interrupted draft, server media removal or upload
+reconciliation. An owned detail endpoint exists elsewhere but is not wired as safe
+creation resume. Browser file/metadata checks cannot replace server validation.

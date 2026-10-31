@@ -1,0 +1,80 @@
+1. FUNCTIONALITY NAME
+Customer signup, login, verification and logout screens - implemented API integration.
+
+2. PURPOSE
+Guide a customer through email verification before establishing a real server session.
+
+3. HIGH-LEVEL ARCHITECTURE
+SignUpPage(customer) -> registerUser -> backend account + OTP
+ -> setPendingAuth(email,role) -> VerifyEmailPage -> verifyUserEmail
+ -> customer SignInPage -> loginUser -> setUser -> requested route/dashboard
+Header/Profile -> logoutSession -> backend clears cookie -> clear Redux identity
+
+4. SOURCE CODE MAP
+src/pages/auth/SignUpPage.jsx, SignInPage.jsx, VerifyEmailPage.jsx.
+src/schemas/authSchemas.js: signUpSchema/signInSchema/otpSchema.
+src/api/authApi.js: registerUser/loginUser/verifyUserEmail/resendUserOtp.
+src/store/authSlice.js: pending auth context and authenticated user.
+src/layouts/AuthLayout.jsx: shared form frame; utils/routes.js: URLs.
+
+5. EXECUTION FLOW
+1. React Hook Form/Zod validates signup including confirmation/terms.
+2. API sends only trimmed name/email/phone and unchanged password.
+3. Successful signup stores pending email/role in Redux and router state.
+4. Verification accepts editable email and six digits, supports resend countdown.
+5. Successful verification navigates to customer login with success message.
+6. Login accepts email/phone and password, validates response role and sets user.
+7. Failed unverified login offers verification; logout behavior lives in sessions-routing.txt.
+P2.4 adds duplicate-submit/stale-response guards without changing customer endpoints
+or role requirements. Customer pages do not fetch pending-provider status. Shared
+verification clears pending navigation metadata only after confirmed success.
+
+6. DATABASE AND DATA MODEL
+Browser has no DB write. Backend creates permanent unverified CUSTOMER User and
+CustomerProfile before OTP verification; pendingEmail is navigation state, not the
+new provider pending table. See ../../../Backend/developer-notes/customer-auth.txt.
+
+7. API CONTRACTS
+POST /api/auth/customer/signup {fullName,email,phone,password} -> {message,user}.
+POST /customer/verify-email {email,otp}; /customer/resend-otp {email} -> {message}.
+POST /customer/login {identifier,password} -> {user} plus cookie.
+API adapter lowercases emails and trims OTP; never trims passwords.
+400 input, 401 credentials, 403 unverified, 409 duplicates/already verified,
+429 limits and 503 signup delivery failure appear as form/server messages.
+
+8. FRONTEND/BACKEND COMMUNICATION
+Shared authApi uses credentialed Axios. No registration/verification response is
+used to authenticate. Verify success deliberately requires another login.
+Pending role/email comes from router state or role-matched Redux fallback.
+
+9. SECURITY AND VALIDATION
+Frontend signup requires Pakistani mobile regex, more restrictive than backend
+optional +/10-15 digit rule. Password >=8 chars and <=72 UTF-8 bytes, confirmation
+match and terms checkbox. Terms/confirmation are UI-only, not sent/persisted.
+Backend still validates all input and determines role. Provider-specific cookie
+checks, OTP-only schema, recovery and cookie-omitting legacy adapters do not change
+customer requests, which retain shared cookie-enabled Axios defaults.
+
+10. ERROR HANDLING AND EDGE CASES
+Code expires after five minutes; local resend countdown starts at 60 seconds.
+Verification handles missing state through editable email, not a restored password.
+Customer 503 mail failure is displayed as error, though permanent backend account
+already exists; manual verify/resend can recover it. Customer phone-unverified
+handoff still puts identifier into email unlike provider-specific handling.
+
+11. TESTING
+node --test test/authBoundary.test.js test/passwordRecovery.test.js test/providerAuth.test.js
+P2.4 suite: 257 total passing cases, including explicit customer signup, verification,
+login/redirect/role regressions in providerAuth and prior recovery/session tests.
+Shared schemas/API/session regressions; customer-specific full signup browser E2E
+is not present. Tests stub network/hooks; live delivery is separate.
+
+12. MAINTENANCE GUIDE
+Keep schemas, server validators, API payloads and error handling aligned. Test
+Unicode password bytes, email normalization and resend limits. Customer permanent
+signup semantics must not be accidentally replaced by provider pending logic.
+
+13. KNOWN LIMITATIONS
+No persisted pending customer navigation context, phone OTP or email change UI.
+No auto-login after verification and no browser-visible JWT. Some backend/customer
+validation differences are intentional current behavior, not normalized here.

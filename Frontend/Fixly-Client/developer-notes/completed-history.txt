@@ -1,0 +1,74 @@
+1. FUNCTIONALITY NAME
+Completed repair history, recorded receipts and warranties - implemented reads; claims/submissions incomplete.
+
+2. PURPOSE
+Show completed work with actual payment/review/coverage data and avoid presenting missing records as successful transactions.
+
+3. HIGH-LEVEL ARCHITECTURE
+CustomerHistoryPage -> useCompletedHistory -> all history pages + selected detail
+ -> completedRepairPresentation -> payment/receipt/review/warranty labels
+Book Again -> new request category context; warranty modal -X-> no submit API
+
+4. SOURCE CODE MAP
+src/pages/customer/CustomerHistoryPage.jsx: table/detail/receipt/claim shells,
+handleBookAgain and handleClaimWarranty (preventDefault only).
+src/hooks/useCompletedHistory.js: list/detail aborts, owner/selection/attempt keys,
+window-focus refresh and 401 restore.
+src/utils/completedHistory.js: validCompletedRepair/loadCompletedHistory,
+completedRepairPresentation/historyDate/warrantyPresentation/historyError.
+src/api/repairRequestApi.js: getCompletedRepairHistory/getCompletedRepair.
+
+5. EXECUTION FLOW
+1. Explicitly opt into history=completed, load all pages and validate completeness.
+2. Render backend-eligible completed requests, not every request with COMPLETED label.
+3. On selection fetch matching eligible detail/media; abort stale owner/selection.
+4. Format completion date in Asia/Karachi and monetary values as strings.
+5. Receipt available only for recorded PAID payment with valid amount and paidAt.
+6. Warranty view checks persisted status AND valid dates; no status mutation.
+7. Window focus refreshes list; Book Again navigates to real category-ID creation.
+
+6. DATABASE AND DATA MODEL
+Server Request+Job completion/ownership criteria; related Payment, Rating,
+ProviderProfile and Warranty. RepairHistory model is not queried. Null means absent,
+not paid/expired/zero. No client persistence beyond component/hook state.
+
+7. API CONTRACTS
+GET /api/repair-requests?history=completed&page=N&limit=100 -> {requests,pagination}.
+GET /api/repair-requests/:id?history=completed -> {request} plus media.
+completedJob includes provider, completedAt, acceptedBidPrice, payment,
+customerRating,warranty,otherBidPrices. Cookie CUSTOMER required; 401 session,
+403/404 unavailable, 400 selector/input, 500 server failure.
+See ../../../Backend/developer-notes/completed-history.txt for canonical projection.
+
+8. FRONTEND/BACKEND COMMUNICATION
+Credentialed repairRequestApi; history helpers reject incomplete/changed paging.
+Owner and detail IDs prevent old account results appearing. Receipt displays actual
+Payment amount, never falls back to accepted quote. No write request for Book Again.
+
+9. SECURITY AND VALIDATION
+Frontend validates eligible completion shape and timestamps; backend checks both
+request/job ownership. Provider verification displayed only from professional field.
+No fabricated human-facing request reference, other bidder identity or payment proof.
+
+10. ERROR HANDLING AND EDGE CASES
+Payment PENDING/DISPUTED stays recorded status, no paid label. Missing record
+shows Not recorded. Warranty ACTIVE with elapsed dates says recorded ACTIVE/coverage
+ended rather than altering persisted state. Positive partial days round up, bounded
+by actual duration; CLAIMED/EXPIRED/malformed dates are handled distinctly.
+
+11. TESTING
+node --test test/completedHistory.test.js
+Covers pagination, eligibility, nullable/contradictory payment/warranty, receipt
+criteria, timezone/day arithmetic, stale owners and booking navigation. Mocked
+read data does not prove completion workflows produce records in live DB.
+
+12. MAINTENANCE GUIDE
+Keep completedRepairPresentation truthful about actual relation fields. Test
+payment vs quote separation and timezone boundaries after formatter changes.
+New claim/review/download functionality needs explicit backend contracts before
+UI success; never wire a local modal close as proof of submission.
+
+13. KNOWN LIMITATIONS
+Warranty claim handler does not submit. No payment processing, rating writes,
+receipt download, job completion or repeat-booking mutation. Book Again only
+preselects category in a fresh request; earlier job data is not silently reused.

@@ -1,0 +1,68 @@
+1. FUNCTIONALITY NAME
+Shared header, alerts and offline banner - implemented navigation/connectivity; notifications not integrated.
+
+2. PURPOSE
+Provide consistent navigation, public identity display and truthful connection/session failure feedback.
+
+3. HIGH-LEVEL ARCHITECTURE
+PublicLayout -> Header <- authSlice user/isAuthenticated/logoutError
+                        -> local menu toggles -> links/logoutSession
+PublicLayout -> OfflineBanner <- uiSlice.isOnline <- browser online/offline events
+Alerts dropdown -> static No notifications available (no API)
+
+4. SOURCE CODE MAP
+src/layouts/Header.jsx: public/auth nav, mobile/alerts/profile dropdowns, logout.
+src/layouts/PublicLayout.jsx: common frame across public and guarded pages.
+src/components/common/OfflineBanner.jsx: browser event subscription/cleanup.
+src/store/uiSlice.js: navigator.onLine initial state/setOnline.
+src/store/authSlice.js: identity/logout pending/result.
+src/layouts/Footer.jsx: static links; profile avatar editor is in profiles.txt.
+
+5. EXECUTION FLOW
+1. Header reads confirmed isAuthenticated plus public user.
+2. Local menu clicks control visibility; alerts/profile dropdowns exclude each other.
+3. Authenticated links target customer routes; public links expose auth/provider signup.
+4. Logout dispatch awaits backend confirmation before navigation/closing menu.
+5. Failure preserves session and displays shared alert.
+6. Browser online/offline events update ui reducer; offline banner mounts alert.
+
+6. DATABASE AND DATA MODEL
+No notification/unread data is loaded. Backend Notification model exists but has
+no mounted API supplying this header. Redux user cache supplies display name/email;
+header initial avatar does not render the profile photo control.
+
+7. API CONTRACTS
+Only header network action is POST /api/auth/logout via thunk/API client.
+No notification GET, mark-read, count or unread socket event. Messages route is
+/messages; unsupported unread-dot span is hidden.
+
+8. FRONTEND/BACKEND COMMUNICATION
+Confirmed profile thunk updates synchronize name/email/photo fields into auth,
+but current header avatar is text initial. Logout error is shared by header and
+profile logout. Connectivity uses navigator events, not a backend health probe.
+
+9. SECURITY AND VALIDATION
+Displayed cached identity is not session authority. Header visibility cannot
+replace role guards. No sample provider/price/request alerts or fabricated counts.
+Online state reports browser connectivity only, not API reachability.
+
+10. ERROR HANDLING AND EDGE CASES
+Offline banner disappears on online event even if backend remains unavailable;
+feature API errors continue separately. Logout failure leaves menu/session intact.
+Authenticated provider gets customer-oriented header links; customer guard rejects
+those routes. This is a current UI limitation preserved in documentation work.
+
+11. TESTING
+node --test test/header.test.js test/authBoundary.test.js test/profileIntegration.test.js
+Covers empty alerts, menu toggles, hidden dot, confirmed identity/logout and profile
+synchronization. No dedicated full browser connectivity test suite identified.
+
+12. MAINTENANCE GUIDE
+Add notifications only after actual backend transport and unread semantics exist.
+Retest mobile/desktop/menu exclusivity/logout failure when changing shared header.
+Keep subscription cleanup and browser connectivity distinct from service health.
+
+13. KNOWN LIMITATIONS
+No live alerts/unread/presence, notification persistence consumption or provider
+navigation adaptation. No service-worker cache, offline write queue or automatic
+failed-request replay; offline banner is informational.

@@ -1,0 +1,84 @@
+1. FUNCTIONALITY NAME
+Routing, protected routes and session restoration - implemented.
+
+2. PURPOSE
+Keep customer and provider pages isolated and restore only sessions confirmed by the backend, including safe handling of temporary outages.
+
+3. HIGH-LEVEL ARCHITECTURE
+App useEffect -> restoreSession -> authApi /auth/me -> authSlice
+                    |-> confirmed user -> role guard -> Outlet
+                    |-> 401/404 -> clear identity -> relevant login
+                    |-> transient failure -> blocked guard + retry
+login -> setUser -> validated destination; logoutSession -> clear only after response
+
+4. SOURCE CODE MAP
+src/App.jsx and src/utils/routes.js: route tree/path constants.
+src/components/common/CustomerOnlyRoute.jsx, ProviderOnlyRoute.jsx: wait/error/login/role.
+src/store/authSlice.js: restoreSession, logoutSession, setUser/clearUser,
+restoreRequestId/persistUser, public cached identity.
+src/utils/authNavigation.js: authRole/authPath/providerLoginDestination.
+src/hooks/usePendingProviderRegistration.js: optional pending navigation status,
+never setUser/isAuthenticated. SignUp/SignIn role keys remount forms across roles.
+src/pages/auth/SignInPage.jsx: role-matched response and navigation.
+
+5. EXECUTION FLOW
+1. Parse fixly_user cache defensively; initialize isAuthenticated=false.
+2. App restores /auth/me; requestId ensures only current restoration wins.
+3. Success sets confirmed identity/auth initialized and caches it.
+4. 401 or deleted-account 404 clears cache; network/server failure records sessionError.
+5. Guards wait, show retry, redirect unauthenticated to matching login with from
+   location, or reject wrong role to home. Both guard only role, not professional state.
+6. Login response must include ID and exact expected role before dispatch.
+7. Logout keeps current state on failure; success clears identity/profile state.
+
+6. DATABASE AND DATA MODEL
+Browser cache contains public User only, no JWT. Server cookie is HttpOnly.
+Backend validates current User role/isVerified/tokenVersion (customer-auth.txt and
+security.txt on backend). Redux pending email/role is not persisted/authenticated.
+
+7. API CONTRACTS
+GET /api/auth/me -> {user}; POST /api/auth/logout -> {message}; login -> {user}
+plus cookie. Customer paths protected: /dashboard,/requests,/messages,/history,
+/profile,/repair-requests/new. Public recovery page /provider/recover-registration
+uses RecoverProviderRegistrationPage; pending cookie/status never grants an Outlet.
+Provider paths: /provider/onboarding,/provider/dashboard,
+/provider/requests,/provider/job/:id,/provider/earnings,/provider/reviews.
+Public /,/how-it-works,/terms,/privacy,/emergency, signup/login and shared auth pages.
+Legal aliases /info/terms-and-conditions and /info/privacy-policy exist; unmatched
+paths redirect /. See routes.js for authoritative constants.
+
+8. FRONTEND/BACKEND COMMUNICATION
+withCredentials lets backend set/send cookie. role query/state is navigation only.
+Provider safe-return helper allowlists registered provider destinations and safe
+single-segment job IDs; preserves valid search/hash. Customer return uses existing
+saved router location directly. See customer-auth.txt/provider-auth.txt.
+
+9. SECURITY AND VALIDATION
+Never gate access from cache or pending state. Current server identity is final.
+Provider-only route does not assert professional approval. Redux syncProfileUser
+ignores logged-out/replaced accounts; aborted/stale restoration cannot restore them.
+
+10. ERROR HANDLING AND EDGE CASES
+Transient check failures block content rather than pretending logout succeeded.
+Corrupt/unavailable localStorage is tolerated. Late login responses are ignored by
+SignInPage request generation; synchronous login locks ignore duplicate submits. No periodic global session refresh; pages recheck
+on relevant 401s. Logout failure stays visible in shared header.
+
+11. TESTING
+From client: node --test test/authBoundary.test.js test/providerAuth.test.js
+Covers cached identity, temporary failures/retry, stale restoration, logout failure,
+role guards and safe provider destinations; mocked backend/React boundaries.
+
+12. MAINTENANCE GUIDE
+Add route constants and guarded App registration together. Update provider return
+allowlist whenever provider routes change. Retest stale callbacks, offline restore,
+wrong role and successful/failed logout after shared state changes.
+
+13. KNOWN LIMITATIONS
+P2.4: provider signup/login offer optional cookie-checked resume; direct provider
+verification checks status, and public recovery creates only pending navigation
+state until OTP and separate login. Both current legacy verification/resend adapters
+omit cookies to isolate pending state. See provider-auth.txt for complete flows.
+No universal route loader, refresh-token rotation, cross-tab cache synchronization
+or session polling. Header authenticated navigation is customer-oriented even for
+providers; guard then sends provider away from customer pages (header-connectivity.txt).

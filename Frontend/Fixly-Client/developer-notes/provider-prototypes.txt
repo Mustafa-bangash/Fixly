@@ -1,0 +1,76 @@
+1. FUNCTIONALITY NAME
+Provider onboarding, job portal, earnings and reviews - routed and role-guarded UI prototypes; business data mocked.
+
+2. PURPOSE
+Preserve planned provider interaction designs while making clear which actions do not persist or represent real marketplace operations.
+
+3. HIGH-LEVEL ARCHITECTURE
+confirmed PROVIDER -> ProviderOnlyRoute -> provider pages
+  auth user -> dashboard greeting
+  MOCK_* constants + useState -> jobs/bids/stages/earnings/reviews UI
+  local onboarding form/files -> setSubmitted(true) -> success text
+  NO provider business API call -> NO job/bid/verification/payment write
+
+4. SOURCE CODE MAP
+src/pages/provider/ProviderOnboardingPage.jsx: local areas/skills/files/submitted.
+ProviderDashboardPage.jsx: MOCK_STATS/MOCK_RECENT_ACTIVITY, auth greeting and links.
+ProviderRequestsPage.jsx: MOCK_JOBS, filters and bid modal/local bidSuccess.
+ProviderJobDetailPage.jsx: MOCK_ACTIVE_JOBS lookup by :id and local stage advance.
+ProviderEarningsPage.jsx: MOCK_EARNINGS/SUMMARY and segment filter.
+ProviderReviewsPage.jsx: MOCK_REVIEWS/breakdown/static aggregate.
+src/App.jsx and src/components/common/ProviderOnlyRoute.jsx: real session/role
+route protection.
+
+5. EXECUTION FLOW
+1. User must log in as a verified-email provider to reach these routes.
+2. Dashboard greeting uses current auth user, business statistics use constants.
+3. Requests filters only local array; bid submit changes local success flag.
+4. Job detail finds local mock ID, unknown ID shows local not-found; advancement
+   changes component state, not Job.status.
+5. Onboarding stores selected areas/skills/documents locally; submit only flips
+   success view. No upload/review request occurs.
+6. Earnings/reviews read local examples and static totals; reload resets interactions.
+
+6. DATABASE AND DATA MODEL
+Schema contains ProviderProfile/ProviderSkill/Job/Bid/Payment/Rating/Commission,
+but these pages do not read/write them. File selection does not persist CNIC or
+professional verification documents. Email verification is not professional approval.
+
+7. API CONTRACTS
+No provider onboarding, bid-write, job-feed/progression, earnings, review-detail
+or payout client adapters. Real provider authentication APIs are in provider-auth.txt.
+Provider profile JSON APIs on backend exist but are not used by these pages.
+Do not invent endpoints based on route/page labels.
+
+8. FRONTEND/BACKEND COMMUNICATION
+Only shared session restoration/auth infrastructure contacts backend for these
+pages. Links navigate within router. Customer offers/history can read recorded
+server data, but provider demo actions do not populate that data.
+
+9. SECURITY AND VALIDATION
+ProviderOnlyRoute enforces confirmed role, backend authenticates shared session.
+Local fake approval/success is not security authority. Selected personal documents
+must never be mistaken for securely uploaded/reviewed data. Demo categories include
+legacy AC/Appliance/Cleaning names unlike canonical live category catalog.
+
+10. ERROR HANDLING AND EDGE CASES
+Unknown mock job ID is unrelated to backend 404. Success messages for bid/
+onboarding/stages do not survive reload or change DB. Hardcoded aggregate numbers
+may contradict actual provider account; they are not calculated from services.
+
+11. TESTING
+test/providerAuth.test.js covers protected routes/login destinations, not provider
+business implementation. No dedicated prototype business/persistence tests found.
+Future integration needs API/authorization/concurrency tests before live success UI.
+
+12. MAINTENANCE GUIDE
+When implementing a portal feature, replace local dataset/action with a real
+contract and confirmed server result, not only a fetch call around demo values.
+Preserve customer ownership, professional verification boundaries and category IDs.
+Document each newly implemented functionality separately once a real workflow exists.
+
+13. KNOWN LIMITATIONS
+All six provider business pages are prototypes apart from shared navigation/auth
+and dashboard public identity. No professional review/approval, provider bidding,
+job progression, payment collection/payout or real reviews backend integration.
+This note is inventory only; P2.4 has not begun.

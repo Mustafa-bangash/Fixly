@@ -1,0 +1,74 @@
+1. FUNCTIONALITY NAME
+Public landing, information/legal pages and emergency guidance - implemented UI; only service catalog is data-integrated.
+
+2. PURPOSE
+Explain Fixly, route visitors toward appropriate authentication/services and offer static emergency guidance before requesting help.
+
+3. HIGH-LEVEL ARCHITECTURE
+App public routes -> PublicLayout -> landing/info/legal/emergency pages
+Landing Services -> public categories GET -> approved canonical names -> real ID
+EmergencyPage static guide -> service + emergencyType URL -> guarded repair form
+Hero/Footer/CTA -> public route links; no booking or emergency dispatch API
+
+4. SOURCE CODE MAP
+src/pages/LandingPage.jsx composes components/landing/Hero, HowItWorks, Services,
+TrustSection, JoinFixly, CallToAction; landingContent.js holds copy/imported assets.
+src/pages/HowItWorksPage.jsx, TermsAndConditionsPage.jsx, PrivacyPolicyPage.jsx:
+static page content. src/pages/customer/EmergencyPage.jsx: public guides/context.
+src/layouts/Footer.jsx: static route mapping; components/common/Button.jsx and
+ImagePlaceholder.jsx: shared presentation/fallback. utils/serviceCategories.js,
+utils/repairRequest.js: approved catalog and URL context mapping.
+
+5. EXECUTION FLOW
+1. Public layout renders landing/info content and header/footer.
+2. Services fetches categories, validates array, maps canonical names to real IDs.
+3. Clicking available tile opens /repair-requests/new?categoryId=<API ID>;
+   unauthenticated visitors hit customer guard/login first.
+4. Emergency tabs change local guide; request action navigates with service and
+   emergencyType mapped to GAS_LEAK/ELECTRICAL_SPARK/FLOODING.
+5. Creation form resolves real category and allowed emergency type; no request exists
+   until customer explicitly saves and submits.
+
+6. DATABASE AND DATA MODEL
+ServiceCategory only live data used on public landing tiles. Static copy/images/
+guides live in source/assets, no content CMS or emergency call database.
+No model write from browsing marketing/legal information.
+
+7. API CONTRACTS
+GET /api/repair-requests/categories is public, {categories:[{id,name,description}]}.
+Public routes /,/how-it-works,/terms,/privacy,/emergency and legal aliases.
+No public booking, emergency dispatch, support-ticket or contact-form endpoint.
+
+8. FRONTEND/BACKEND COMMUNICATION
+Services uses repairRequestApi/credentialed shared Axios though auth is not
+required for catalog. Most sections do not call backend. Canonical service names
+are matched case/spacing-insensitively; unknown categories are hidden.
+Backend catalog note: ../../../Backend/developer-notes/categories-admin.txt.
+
+9. SECURITY AND VALIDATION
+URL service/emergency context is revalidated against API category names and known
+enum. Static marketing claims about verification/tracking/payment are not proof
+those workflows exist. Emergency instructions are static text, not live dispatch.
+
+10. ERROR HANDLING AND EDGE CASES
+Category load failure/empty has clear state and retry; no fabricated IDs/tiles.
+Footer maps recognized legal slugs to /terms and /privacy; other informational slugs
+can reach App's unknown-route home redirect; no generic InfoPage exists.
+Unavailable images use common fallback; local content does not verify backend state.
+
+11. TESTING
+test/repairRequestIntegration.test.js and dashboardIntegration.test.js cover
+canonical names/query preselection/shared categories behavior. No dedicated full
+landing/legal/emergency browser suite. Content accuracy is separate manual review;
+this task documents existing guidance without adding advice or modifying copy.
+
+12. MAINTENANCE GUIDE
+Change service names in backend seed + approved frontend names/context aliases
+and landing metadata together. Validate links against App routes. Keep new claims
+aligned with actual workflows and mark demo capabilities before promising them.
+
+13. KNOWN LIMITATIONS
+No mobile app/maps, live technician matching/emergency dispatch or support CMS.
+Public copy describes intended marketplace journey beyond current booking/payment/
+professional-review implementation. Several footer informational destinations lack
+dedicated pages; no UI changes made here.
