@@ -523,3 +523,24 @@ model RequestBroadcast {
   @@unique([requestId, providerId])
   @@index([providerId])
 }
+
+// Pending providers are deliberately separate from authenticated accounts.
+model PendingProviderRegistration {
+  id                String   @id @default(uuid())
+  email             String   @unique
+  fullName          String
+  phone             String
+  passwordHash      String
+  challengeHash     String   @unique
+  expiresAt         DateTime
+  codeHash          String?
+  otpExpiresAt      DateTime?
+  attemptCount      Int      @default(0)
+  lastSentAt        DateTime?
+  requestTimes      DateTime[] @default([])
+  recoveryHash      String?  @unique
+  recoveryExpiresAt DateTime?
+  createdAt         DateTime @default(now())
+
+  @@index([expiresAt])
+}

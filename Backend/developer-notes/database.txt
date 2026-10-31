@@ -1,0 +1,109 @@
+1. FUNCTIONALITY NAME
+Database and Prisma architecture - local P2.3 migration and PostgreSQL lifecycle verified 2026-10-30; production untouched.
+
+2. PURPOSE
+Keep identity, repair records and private messages consistent. Distinguish
+persisted model capacity from workflows that actually read or write those models.
+
+3. HIGH-LEVEL ARCHITECTURE
+services -> src/config/prisma.js -> PrismaClient + PrismaPg -> PostgreSQL
+prisma/schema.prisma -> prisma generate -> src/generated/prisma/client.ts
+prisma/migrations/*/migration.sql -> separately approved migration application
+User -> CustomerProfile OR ProviderProfile -> skills/bids/jobs
+User -> RepairRequest -> media/bids/job/conversations -> messages
+PendingProviderRegistration --successful OTP transaction--> User + ProviderProfile
+
+4. SOURCE CODE MAP
+prisma/schema.prisma: authoritative declared models/enums/indexes.
+prisma7.config.ts: non-default CLI config filename, DATABASE_URL and migration path.
+src/config/prisma.js: single shared client using @prisma/adapter-pg.
+prisma/migrations/: chronological SQL history; do not edit applied migrations.
+prisma/seedCategories.js and seedAdmin.js: separate write utilities; see categories-admin.txt.
+
+5. EXECUTION FLOW
+1. Client generation reads schema and writes ignored generated client files.
+2. Backend config constructs a PostgreSQL adapter from the process environment.
+3. Services use explicit projections, nested writes and selected transactions.
+4. Migration application is a separate operator action, not application startup.
+5. Existing SQL history and current schema must both be reviewed before changes.
+
+6. DATABASE AND DATA MODEL
+User has unique email/phone, role, passwordHash, tokenVersion and email isVerified.
+Profiles use userId as their primary/foreign key. ProviderProfile.isVerified is
+professional verification, distinct from email ownership.
+RepairRequest has category/customer, nullable coordinates, text location, lifecycle
+and bidding timestamps. RequestMedia stores publicId/URL and cleanup state.
+Bid uses Decimal price; Job has unique requestId and acceptedBidId. Conversation
+has unique (requestId, providerId); Message supports optional job/conversation links.
+OtpCode belongs to an existing User. PendingProviderRegistration has no User FK.
+Its email/challenge/recovery hashes are unique; phone does not reserve an identity.
+Rating/Payment/Warranty are optional job relations used by read projections.
+RepairHistory, WarrantyClaim, RepeatProblemFlag, RepeatProblemRecommendation,
+MaintenanceReminder, Notification, Dispute, ProviderLocationPing and Commission
+have models but no complete mounted mutation workflows.
+Migration inventory:
+20261007100831 init_users; 20261007111527 add_profiles;
+20261007111917 add_profiles actually creates ServiceCategory;
+20261007113141 add_provider_skills; 20261007125228 add_repair_requests
+(includes marketplace job/payment/history models);
+20261007195506 add_otp_broadcast_and_indexes;
+20261012223509 add_chat_conversations; 20261013114140 add_otp_attempt_count;
+20261015143142 add_repair_request_draft_lifecycle;
+20261015151616 make_draft_location_coordinates_optional;
+20261017144250 expire_abandoned_drafts_cleanup; 20261017204023 add_token_version;
+20261030000000 pending_provider_registration (applied to local fixly_db on 2026-10-30).
+Use SQL contents, not the duplicated add_profiles directory names, as evidence.
+
+7. API CONTRACTS
+No general-purpose database API exists. Services serialize DateTime as JSON dates
+and offer/history Decimal values as strings. See repair-requests.txt, offers.txt
+and completed-history.txt for transaction isolation and response projections.
+
+8. FRONTEND/BACKEND COMMUNICATION
+Browser IDs originate from API records; never seed client-side UUID constants.
+The frontend does not import Prisma and cannot decide ownership or status.
+
+9. SECURITY AND VALIDATION
+DB uniqueness is the final arbiter after application prechecks. Transactions
+cover nested account/profile writes, OTP consumption and message/conversation
+updates. P2.3 uses FOR UPDATE; paginated reads use RepeatableRead.
+Do not log connection strings or raw Prisma errors.
+
+10. ERROR HANDLING AND EDGE CASES
+P2002 is a uniqueness conflict; mappings differ by controller/service. Schema
+presence does not prove migration application. Required FK relations can still
+be absent in invalid fixtures; offers treat that as an integrity failure.
+Do not reset an existing database merely because development drift is reported.
+
+11. TESTING
+The checked-in regression suite still replaces Prisma methods or loads services
+with isolated database objects. A separate 2026-10-30 verification used real local
+PostgreSQL through real routes/services: 18/18 scenarios passed, including native
+uniqueness, concurrent verification/guessing and transaction rollback.
+Migration preservation: original 5 User and 1 ProviderProfile records had identical
+ordered full-row SHA-256 fingerprints before and immediately after migration.
+After test-only cleanup, all original rows again matched byte-for-byte and pending
+row count was zero. See testing-operations.txt for full commands and evidence limits.
+
+12. MAINTENANCE GUIDE
+The verified existing migration was applied from Backend with:
+./node_modules/.bin/prisma migrate deploy --config prisma7.config.ts
+./node_modules/.bin/prisma generate --config prisma7.config.ts
+Deploy was deliberately used to apply reviewed existing SQL, not generate changes
+or trigger a development reset. Before application, runtime target guards confirmed
+localhost:5432/fixly_db, NODE_ENV unset (development default), server loopback
+127.0.0.1/32, correct database and non-replica status. All 12 previously applied
+migration checksums matched local SQL; only P2.3 was pending. Pre-application diff
+showed exactly the new table/indexes. No reset/drop/truncate/seed or migration repair.
+After application, status reported all 13 migrations up to date, and live-schema
+versus schema.prisma diff was empty. Pending table, primary key, email/challenge/
+recovery unique indexes and expiresAt index were confirmed through pg_indexes.
+Future changes still require independent target confirmation and drift review;
+migrate dev is a development authoring tool, not an automatic conflict fix.
+
+13. KNOWN LIMITATIONS
+P2.3 SQL lifecycle is now verified on the identified local DB only; other
+installations/production were not inspected or migrated. No real Brevo delivery
+was attempted. Schema defaults do not maintain job counts, professional
+verification, payment state or reminder schedules by themselves. The temporary
+integration harness is not a new checked-in regression suite.

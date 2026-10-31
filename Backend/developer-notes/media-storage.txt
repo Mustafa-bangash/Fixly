@@ -1,0 +1,84 @@
+1. FUNCTIONALITY NAME
+Cloudinary repair media upload and optimization - implemented pipeline; live provider behavior unverified.
+
+2. PURPOSE
+Attach genuine uploaded evidence to owned drafts and compensate for failures across cloud storage and database persistence.
+
+3. HIGH-LEVEL ARCHITECTURE
+multipart images/video -> auth+CUSTOMER -> Multer memory -> owned active draft
+  images -> Sharp JPEG optimization -> Cloudinary upload_stream
+  MP4 -> temporary file -> ffprobe -> ffmpeg -> Cloudinary upload_stream
+                         -> transaction: refresh activity + RequestMedia
+failure -> compensating cloud destroy -> failed cleanup rows -> cleanup worker
+profile photos use a SEPARATE original-byte/delivery-optimization path (profiles.txt)
+
+4. SOURCE CODE MAP
+src/routes/uploadRoutes.js and middleware/uploadMiddleware.js: multipart policy.
+src/controllers/uploadController.js: uploadMedia, ownership/activity checks,
+transactional association and failed-cleanup persistence.
+src/services/uploadService.js: uploadImage/uploadVideo/uploadMedia/deleteUploadedMedia.
+imageOptimizationService.js: Sharp resize/JPEG; videoMetadataService.js: ffprobe;
+videoOptimizationService.js: ffmpeg; config/cloudinary.js: SDK configuration.
+
+5. EXECUTION FLOW
+1. Parse up to ten images/one video; reject unsupported field/extensions/MIME.
+2. Resolve authenticated customer's active DRAFT before external upload.
+3. Images resize to width <=1200 without enlargement, JPEG quality 80/mozjpeg;
+   retain original buffer if optimized output is not smaller.
+4. MP4 duration is read by ffprobe; reject >300 seconds. ffmpeg H.264 CRF28,
+   medium preset, <=1280x720 aspect-preserving scale, AAC128k, faststart;
+   retain original if conversion is not smaller. Temporary files are removed finally.
+5. Cloud upload must return public_id and secure_url. Persist BEFORE media and
+   updated draft activity in one DB transaction, rechecking expiry/state.
+6. Upload/DB failure compensates known uploaded assets; failed deletion is recorded
+   as RequestMedia cleanup work when identifiers are available.
+
+6. DATABASE AND DATA MODEL
+RequestMedia stores requestId/publicId/fileUrl/mediaType/stage and cleanup fields.
+Public asset URLs load directly from Cloudinary; PostgreSQL stores references,
+not binaries. Cleanup records are hidden from customer reads/submission counts.
+No new upload schema outside existing media/lifecycle migrations (database.txt).
+
+7. API CONTRACTS
+POST /api/upload/:requestId/media: authenticated CUSTOMER, multipart images[]
+repeated under field images and optional single field video.
+201 {success:true,message,data:{requestId,images:[{publicId,mediaUrl,resourceType}],
+video:object|null}}. Empty/invalid multipart 400; unavailable owned DRAFT 404;
+expired/changed draft 410; pipeline failures generic 500 {success:false,message}.
+Multer max fileSize=100 MiB EACH, files=11; images JPEG/PNG, video MP4.
+
+8. FRONTEND/BACKEND COMMUNICATION
+repairRequestApi.uploadRepairRequestMedia uses FormData and clears JSON content
+type so browser supplies boundary. Axios upload progress is byte-transfer progress,
+not proof of cloud persistence. UI verifies request ID/count/URLs before advancing.
+See frontend repair-requests.txt; profile photo contract is separate.
+
+9. SECURITY AND VALIDATION
+Authenticate before parsing large uploads. Multer checks declared MIME/extension;
+Sharp/ffprobe perform further processing. Ownership and fresh DRAFT conditional
+update prevent attaching uploads after submission/expiry. Cloud credentials remain
+server-only: CLOUDINARY_CLOUD_NAME/API_KEY/API_SECRET.
+
+10. ERROR HANDLING AND EDGE CASES
+Partial multi-file upload can leave earlier successful assets; service attempts
+cleanup. DB/network ambiguity and failed cleanup-record persistence can still leave
+orphans. Repeated upload requests can exceed cumulative allowed media; submit
+checks total available records. Missing ffmpeg/ffprobe causes generic upload 500.
+
+11. TESTING
+node --import tsx --test test/repairRequest.test.js test/profile.test.js
+Repair tests stub uploadService; avatar tests exercise real Sharp but mock cloud.
+They do not test full repair conversion binaries, actual uploads or remote deletion.
+Manual local image/video tests need approved real provider operations.
+
+12. MAINTENANCE GUIDE
+Debug ownership/expiry first, then media format/size, executable availability,
+provider configuration and DB writes. Preserve public IDs for retry. Test original
+buffer fallback and compensation when changing optimizers. Profile delivery URLs
+use f_auto,q_auto; do not describe repair images as the same implementation.
+
+13. KNOWN LIMITATIONS
+No direct-to-cloud browser signing, presigned/private asset delivery or S3 adapter.
+Uploads are buffered in memory. Video temp filenames use timestamps (collision risk
+under same-millisecond concurrency); ffprobe writes in process working directory.
+No durable outbox for uploads whose remote outcome cannot be identified.

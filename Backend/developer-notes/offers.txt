@@ -1,0 +1,74 @@
+1. FUNCTIONALITY NAME
+Provider offers and customer retrieval - implemented read-only backend; provider bid writes absent.
+
+2. PURPOSE
+Let a customer inspect recorded quotes while keeping historical visibility separate from hiring eligibility.
+
+3. HIGH-LEVEL ARCHITECTURE
+owned request UUID -> requireAuth + CUSTOMER -> getMyRepairRequestOffers
+  RepeatableRead { request context + Bid count/page + provider rating groupBy }
+      -> public DTO (Decimal strings) -> frontend comparison/detail
+Provider demo bid form -X-> no mounted bid-write endpoint
+
+4. SOURCE CODE MAP
+src/routes/repairRequestRoutes.js: GET /:requestId/offers.
+src/controllers/repairRequestController.js: getMyRepairRequestOffersController.
+src/services/repairRequestService.js: getMyRepairRequestOffers, OFFER_ORDER,
+publicOfferSelect, providerRatingAggregates.
+../docs/customer-request-read-api.md: existing extended offers contract.
+
+5. EXECUTION FLOW
+1. Validate UUID, allowed query keys/page/limit/status/sort.
+2. Find owned request; foreign and missing share 404.
+3. Snapshot asOf, persisted status/deadline and actual Job presence.
+4. DRAFT returns empty offers/zero totals even with inconsistent bid fixtures.
+5. Count/query PENDING/ACCEPTED/REJECTED, aggregate ratings once for page providers.
+6. Project public provider fields and exact Decimal quote strings. Never mutate.
+
+6. DATABASE AND DATA MODEL
+Bid -> RepairRequest and ProviderProfile; ProviderProfile -> User, approved skills
+and Rating aggregate. Job existence supplies hasJob. Provider IDs are User IDs;
+Bid IDs identify separate offers, including multiple from the same provider.
+No new migration; indexes on bid requestId/providerId and skill/provider relation.
+
+7. API CONTRACTS
+GET /api/repair-requests/:requestId/offers?page=1&limit=20&status=PENDING&sort=newest
+Status optional (visible statuses only); sort newest|priceAsc|etaAsc. Max page 1e6,
+limit 100. Returns {request:{id,status,biddingDeadline,biddingDeadlinePassed,hasJob},
+offers:[{id,status,price,etaMinutes,note,createdAt,provider:{id,fullName,
+profilePhotoUrl,isVerified,completedJobsCount,rating:{average,count},verifiedSkills}}],
+pagination:{page,limit,total,totalPages},asOf}. Nullable deadline/passed/rating average/
+photo/note are not synthesized. Auth 401, noncustomer 403, missing/foreign 404,
+malformed UUID/query 400, integrity/infrastructure 500.
+
+8. FRONTEND/BACKEND COMMUNICATION
+CustomerRequestsPage -> repairRequestApi -> validated all-page offer loader ->
+comparison/detail state. It hides hiring/ranking claims and preserves offer status.
+See ../../Frontend/Fixly-Client/developer-notes/offers.txt.
+
+9. SECURITY AND VALIDATION
+Price/ETA sorting occurs in DB, with deterministic createdAt/id tie-breaks.
+Only APPROVED skill category names are exposed; no documents, contacts, coordinates,
+commission data or other customers' review text. isVerified is professional status.
+
+10. ERROR HANDLING AND EDGE CASES
+WITHDRAWN excluded even as explicit filter. Passed deadline is computed relative
+to asOf but never changes persisted request status. ACCEPTED bid does not create
+or imply a Job. Missing required provider relations cause 500, not invented cards.
+Zero rating count yields null average; there is no currency field in the model.
+
+11. TESTING
+node --import tsx --test test/customerOffers.test.js
+Covers statuses, drafts, ownership, query bounds, decimal ordering/projection,
+nullable values, relation failures, snapshots and safe errors; Prisma mocked.
+Frontend tests: ../../Frontend/Fixly-Client/test/customerRequests.test.js.
+
+12. MAINTENANCE GUIDE
+Keep count/query visibility identical and never filter corrupt rows after paging.
+If adding acceptance later, use a separate authorized transactional write contract;
+GET must stay read-only. Coordinate DTO changes with validOffer/offerPresentation.
+
+13. KNOWN LIMITATIONS
+No provider bid submission/withdrawal, matching/broadcast creation, acceptance,
+site visit, scheduling or job/payment mutations are mounted. Readable offers can
+exist in fixtures/manual data without a complete workflow to create them.

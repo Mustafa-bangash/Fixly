@@ -1,0 +1,81 @@
+1. FUNCTIONALITY NAME
+Profile, saved address and avatar management - implemented backend for customer/provider.
+
+2. PURPOSE
+Let users maintain allowed identity/contact/location fields and an owned profile photo without editing role or verification state.
+
+3. HIGH-LEVEL ARCHITECTURE
+credentialed /profile/me -> requireAuth/role -> profileController -> profileService
+   JSON patch -> User + nested profile upsert
+   photo multipart -> Multer -> Sharp decode -> Cloudinary -> conditional User update
+                                                            -> old owned asset cleanup
+
+4. SOURCE CODE MAP
+src/routes/profileRoutes.js; src/controllers/profileController.js.
+src/services/profileService.js: getMyProfile, updateMyProfile, changeMyProfilePhoto,
+publicProfileFields, ownedPhotoId and cleanupPhoto.
+src/middleware/profileUploadMiddleware.js: single-photo 5 MiB multipart parser.
+src/utils/profilePhotoDiagnostics.js: classified safe logs.
+../docs/profile-management.md: preserved detailed contract/manual review.
+
+5. EXECUTION FLOW
+1. GET selects public User plus both profile relation keys.
+2. PATCH rejects empty/unknown/protected/cross-role fields, validates all before write.
+3. User update nests role-specific profile upsert and returns same public shape.
+4. Photo upload validates static JPEG/PNG/WebP bytes and <=25 million input pixels;
+   checks Cloudinary configuration, uploads original bytes to a fresh owned ID.
+5. Build f_auto,q_auto delivery URL; compare-and-set existing photo reference.
+6. Reconcile ambiguous DB error before deleting a potentially committed new image.
+7. After success remove only recognized previous owned asset. DELETE stores null.
+
+6. DATABASE AND DATA MODEL
+User: fullName/phone/profilePhotoUrl. CustomerProfile: savedAddressText,
+savedLatitude/savedLongitude. ProviderProfile: bio/workingRadiusKm editable here;
+professional verification/counts/scores/base coordinates remain server-managed.
+Nested write is atomic; Cloudinary upload/delete are compensating external actions.
+There is no durable profile-photo cleanup table; repair cleanup requires a request.
+
+7. API CONTRACTS
+GET /api/profile/me -> 200 {message,profile}, authenticated (no write-role restriction).
+PATCH /me JSON: fullName/phone plus CUSTOMER savedAddressText/savedLatitude/
+savedLongitude OR PROVIDER bio/workingRadiusKm -> 200 same envelope.
+PATCH /me/photo multipart one file named photo, no extra fields -> 200.
+DELETE /me/photo no extra fields -> 200 with profilePhotoUrl:null.
+Writes require CUSTOMER or PROVIDER. 400 validation, 403 cross-role, 404 missing,
+409 duplicate phone/concurrent photo, 413 oversized, 503 missing cloud config,
+502 upload/delivery URL error, 500 unexpected infrastructure failure.
+
+8. FRONTEND/BACKEND COMMUNICATION
+CustomerProfilePage -> profileApi -> profileSlice thunks -> backend; confirmed
+profile updates synchronize auth identity/header. Frontend UI only edits customer
+text address/name/phone/photo. Provider JSON APIs exist without a corresponding
+live provider profile editor. See frontend profiles.txt.
+
+9. SECURITY AND VALIDATION
+Name >=2 trimmed chars; phone optional +/10-15 digits, unique on User.
+Address null or 1-1000 chars; bio null or 1-2000. Coordinates together, both null
+or finite latitude [-90,90]/longitude [-180,180]. Radius integer 1-100.
+Email/role/password/verification/direct photo URL and client IDs are forbidden.
+
+10. ERROR HANDLING AND EDGE CASES
+Partial updates preserve omitted fields; clearing address text does not clear
+GPS unless both coordinates are explicitly supplied null. MIME alone is not photo
+proof: Sharp decodes pixels and rejects animation/corruption. Unknown legacy/foreign
+URLs are never used as deletion targets. Cleanup failure does not undo saved profile.
+
+11. TESTING
+node --import tsx --test test/profile.test.js
+31 tests exercise routes/auth, profile validation, real Sharp, replacement races,
+redaction, original bytes, ambiguous outcomes and cleanup outages; cloud/DB mocked.
+Existing manual customer results are recorded in ../docs/profile-management.md;
+this backfill did not repeat them or inspect current service configuration.
+
+12. MAINTENANCE GUIDE
+Extend allowlists, validation and public selections together; preserve field-role
+boundaries. For photo failures follow classified operation logs, reconcile current
+DB reference before retrying deletion, and never delete a still-referenced asset.
+
+13. KNOWN LIMITATIONS
+No email editing, GPS selection UI, provider onboarding review, or durable avatar
+cleanup retry queue. Process termination can leave orphan assets. Current live
+Cloudinary configuration/provider manual behavior are unverified here.

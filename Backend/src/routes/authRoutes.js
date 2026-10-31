@@ -1,6 +1,7 @@
 import { Router } from "express";
 import {
   customerSignup,
+  pendingProviderController,
   loginController,
   logout,
   verifyEmailController,
@@ -25,6 +26,10 @@ router.post("/customer/signup",signupLimiter, customerSignup);
 router.post("/customer/login", loginLimiter,loginController("CUSTOMER"));
 router.post("/customer/verify-email",otpVerifyLimiter,verifyEmailController("CUSTOMER"));
 router.post("/customer/resend-otp" ,otpRequestLimiter,resendOtpController("CUSTOMER"));
+
+router.get("/provider/pending-registration", otpVerifyLimiter, pendingProviderController("resume"));
+router.post("/provider/recover-registration", otpRequestLimiter, pendingProviderController("recover"));
+router.post("/provider/recover-registration/confirm", otpVerifyLimiter, pendingProviderController("redeem"));
 
 router.post("/provider/login", loginLimiter,loginController("PROVIDER"));
 router.post("/provider/resend-otp",otpRequestLimiter,resendOtpController("PROVIDER"));

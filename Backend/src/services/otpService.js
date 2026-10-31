@@ -426,7 +426,8 @@ if (!isValid) {
         id: otpRecord.id,
         isUsed: false,
         expiresAt: { gt: new Date() },
-        attemptCount: { lt: MAX_OTP_ATTEMPTS },
+        // This request already reserved one of the five attempts above.
+        attemptCount: { lte: MAX_OTP_ATTEMPTS },
       },
       data: {
         isUsed: true,

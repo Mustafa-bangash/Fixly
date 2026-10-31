@@ -9,17 +9,13 @@ const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
  * @param {string} recipientEmail - Customer's email address
  * @param {string} otp - Six-digit verification code
  */
-export async function sendVerificationEmail(recipientEmail, otp) {
+export async function sendVerificationEmail(recipientEmail, otp, recoveryToken = null) {
   const apiKey = process.env.BREVO_API_KEY;
   const senderEmail = process.env.BREVO_SENDER_EMAIL;
   const senderName = process.env.BREVO_SENDER_NAME || "Fixly";
 
   if (!apiKey || !senderEmail) {
-    console.log('\n======================================================');
-    console.log(`[DEV OTP] Brevo credentials not configured in .env`);
-    console.log(`Verification code for ${recipientEmail}: ${otp}`);
-    console.log('======================================================\n');
-    return true;
+    throw new Error("Verification email service is not configured");
   }
 
   const emailData = {
@@ -49,10 +45,11 @@ export async function sendVerificationEmail(recipientEmail, otp) {
 
         <p>If you didn't create a Fixly account, you can ignore this email.</p>
 
+        ${recoveryToken ? `<p>To resume on another device, enter this recovery secret: <strong>${recoveryToken}</strong>. It expires in 5 minutes. Set a new password before verifying.</p>` : ""}
         <p>Regards,<br />The Fixly Team</p>
       </div>
     `,
-    textContent: `Your Fixly verification code is ${otp}. It expires in 5 minutes.`,
+    textContent: `Your Fixly verification code is ${otp}. It expires in 5 minutes.${recoveryToken ? ` To resume on another device, enter this recovery secret: ${recoveryToken}. It expires in 5 minutes. Set a new password before verifying.` : ""}`,
   };
 
   const response = await fetch(BREVO_API_URL, {
@@ -66,18 +63,10 @@ export async function sendVerificationEmail(recipientEmail, otp) {
     signal: AbortSignal.timeout(10000),
   });
 
- 
-if (!response.ok) {
-  const errorBody = await response.text();
-
-  console.error(
-    "Brevo email delivery failed:",
-    response.status,
-    errorBody
-  );
-
-  throw new Error("Unable to send verification email");
-}
+  if (!response.ok) {
+    console.error("Brevo email delivery failed:", response.status);
+    throw new Error("Unable to send verification email");
+  }
 
   return true;
 }
@@ -90,19 +79,8 @@ export async function sendPasswordResetEmail(recipientEmail, otp) {
   const senderEmail = process.env.BREVO_SENDER_EMAIL;
   const senderName = process.env.BREVO_SENDER_NAME || "Fixly";
 
-  // Development fallback when Brevo is not configured.
   if (!apiKey || !senderEmail) {
-    if (process.env.NODE_ENV === "production") {
-      throw new Error("Password reset email service is not configured");
-    }
-
-    console.log("\n==========================================");
-    console.log("[DEV PASSWORD RESET OTP]");
-    console.log(`Email: ${recipientEmail}`);
-    console.log(`OTP: ${otp}`);
-    console.log("==========================================\n");
-
-    return true;
+    throw new Error("Password reset email service is not configured");
   }
 
   const emailData = {
@@ -149,12 +127,9 @@ export async function sendPasswordResetEmail(recipientEmail, otp) {
   );
 
   if (!response.ok) {
-    const errorBody = await response.text();
-
     console.error(
       "Brevo password reset email failed:",
-      response.status,
-      errorBody
+      response.status
     );
 
     throw new Error("Unable to send password reset email");

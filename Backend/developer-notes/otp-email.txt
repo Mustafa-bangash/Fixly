@@ -1,0 +1,78 @@
+1. FUNCTIONALITY NAME
+Email verification OTP and Brevo delivery - implemented; SMS is schema-only.
+
+2. PURPOSE
+Prove control of email without retaining plaintext codes and constrain guessing and resend abuse.
+
+3. HIGH-LEVEL ARCHITECTURE
+existing User -> otpService -> OtpCode hash -> emailService -> Brevo SMTP API
+email + submitted OTP -> role lookup -> verifyEmailOtp -> consume + verified flag
+pending provider -> pendingProviderService -> own OTP columns -> same emailService
+
+4. SOURCE CODE MAP
+src/services/otpService.js: createEmailVerificationOtp, verifyEmailOtp,
+createPasswordResetOtp, resetPasswordWithOtp.
+src/services/emailService.js: sendVerificationEmail(email,otp,recoveryToken),
+sendPasswordResetEmail. src/middleware/rateLimitMiddleware.js: IP policies.
+src/services/pendingProviderService.js owns separate pending code policy.
+See provider-registration.txt and password-recovery.txt for those lifecycle details.
+
+5. EXECUTION FLOW
+1. Generate six digits with crypto.randomInt(100000,1000000), bcrypt cost 10.
+2. Existing-user issuer locks User, checks latest send and hourly count per purpose,
+   invalidates prior unused codes and inserts five-minute OtpCode.
+3. Send verification HTML/plain text through Brevo after DB commit.
+4. Verification finds latest unused EMAIL/ACCOUNT_VERIFICATION code and checks expiry.
+5. Wrong guesses atomically increment only while usable and below five attempts.
+6. Success conditionally consumes OTP and marks User verified in one transaction.
+Password-reset attempts reserve before bcrypt; pending mutations use row locking.
+Do not assume all three verification algorithms have identical concurrency logic.
+
+6. DATABASE AND DATA MODEL
+OtpCode is FK-bound to a permanent User; stores codeHash, channel, purpose,
+expiresAt, isUsed, attemptCount and createdAt. Index (userId,purpose).
+Account-verification and password-reset purposes stay separate. Pending providers
+store codes on their own row, never create a dummy User just for an OtpCode.
+Migration 20261013114140 adds attemptCount; database.txt covers earlier OTP creation.
+
+7. API CONTRACTS
+Customer/legacy verification and resend contracts are in customer-auth.txt.
+Pending routes are in provider-registration.txt. Brevo outbound POST is
+https://api.brevo.com/v3/smtp/email with sender/to/subject/htmlContent/textContent;
+API key is a server-only header. Fetch has a ten-second timeout.
+Configuration names: BREVO_API_KEY, BREVO_SENDER_EMAIL, optional BREVO_SENDER_NAME.
+Neither OTP nor recovery secret appears in HTTP JSON responses.
+
+8. FRONTEND/BACKEND COMMUNICATION
+VerifyEmailPage displays code expiry and a local 60-second resend countdown.
+API requests use credentials. Local countdown is guidance; server policy is final.
+The browser does not call Brevo. See frontend customer-auth.txt/provider-auth.txt.
+
+9. SECURITY AND VALIDATION
+Five guesses, five sends/hour per existing account/purpose, 60-second cooldown.
+IP request/signup limits: five/15 minutes; verification/login: ten/15 minutes,
+shared limiter instances across their routes. Missing email configuration throws;
+there is no dev-console OTP fallback. Logs omit raw provider bodies/codes/secrets.
+
+10. ERROR HANDLING AND EDGE CASES
+Already-used, expired and exhausted codes fail. Generic existing-account resend
+responses hide eligibility/cooldown/delivery errors; IP limit can still return 429.
+Send failure does not roll back the account/code. Latest issued code supersedes
+previous ones even if the new email fails; wait cooldown and request again.
+
+11. TESTING
+node --import tsx --test test/providerAuth.test.js test/passwordRecovery.test.js
+Real bcrypt and mocked mail/database cover purposes, expiry, limits, reuse and
+redaction. test/emailTest.js is a separate live-email side-effect script; do not
+include it in isolated regression runs or execute casually.
+
+12. MAINTENANCE GUIDE
+Change issuer, verifier, email expiry copy and client guidance together.
+Debug configuration presence, timeout/status and server policy without printing
+secrets. Existing verification uses conditional updates rather than pending row
+locks; preserve the attempts guard during concurrency changes.
+
+13. KNOWN LIMITATIONS
+No SMS transport despite OtpChannel.SMS. No delivery webhook, outbox worker or
+provider-delivery confirmation. Brevo acceptance is not inbox delivery proof.
+No OTP retention cleanup job; live mail verification remains separate.

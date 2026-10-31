@@ -11,7 +11,7 @@ let user, otp, sent, failMail;
 function matches(record, where) {
   if(!record)return false;
   return Object.entries(where).every(([key,value]) => {
-    if(value && typeof value==='object')return (!('gt' in value)||record[key]>value.gt)&&(!('lt' in value)||record[key]<value.lt);
+    if(value && typeof value==='object')return (!('gt' in value)||record[key]>value.gt)&&(!('lt' in value)||record[key]<value.lt)&&(!('lte' in value)||record[key]<=value.lte);
     return record[key]===value;
   });
 }
@@ -40,6 +40,7 @@ const otpSource=(await readFile(new URL('../src/services/otpService.js',import.m
  .replace('"../utils/apperror.js"',JSON.stringify(appErrorUrl));
 const otpUrl=moduleUrl(otpSource);
 const authSource=(await readFile(new URL('../src/services/authService.js',import.meta.url),'utf8'))
+ .replace('"../utils/validators.js"',JSON.stringify(import.meta.resolve('../src/utils/validators.js')))
  .replace('"bcrypt"',JSON.stringify(import.meta.resolve('bcrypt')))
  .replace('"jsonwebtoken"',JSON.stringify(import.meta.resolve('jsonwebtoken')))
  .replace('import { prisma } from "../config/prisma.js";','const prisma=globalThis.recoveryDatabase;')

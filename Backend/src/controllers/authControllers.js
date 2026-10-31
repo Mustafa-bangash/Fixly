@@ -1,3 +1,4 @@
+import { signupPendingProvider, verifyPendingProvider, resendPendingProvider, resumePendingProvider, recoverPendingProvider, redeemPendingProvider } from "../services/pendingProviderService.js";
 import {
   signupUser,
   loginUser,
@@ -11,6 +12,27 @@ import { validateSignupInput } from "../utils/validators.js";
 import { AUTH_COOKIE_NAME, authCookieOptions } from "../utils/cookieOptions.js";
 import { AppError } from "../utils/apperror.js";
 
+const PENDING_COOKIE = "fixly_pending_provider";
+const pendingCookieOptions = () => ({ ...authCookieOptions(), path: "/api/auth/provider" });
+function setPendingCookie(res, result) {
+  res.cookie(PENDING_COOKIE, result.token, { ...pendingCookieOptions(), maxAge: Math.max(0, new Date(result.expiresAt).getTime() - Date.now()) });
+}
+export function pendingProviderController(action) {
+  return async (req, res) => {
+    try {
+      let result;
+      if (action === "resume") result = await resumePendingProvider(req.cookies?.[PENDING_COOKIE]);
+      if (action === "recover") result = await recoverPendingProvider(req.body?.email);
+      if (action === "redeem") {
+        const recovered = await redeemPendingProvider(req.body);
+        setPendingCookie(res, recovered);
+        result = { pending: true, expiresAt: recovered.expiresAt };
+      }
+      return res.status(200).json(result);
+    } catch (error) { return handleError(res, error); }
+  };
+}
+
 
 
 
@@ -20,10 +42,12 @@ function handleError(res, error) {
     return res.status(error.status).json({ message: error.message });
   }
   // Two signups at the same moment can both pass the duplicate check; the database still blocks the second
-  if (error.code === "P2002") {
+  if (error?.code === "P2002") {
     return res.status(409).json({ message: "Email or phone number is already registered" });
   }
-  console.error(error);
+  const code = typeof error?.code === "string" && /^P[0-9]{4}$/.test(error.code)
+    ? error.code : undefined;
+  console.error("Authentication operation failed", { code });
   return res.status(500).json({ message: "Something went wrong. Please try again." });
 }
 
@@ -58,13 +82,14 @@ export async function providerSignup(req, res) {
       });
     }
 
-    // Create a provider account using our shared service.
-    const user = await signupUser(req.body, "PROVIDER");
-
-    return res.status(201).json({
-      message:
-        "Provider account created. Please verify your email to continue.",
-      user,
+    const result = await signupPendingProvider(req.body);
+    setPendingCookie(res, result);
+    return res.status(result.deliverySucceeded ? 201 : 503).json({
+      message: result.deliverySucceeded
+        ? "Registration pending. Please verify your email."
+        : "Registration pending, but email delivery failed. Please request a new code later.",
+      pending: true,
+      expiresAt: result.expiresAt,
     });
   } catch (error) {
     return handleError(res, error);
@@ -78,7 +103,8 @@ export function loginController(expectedRole) {
     try {
       const { identifier, password } = req.body ?? {};
 
-      if (!identifier || !password) {
+      if (typeof identifier !== "string" || !identifier.trim() ||
+          typeof password !== "string" || !password) {
         return res.status(400).json({
           message: "Email or phone, and password are required",
         });
@@ -111,6 +137,12 @@ export function verifyEmailController(expectedRole) {
     try {
       const { email, otp } = req.body ?? {};
 
+      if (expectedRole === "PROVIDER" && req.cookies?.[PENDING_COOKIE]) {
+        const result = await verifyPendingProvider(req.cookies[PENDING_COOKIE], otp);
+        res.clearCookie(PENDING_COOKIE, pendingCookieOptions());
+        return res.status(200).json(result);
+      }
+
       const result = await verifyUserEmail(
         { email, otp },
         expectedRole
@@ -130,6 +162,10 @@ export function resendOtpController(expectedRole) {
   return async (req, res) => {
     try {
       const { email } = req.body ?? {};
+
+      if (expectedRole === "PROVIDER" && req.cookies?.[PENDING_COOKIE]) {
+        return res.status(200).json(await resendPendingProvider(req.cookies[PENDING_COOKIE]));
+      }
 
       const result = await resendUserVerificationOtp(
         email,
