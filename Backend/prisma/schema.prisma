@@ -58,6 +58,8 @@ model ProviderProfile {
   user               User    @relation(fields: [userId], references: [id])
   bio                String?
   workingRadiusKm    Int?
+  serviceCity        String?
+  serviceAreas       String[] @default([])
   isVerified         Boolean @default(false)
   reliabilityScore   Float   @default(0)
   completedJobsCount Int     @default(0)

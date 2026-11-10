@@ -53,7 +53,7 @@ export async function updateMyProfileController(req, res) {
       return res.status(error.status).json({ message: error.message });
     }
 
-    console.error("Update profile failed");
+    console.error("Update profile failed",error);
     return res.status(500).json({ message: "Unable to update profile" });
   }
 }

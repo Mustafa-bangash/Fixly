@@ -36,6 +36,8 @@ const publicProfileFields = {
           cancelledJobsCount: true,
           baseLatitude: true,
           baseLongitude: true,
+          serviceCity: true,
+          serviceAreas: true,
         },
       },
     };
@@ -74,7 +76,12 @@ export async function updateMyProfile(userId, input) {
   }
 
   const customerFields = ["savedAddressText", "savedLatitude", "savedLongitude"];
-  const providerFields = ["bio", "workingRadiusKm"];
+  const providerFields = [
+  "bio",
+  "workingRadiusKm",
+  "serviceCity",
+  "serviceAreas",
+];
   const fields = Object.keys(input);
   if (!fields.length) throw new AppError("Provide at least one profile field to update", 400);
   if (fields.some((field) => !["fullName", "phone", ...customerFields, ...providerFields].includes(field))) {
@@ -129,6 +136,72 @@ export async function updateMyProfile(userId, input) {
       throw new AppError("Working radius must be an integer from 1 to 100 kilometers", 400);
     }
     relation.workingRadiusKm = input.workingRadiusKm;
+    const serviceAreaOptions = {
+  Islamabad: [
+    "F-7",
+    "F-10",
+    "G-9",
+    "G-11",
+    "I-8",
+    "E-11",
+    "Bahria Enclave",
+    "DHA Phase 2",
+  ],
+  Rawalpindi: [
+    "Satellite Town",
+    "Saddar",
+    "Chaklala",
+    "Bahria Town",
+    "Gulraiz",
+    "Commercial Market",
+    "Westridge",
+    "Adiala Road",
+  ],
+};
+
+const serviceCity = Object.hasOwn(input, "serviceCity")
+  ? input.serviceCity
+  : current.providerProfile?.serviceCity;
+
+if (Object.hasOwn(input, "serviceCity")) {
+  if (
+    typeof input.serviceCity !== "string" ||
+    !Object.hasOwn(serviceAreaOptions, input.serviceCity)
+  ) {
+    throw new AppError("City must be Islamabad or Rawalpindi", 400);
+  }
+
+  relation.serviceCity = input.serviceCity;
+}
+
+if (Object.hasOwn(input, "serviceAreas")) {
+  if (
+    !Array.isArray(input.serviceAreas) ||
+    input.serviceAreas.length === 0 ||
+    !serviceCity ||
+    input.serviceAreas.some(
+      (area) =>
+        typeof area !== "string" ||
+        !serviceAreaOptions[serviceCity].includes(area)
+    ) ||
+    new Set(input.serviceAreas).size !== input.serviceAreas.length
+  ) {
+    throw new AppError("Select valid service areas for your city", 400);
+  }
+
+  relation.serviceAreas = input.serviceAreas;
+}
+
+if (
+  Object.hasOwn(input, "serviceCity") &&
+  !Object.hasOwn(input, "serviceAreas") &&
+  (current.providerProfile?.serviceAreas?.length ?? 0) > 0 &&
+  current.providerProfile.serviceAreas.some(
+    (area) => !serviceAreaOptions[input.serviceCity].includes(area)
+  )
+) {
+  throw new AppError("Update your service areas when changing your city", 400);
+}
   }
   if (Object.keys(relation).length) {
     data[current.role === "CUSTOMER" ? "customerProfile" : "providerProfile"] = {
