@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { ROUTES } from "../../utils/routes.js";
-import { updateMyProfile } from "../../api/profileApi.js";
+import { getMyProfile, updateMyProfile } from "../../api/profileApi.js";
 
 const ISLAMABAD_AREAS = [
   "F-7",
@@ -25,13 +25,14 @@ const RAWALPINDI_AREAS = [
 ];
 
 const SKILLS = [
-  { key: "AC", label: "AC", icon: "❄️" },
+  { key: "Plumbing", label: "Plumbing", icon: "🔧" },
   { key: "Electrician", label: "Electrician", icon: "⚡" },
-  { key: "Plumber", label: "Plumber", icon: "🔧" },
-  { key: "Appliance", label: "Appliance", icon: "🏠" },
   { key: "Carpenter", label: "Carpenter", icon: "🪚" },
   { key: "Painter", label: "Painter", icon: "🎨" },
-  { key: "Cleaning", label: "Cleaning", icon: "🧹" },
+  { key: "Sofa Cleaning", label: "Sofa Cleaning", icon: "🛋️" },
+  { key: "Washroom Cleaning", label: "Washroom Cleaning", icon: "🚿" },
+  { key: "Deep House Cleaning", label: "Deep House Cleaning", icon: "🧹" },
+  { key: "Water Tank Cleaning", label: "Water Tank Cleaning", icon: "💧" },
 ];
 
 export default function ProviderOnboardingPage() {
@@ -46,6 +47,47 @@ export default function ProviderOnboardingPage() {
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [saveSuccess, setSaveSuccess] = useState("");
+  useEffect(() => {
+    let isMounted = true;
+
+    const loadProviderProfile = async () => {
+      try {
+        const response = await getMyProfile();
+
+        if (!isMounted) return;
+
+        const providerProfile = response.profile?.providerProfile;
+
+        if (!providerProfile) return;
+
+        if (["Islamabad", "Rawalpindi"].includes(providerProfile.serviceCity)) {
+          setCity(providerProfile.serviceCity);
+        }
+
+        if (Array.isArray(providerProfile.serviceAreas)) {
+          setSelectedAreas(providerProfile.serviceAreas);
+          if (Array.isArray(providerProfile.skills)) {
+            setSelectedSkills(
+              providerProfile.skills.map((skill) => skill.category.name),
+            );
+          }
+        }
+      } catch (error) {
+        if (isMounted) {
+          setSaveError(
+            error.response?.data?.message ||
+              "Unable to load your saved profile.",
+          );
+        }
+      }
+    };
+
+    loadProviderProfile();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   const currentAreas =
     city === "Islamabad" ? ISLAMABAD_AREAS : RAWALPINDI_AREAS;
@@ -82,8 +124,8 @@ export default function ProviderOnboardingPage() {
       await updateMyProfile({
         serviceCity: city,
         serviceAreas: selectedAreas,
+        skills: selectedSkills,
       });
-
       setSaveSuccess(
         "Your city and service areas have been saved successfully.",
       );
@@ -339,7 +381,7 @@ export default function ProviderOnboardingPage() {
             type="submit"
             className="rounded-xl bg-brand px-6 py-3 text-sm font-semibold text-white hover:bg-[#1648a0] transition-colors cursor-pointer"
           >
-            {isSaving ? 'Saving...' : 'Save Service Areas'}
+            {isSaving ? "Saving..." : "Save Service Areas"}
           </button>
         </div>
       </form>

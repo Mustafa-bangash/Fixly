@@ -1,4 +1,3 @@
-
 import { logProfilePhotoFailure } from "../utils/profilePhotoDiagnostics.js";
 import cloudinary from "../config/cloudinary.js";
 import sharp from "sharp";
@@ -8,39 +7,49 @@ import { PHONE_REGEX } from "../utils/validators.js";
 import { AppError } from "../utils/apperror.js";
 
 const publicProfileFields = {
-      id: true,
-      role: true,
-      fullName: true,
-      email: true,
-      phone: true,
+  id: true,
+  role: true,
+  fullName: true,
+  email: true,
+  phone: true,
+  isVerified: true,
+  profilePhotoUrl: true,
+  createdAt: true,
+  updatedAt: true,
+
+  customerProfile: {
+    select: {
+      savedAddressText: true,
+      savedLatitude: true,
+      savedLongitude: true,
+    },
+  },
+
+  providerProfile: {
+    select: {
+      bio: true,
+      workingRadiusKm: true,
       isVerified: true,
-      profilePhotoUrl: true,
-      createdAt: true,
-      updatedAt: true,
-
-      customerProfile: {
+      reliabilityScore: true,
+      completedJobsCount: true,
+      cancelledJobsCount: true,
+      baseLatitude: true,
+      baseLongitude: true,
+      serviceCity: true,
+      serviceAreas: true,
+      skills: {
         select: {
-          savedAddressText: true,
-          savedLatitude: true,
-          savedLongitude: true,
+          verificationStatus: true,
+          category: {
+            select: {
+              name: true,
+            },
+          },
         },
       },
-
-      providerProfile: {
-        select: {
-          bio: true,
-          workingRadiusKm: true,
-          isVerified: true,
-          reliabilityScore: true,
-          completedJobsCount: true,
-          cancelledJobsCount: true,
-          baseLatitude: true,
-          baseLongitude: true,
-          serviceCity: true,
-          serviceAreas: true,
-        },
-      },
-    };
+    },
+  },
+};
 
 /**
  * Get the complete profile of an authenticated user.
@@ -75,157 +84,292 @@ export async function updateMyProfile(userId, input) {
     throw new AppError("Provide fullName or phone to update", 400);
   }
 
-  const customerFields = ["savedAddressText", "savedLatitude", "savedLongitude"];
+  const customerFields = [
+    "savedAddressText",
+    "savedLatitude",
+    "savedLongitude",
+  ];
   const providerFields = [
-  "bio",
-  "workingRadiusKm",
-  "serviceCity",
-  "serviceAreas",
-];
+    "bio",
+    "workingRadiusKm",
+    "serviceCity",
+    "serviceAreas",
+    "skills",
+  ];
   const fields = Object.keys(input);
-  if (!fields.length) throw new AppError("Provide at least one profile field to update", 400);
-  if (fields.some((field) => !["fullName", "phone", ...customerFields, ...providerFields].includes(field))) {
+  if (!fields.length)
+    throw new AppError("Provide at least one profile field to update", 400);
+  if (
+    fields.some(
+      (field) =>
+        !["fullName", "phone", ...customerFields, ...providerFields].includes(
+          field,
+        ),
+    )
+  ) {
     throw new AppError("Unknown or protected profile field", 400);
   }
   const current = await getMyProfile(userId);
-  if (!["CUSTOMER", "PROVIDER"].includes(current.role) ||
-      (current.role !== "CUSTOMER" && fields.some((f) => customerFields.includes(f))) ||
-      (current.role !== "PROVIDER" && fields.some((f) => providerFields.includes(f)))) {
+  if (
+    !["CUSTOMER", "PROVIDER"].includes(current.role) ||
+    (current.role !== "CUSTOMER" &&
+      fields.some((f) => customerFields.includes(f))) ||
+    (current.role !== "PROVIDER" &&
+      fields.some((f) => providerFields.includes(f)))
+  ) {
     throw new AppError("You cannot update these profile fields", 403);
   }
 
+  let requestedCategories = null;
+
+if (Object.hasOwn(input, "skills")) {
+  if (
+    !Array.isArray(input.skills) ||
+    input.skills.some(skill => typeof skill !== "string" || !skill.trim()) ||
+    new Set(input.skills).size !== input.skills.length
+  ) {
+    throw new AppError("Skills must be an array of unique category names.");
+  }
+
+  requestedCategories = await prisma.serviceCategory.findMany({
+    where: {
+      name: {
+        in: input.skills,
+      },
+    },
+    select: {
+      id: true,
+      name: true,
+    },
+  });
+
+  if (requestedCategories.length !== input.skills.length) {
+    const foundNames = new Set(requestedCategories.map(category => category.name));
+    const invalidSkills = input.skills.filter(name => !foundNames.has(name));
+
+    throw new AppError(
+      `Invalid service categories: ${invalidSkills.join(", ")}`,400
+    );
+  }
+}
+
   const data = {};
   if (Object.hasOwn(input, "fullName")) {
-    if (typeof input.fullName !== "string" || input.fullName.trim().length < 2) {
+    if (
+      typeof input.fullName !== "string" ||
+      input.fullName.trim().length < 2
+    ) {
       throw new AppError("Full name must contain at least 2 characters", 400);
     }
     data.fullName = input.fullName.trim();
   }
 
   if (Object.hasOwn(input, "phone")) {
-    if (typeof input.phone !== "string" || !PHONE_REGEX.test(input.phone.trim())) {
-      throw new AppError("Phone must contain 10–15 digits with an optional leading +", 400);
+    if (
+      typeof input.phone !== "string" ||
+      !PHONE_REGEX.test(input.phone.trim())
+    ) {
+      throw new AppError(
+        "Phone must contain 10–15 digits with an optional leading +",
+        400,
+      );
     }
     data.phone = input.phone.trim();
   }
 
   const relation = {};
-  for (const [field, max] of [["savedAddressText", 1000], ["bio", 2000]]) {
+  for (const [field, max] of [
+    ["savedAddressText", 1000],
+    ["bio", 2000],
+  ]) {
     if (!Object.hasOwn(input, field)) continue;
     const value = input[field];
-    if (value !== null && (typeof value !== "string" || !value.trim() || value.trim().length > max)) {
-      throw new AppError(`${field} must be null or a nonempty string up to ${max} characters`, 400);
+    if (
+      value !== null &&
+      (typeof value !== "string" || !value.trim() || value.trim().length > max)
+    ) {
+      throw new AppError(
+        `${field} must be null or a nonempty string up to ${max} characters`,
+        400,
+      );
     }
     relation[field] = value === null ? null : value.trim();
   }
   const hasLat = Object.hasOwn(input, "savedLatitude");
   const hasLng = Object.hasOwn(input, "savedLongitude");
-  if (hasLat !== hasLng) throw new AppError("Supply savedLatitude and savedLongitude together", 400);
+  if (hasLat !== hasLng)
+    throw new AppError("Supply savedLatitude and savedLongitude together", 400);
   if (hasLat) {
-    const lat = input.savedLatitude, lng = input.savedLongitude;
-    if (!(lat === null && lng === null) &&
-        !(typeof lat === "number" && Number.isFinite(lat) && Math.abs(lat) <= 90 &&
-          typeof lng === "number" && Number.isFinite(lng) && Math.abs(lng) <= 180)) {
+    const lat = input.savedLatitude,
+      lng = input.savedLongitude;
+    if (
+      !(lat === null && lng === null) &&
+      !(
+        typeof lat === "number" &&
+        Number.isFinite(lat) &&
+        Math.abs(lat) <= 90 &&
+        typeof lng === "number" &&
+        Number.isFinite(lng) &&
+        Math.abs(lng) <= 180
+      )
+    ) {
       throw new AppError("Coordinates must be valid numbers or both null", 400);
     }
     relation.savedLatitude = lat;
     relation.savedLongitude = lng;
   }
   if (Object.hasOwn(input, "workingRadiusKm")) {
-    if (!Number.isInteger(input.workingRadiusKm) || input.workingRadiusKm < 1 || input.workingRadiusKm > 100) {
-      throw new AppError("Working radius must be an integer from 1 to 100 kilometers", 400);
+    if (
+      !Number.isInteger(input.workingRadiusKm) ||
+      input.workingRadiusKm < 1 ||
+      input.workingRadiusKm > 100
+    ) {
+      throw new AppError(
+        "Working radius must be an integer from 1 to 100 kilometers",
+        400,
+      );
     }
     relation.workingRadiusKm = input.workingRadiusKm;
-    const serviceAreaOptions = {
-  Islamabad: [
-    "F-7",
-    "F-10",
-    "G-9",
-    "G-11",
-    "I-8",
-    "E-11",
-    "Bahria Enclave",
-    "DHA Phase 2",
-  ],
-  Rawalpindi: [
-    "Satellite Town",
-    "Saddar",
-    "Chaklala",
-    "Bahria Town",
-    "Gulraiz",
-    "Commercial Market",
-    "Westridge",
-    "Adiala Road",
-  ],
-};
+  }
+  const serviceAreaOptions = {
+    Islamabad: [
+      "F-7",
+      "F-10",
+      "G-9",
+      "G-11",
+      "I-8",
+      "E-11",
+      "Bahria Enclave",
+      "DHA Phase 2",
+    ],
+    Rawalpindi: [
+      "Satellite Town",
+      "Saddar",
+      "Chaklala",
+      "Bahria Town",
+      "Gulraiz",
+      "Commercial Market",
+      "Westridge",
+      "Adiala Road",
+    ],
+  };
 
-const serviceCity = Object.hasOwn(input, "serviceCity")
-  ? input.serviceCity
-  : current.providerProfile?.serviceCity;
+  const serviceCity = Object.hasOwn(input, "serviceCity")
+    ? input.serviceCity
+    : current.providerProfile?.serviceCity;
 
-if (Object.hasOwn(input, "serviceCity")) {
+  if (Object.hasOwn(input, "serviceCity")) {
+    if (
+      typeof input.serviceCity !== "string" ||
+      !Object.hasOwn(serviceAreaOptions, input.serviceCity)
+    ) {
+      throw new AppError("City must be Islamabad or Rawalpindi", 400);
+    }
+
+    relation.serviceCity = input.serviceCity;
+  }
+
+  if (Object.hasOwn(input, "serviceAreas")) {
+    if (
+      !Array.isArray(input.serviceAreas) ||
+      input.serviceAreas.length === 0 ||
+      !serviceCity ||
+      input.serviceAreas.some(
+        (area) =>
+          typeof area !== "string" ||
+          !serviceAreaOptions[serviceCity].includes(area),
+      ) ||
+      new Set(input.serviceAreas).size !== input.serviceAreas.length
+    ) {
+      throw new AppError("Select valid service areas for your city", 400);
+    }
+
+    relation.serviceAreas = input.serviceAreas;
+  }
+
   if (
-    typeof input.serviceCity !== "string" ||
-    !Object.hasOwn(serviceAreaOptions, input.serviceCity)
+    Object.hasOwn(input, "serviceCity") &&
+    !Object.hasOwn(input, "serviceAreas") &&
+    (current.providerProfile?.serviceAreas?.length ?? 0) > 0 &&
+    current.providerProfile.serviceAreas.some(
+      (area) => !serviceAreaOptions[input.serviceCity].includes(area),
+    )
   ) {
-    throw new AppError("City must be Islamabad or Rawalpindi", 400);
+    throw new AppError(
+      "Update your service areas when changing your city",
+      400,
+    );
   }
 
-  relation.serviceCity = input.serviceCity;
-}
-
-if (Object.hasOwn(input, "serviceAreas")) {
-  if (
-    !Array.isArray(input.serviceAreas) ||
-    input.serviceAreas.length === 0 ||
-    !serviceCity ||
-    input.serviceAreas.some(
-      (area) =>
-        typeof area !== "string" ||
-        !serviceAreaOptions[serviceCity].includes(area)
-    ) ||
-    new Set(input.serviceAreas).size !== input.serviceAreas.length
-  ) {
-    throw new AppError("Select valid service areas for your city", 400);
-  }
-
-  relation.serviceAreas = input.serviceAreas;
-}
-
-if (
-  Object.hasOwn(input, "serviceCity") &&
-  !Object.hasOwn(input, "serviceAreas") &&
-  (current.providerProfile?.serviceAreas?.length ?? 0) > 0 &&
-  current.providerProfile.serviceAreas.some(
-    (area) => !serviceAreaOptions[input.serviceCity].includes(area)
-  )
-) {
-  throw new AppError("Update your service areas when changing your city", 400);
-}
-  }
   if (Object.keys(relation).length) {
-    data[current.role === "CUSTOMER" ? "customerProfile" : "providerProfile"] = {
-      upsert: { create: relation, update: relation },
-    };
+    data[current.role === "CUSTOMER" ? "customerProfile" : "providerProfile"] =
+      {
+        upsert: { create: relation, update: relation },
+      };
   }
 
-  try {
-    return await prisma.user.update({
-      where: { id: userId },
-      data,
-      select: publicProfileFields,
+    try {
+    return await prisma.$transaction(async (tx) => {
+      // Update ordinary profile fields, if any.
+      if (Object.keys(data).length > 0) {
+        await tx.user.update({
+          where: { id: userId },
+          data,
+        });
+      }
+
+      // Save selected provider skills, if included in the request.
+      if (requestedCategories !== null) {
+        const categoryIds = requestedCategories.map(
+          (category) => category.id,
+        );
+
+        // Remove skills the provider has deselected.
+        await tx.providerSkill.deleteMany({
+          where: {
+            providerId: userId,
+            ...(categoryIds.length > 0
+              ? { categoryId: { notIn: categoryIds } }
+              : {}),
+          },
+        });
+
+        // Create new skills or keep existing ones unchanged.
+        for (const category of requestedCategories) {
+          await tx.providerSkill.upsert({
+            where: {
+              providerId_categoryId: {
+                providerId: userId,
+                categoryId: category.id,
+              },
+            },
+            create: {
+              providerId: userId,
+              categoryId: category.id,
+            },
+            update: {},
+          });
+        }
+      }
+
+      // Return the updated profile, including saved skills.
+      return await tx.user.findUnique({
+        where: { id: userId },
+        select: publicProfileFields,
+      });
     });
   } catch (error) {
-    if (error.code === "P2002") {
+    if (error.code === "P2002" && Object.hasOwn(input, "phone")) {
       throw new AppError("This phone number is already registered", 409);
     }
+
     if (error.code === "P2025") {
       throw new AppError("User not found", 404);
     }
+
     throw error;
   }
 }
-
 
 export const MAX_PROFILE_PHOTO_BYTES = 5 * 1024 * 1024;
 
@@ -237,14 +381,21 @@ function ownedPhotoId(url, userId) {
   if (!url.startsWith(prefix)) return null;
   const id = url.slice(prefix.length).split("?")[0];
   const folder = `fixly/profile-photos/${encodeURIComponent(userId)}/`;
-  return id.startsWith(folder) && /^[0-9a-f-]{36}$/.test(id.slice(folder.length)) ? id : null;
+  return id.startsWith(folder) &&
+    /^[0-9a-f-]{36}$/.test(id.slice(folder.length))
+    ? id
+    : null;
 }
 
 async function cleanupPhoto(publicId) {
   if (!publicId) return;
   try {
-    const result = await cloudinary.uploader.destroy(publicId, { resource_type: "image", invalidate: true });
-    if (!["ok", "not found"].includes(result?.result)) throw new Error("Deletion not confirmed");
+    const result = await cloudinary.uploader.destroy(publicId, {
+      resource_type: "image",
+      invalidate: true,
+    });
+    if (!["ok", "not found"].includes(result?.result))
+      throw new Error("Deletion not confirmed");
   } catch (error) {
     logProfilePhotoFailure("cloudinary.destroy", error);
     // No photo cleanup table exists. Keep the DB reference consistent and log
@@ -255,34 +406,61 @@ async function cleanupPhoto(publicId) {
 
 export async function changeMyProfilePhoto(userId, file, remove = false) {
   const current = await getMyProfile(userId);
-  if (!["CUSTOMER", "PROVIDER"].includes(current.role)) throw new AppError("Profile photo editing is not allowed", 403);
+  if (!["CUSTOMER", "PROVIDER"].includes(current.role))
+    throw new AppError("Profile photo editing is not allowed", 403);
   let publicId = null;
   let url = null;
   if (!remove) {
-    if (!file?.buffer?.length) throw new AppError("A photo file is required", 400);
-    if (file.buffer.length > MAX_PROFILE_PHOTO_BYTES) throw new AppError("Photo must not exceed 5 MiB", 413);
+    if (!file?.buffer?.length)
+      throw new AppError("A photo file is required", 400);
+    if (file.buffer.length > MAX_PROFILE_PHOTO_BYTES)
+      throw new AppError("Photo must not exceed 5 MiB", 413);
     try {
-      const image = sharp(file.buffer, { limitInputPixels: 25000000, animated: true });
+      const image = sharp(file.buffer, {
+        limitInputPixels: 25000000,
+        animated: true,
+      });
       const metadata = await image.metadata();
-      if (!["jpeg", "png", "webp"].includes(metadata.format) || (metadata.pages || 1) !== 1) throw new Error("Unsupported image");
+      if (
+        !["jpeg", "png", "webp"].includes(metadata.format) ||
+        (metadata.pages || 1) !== 1
+      )
+        throw new Error("Unsupported image");
       // Decode all pixels to reject corrupt content; upload the original bytes.
       await image.stats();
     } catch {
-      throw new AppError("Photo must be a valid, static JPEG, PNG, or WebP image", 400);
+      throw new AppError(
+        "Photo must be a valid, static JPEG, PNG, or WebP image",
+        400,
+      );
     }
     const config = cloudinary.config();
     const missingSettings = ["cloud_name", "api_key", "api_secret"].filter(
-      (key) => typeof config[key] !== "string" || !config[key].trim()
+      (key) => typeof config[key] !== "string" || !config[key].trim(),
     );
     if (missingSettings.length) {
-      logProfilePhotoFailure("cloudinary.configuration", new Error("Missing cloud configuration"), { missingSettings });
-      throw new AppError("Profile photo uploads are temporarily unavailable", 503);
+      logProfilePhotoFailure(
+        "cloudinary.configuration",
+        new Error("Missing cloud configuration"),
+        { missingSettings },
+      );
+      throw new AppError(
+        "Profile photo uploads are temporarily unavailable",
+        503,
+      );
     }
     publicId = `fixly/profile-photos/${encodeURIComponent(userId)}/${randomUUID()}`;
     try {
       await new Promise((resolve, reject) => {
-        const stream = cloudinary.uploader.upload_stream({ public_id: publicId, resource_type: "image", overwrite: false },
-          (error, result) => error ? reject(error) : result?.public_id === publicId ? resolve(result) : reject(new Error("Invalid upload result")));
+        const stream = cloudinary.uploader.upload_stream(
+          { public_id: publicId, resource_type: "image", overwrite: false },
+          (error, result) =>
+            error
+              ? reject(error)
+              : result?.public_id === publicId
+                ? resolve(result)
+                : reject(new Error("Invalid upload result")),
+        );
         stream.on("error", reject);
         stream.end(file.buffer);
       });
@@ -294,7 +472,12 @@ export async function changeMyProfilePhoto(userId, file, remove = false) {
       throw new AppError("Unable to upload profile photo", 502);
     }
     try {
-      url = cloudinary.url(publicId, { secure: true, force_version: false, url_analytics: false, transformation: [{ fetch_format: "auto", quality: "auto" }] });
+      url = cloudinary.url(publicId, {
+        secure: true,
+        force_version: false,
+        url_analytics: false,
+        transformation: [{ fetch_format: "auto", quality: "auto" }],
+      });
     } catch (error) {
       logProfilePhotoFailure("cloudinary.delivery_url", error);
       await cleanupPhoto(publicId);
@@ -322,14 +505,16 @@ export async function changeMyProfilePhoto(userId, file, remove = false) {
         await cleanupPhoto(publicId);
         throw readError;
       }
-      if (publicId) console.error("Profile photo reconciliation required", { publicId });
+      if (publicId)
+        console.error("Profile photo reconciliation required", { publicId });
       throw error;
     }
     if (error.code !== "P2025" && latest.profilePhotoUrl === url) {
       profile = latest;
     } else {
       await cleanupPhoto(publicId);
-      if (error.code === "P2025") throw new AppError("Profile photo changed; please retry", 409);
+      if (error.code === "P2025")
+        throw new AppError("Profile photo changed; please retry", 409);
       throw error;
     }
   }
