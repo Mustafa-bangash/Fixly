@@ -2,6 +2,10 @@ import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { ROUTES } from "../../utils/routes.js";
 import { getMyProfile, updateMyProfile } from "../../api/profileApi.js";
+import {
+  getTechnicianVerificationStatus,
+  uploadTechnicianDocument,
+} from "../../api/technicianDocumentApi.js";
 
 const ISLAMABAD_AREAS = [
   "F-7",
@@ -44,9 +48,17 @@ export default function ProviderOnboardingPage() {
   const [cnicBack, setCnicBack] = useState(null);
   const [expCert, setExpCert] = useState(null);
   const [submitted, setSubmitted] = useState(false);
+  const [cnicFrontPreview, setCnicFrontPreview] = useState(null);
+  const [cnicBackPreview, setCnicBackPreview] = useState(null);
+  const [expCertPreview, setExpCertPreview] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [saveSuccess, setSaveSuccess] = useState("");
+  const [verification, setVerification] = useState({
+    documents: [],
+    interview: null,
+  });
+  const [verificationError, setVerificationError] = useState("");
   useEffect(() => {
     let isMounted = true;
 
@@ -89,8 +101,104 @@ export default function ProviderOnboardingPage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!cnicFront) {
+      setCnicFrontPreview(null);
+      return;
+    }
+
+    const previewUrl = URL.createObjectURL(cnicFront);
+    setCnicFrontPreview(previewUrl);
+
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [cnicFront]);
+
+  useEffect(() => {
+    if (!cnicBack) {
+      setCnicBackPreview(null);
+      return;
+    }
+
+    const previewUrl = URL.createObjectURL(cnicBack);
+    setCnicBackPreview(previewUrl);
+
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [cnicBack]);
+
+  useEffect(() => {
+    if (!expCert) {
+      setExpCertPreview(null);
+      return;
+    }
+
+    const previewUrl = URL.createObjectURL(expCert);
+    setExpCertPreview(previewUrl);
+
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [expCert]);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const loadVerificationStatus = async () => {
+      try {
+        const response = await getTechnicianVerificationStatus();
+
+        if (isMounted) {
+          setVerification(response.verification);
+        }
+      } catch (error) {
+        if (isMounted) {
+          setVerificationError(
+            error.response?.data?.message ||
+              "Unable to load verification status.",
+          );
+        }
+      }
+    };
+
+    loadVerificationStatus();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
   const currentAreas =
     city === "Islamabad" ? ISLAMABAD_AREAS : RAWALPINDI_AREAS;
+
+  const getDocumentStatus = (documentType) => {
+    return verification.documents.find(
+      (document) => document.documentType === documentType,
+    );
+  };
+  const renderSavedDocumentPreview = (documentType) => {
+  const document = getDocumentStatus(documentType);
+
+  if (!document?.previewUrl) return null;
+
+  const isPdf = document.format === "pdf";
+
+  return (
+    <div className="mt-3">
+      {isPdf ? (
+        <iframe
+          src={document.previewUrl}
+          title={`${documentType} saved preview`}
+          className="h-64 w-full rounded-lg border border-line"
+        />
+      ) : (
+        <img
+          src={document.previewUrl}
+          alt={`${documentType} saved preview`}
+          className="h-40 w-auto rounded-lg border border-line object-contain"
+        />
+      )}
+      <p className="mt-2 text-xs text-muted">
+        Previously saved document
+      </p>
+    </div>
+  );
+};
 
   const toggleArea = (area) => {
     setSelectedAreas((prev) =>
@@ -108,6 +216,7 @@ export default function ProviderOnboardingPage() {
     setCity(newCity);
     setSelectedAreas([]);
   };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
 
@@ -119,20 +228,51 @@ export default function ProviderOnboardingPage() {
     setIsSaving(true);
     setSaveError("");
     setSaveSuccess("");
+    setVerificationError("");
 
     try {
+      // 1. Save profile information.
       await updateMyProfile({
         serviceCity: city,
         serviceAreas: selectedAreas,
         skills: selectedSkills,
       });
-      setSaveSuccess(
-        "Your city and service areas have been saved successfully.",
-      );
+
+      // 2. Prepare selected documents for upload.
+      const documentsToUpload = [
+        {
+          documentType: "CNIC_FRONT",
+          file: cnicFront,
+        },
+        {
+          documentType: "CNIC_BACK",
+          file: cnicBack,
+        },
+        {
+          documentType: "POLICE_VERIFICATION_CERTIFICATE",
+          file: expCert,
+        },
+      ].filter((document) => document.file);
+
+      // 3. Upload selected documents.
+      for (const document of documentsToUpload) {
+        await uploadTechnicianDocument(document.documentType, document.file);
+      }
+
+      // 4. Refresh verification status.
+      const statusResponse = await getTechnicianVerificationStatus();
+      setVerification(statusResponse.verification);
+
+      // 5. Clear temporary document selections.
+      setCnicFront(null);
+      setCnicBack(null);
+      setExpCert(null);
+
+      setSaveSuccess("Your changes have been saved successfully.");
     } catch (error) {
       setSaveError(
         error.response?.data?.message ||
-          "Failed to save your service areas. Please try again.",
+          "Unable to save your changes. Please try again.",
       );
     } finally {
       setIsSaving(false);
@@ -294,9 +434,26 @@ export default function ProviderOnboardingPage() {
               <p className="mb-2 text-sm font-semibold text-ink">Front Side</p>
               <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-line bg-page p-6 text-center hover:border-brand transition-colors">
                 {cnicFront ? (
-                  <p className="text-sm font-medium text-brand">
-                    {cnicFront.name}
-                  </p>
+                  <div className="space-y-3">
+                    <p className="text-sm font-medium text-brand">
+                      {cnicFront.name}
+                    </p>
+
+                    {cnicFrontPreview &&
+                      cnicFront.type.startsWith("image/") && (
+                        <img
+                          src={cnicFrontPreview}
+                          alt="CNIC Front Preview"
+                          className="mt-3 h-40 w-auto rounded-lg border border-line object-contain"
+                        />
+                      )}
+
+                    {cnicFront.type === "application/pdf" && (
+                      <p className="text-sm text-muted">
+                        PDF document selected: {cnicFront.name}
+                      </p>
+                    )}
+                  </div>
                 ) : (
                   <>
                     <span className="text-2xl">🪪</span>
@@ -305,22 +462,52 @@ export default function ProviderOnboardingPage() {
                     </p>
                   </>
                 )}
+                {!cnicFront && renderSavedDocumentPreview("CNIC_FRONT")}
                 <input
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,application/pdf"
                   className="hidden"
-                  onChange={(e) => setCnicFront(e.target.files[0] || null)}
+                  onChange={(e) => {
+                    const file = e.target.files[0] || null;
+                    setCnicFront(file);
+                  }}
                 />
               </label>
+              <p className="mt-2 text-sm font-medium text-muted">
+                Status:{" "}
+                {getDocumentStatus("CNIC_FRONT")?.status || "Not uploaded"}
+              </p>
+
+              {getDocumentStatus("CNIC_FRONT")?.rejectionReason && (
+                <p className="mt-1 text-sm text-red-500">
+                  Reason: {getDocumentStatus("CNIC_FRONT").rejectionReason}
+                </p>
+              )}
             </div>
             {/* Back */}
             <div>
               <p className="mb-2 text-sm font-semibold text-ink">Back Side</p>
               <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-line bg-page p-6 text-center hover:border-brand transition-colors">
                 {cnicBack ? (
-                  <p className="text-sm font-medium text-brand">
-                    {cnicBack.name}
-                  </p>
+                  <div className="space-y-3">
+                    <p className="text-sm font-medium text-brand">
+                      {cnicBack.name}
+                    </p>
+
+                    {cnicBackPreview && cnicBack.type.startsWith("image/") && (
+                      <img
+                        src={cnicBackPreview}
+                        alt="CNIC Back Preview"
+                        className="mt-3 h-40 w-auto rounded-lg border border-line object-contain"
+                      />
+                    )}
+
+                    {cnicBack.type === "application/pdf" && (
+                      <p className="text-sm text-muted">
+                        PDF document selected: {cnicBack.name}
+                      </p>
+                    )}
+                  </div>
                 ) : (
                   <>
                     <span className="text-2xl">🪪</span>
@@ -329,47 +516,135 @@ export default function ProviderOnboardingPage() {
                     </p>
                   </>
                 )}
+                {!cnicBack && renderSavedDocumentPreview("CNIC_BACK")}
                 <input
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,application/pdf"
                   className="hidden"
-                  onChange={(e) => setCnicBack(e.target.files[0] || null)}
+                  onChange={(e) => {
+                    const file = e.target.files[0] || null;
+                    setCnicBack(file);
+                  }}
                 />
               </label>
+
+              <p className="mt-2 text-sm font-medium text-muted">
+                Status:{" "}
+                {getDocumentStatus("CNIC_BACK")?.status || "Not uploaded"}
+              </p>
+
+              {getDocumentStatus("CNIC_BACK")?.rejectionReason && (
+                <p className="mt-1 text-sm text-red-500">
+                  Reason: {getDocumentStatus("CNIC_BACK").rejectionReason}
+                </p>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Experience Certificate */}
+        {/* Police Verification Certificate */}
         <div className="rounded-xl border border-line bg-white p-5 shadow-2xs space-y-4">
           <h2 className="text-xl font-bold text-navy">
-            Experience Certificate
+            Police Verification Certificate
           </h2>
           <p className="text-sm text-muted">
-            Upload any certificate or document that proves your work experience
-            (optional but recommended).
+            Upload your police verification certificate. This document is
+            required for technician verification.
           </p>
           <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-line bg-page p-6 text-center hover:border-brand transition-colors">
             {expCert ? (
-              <p className="text-sm font-medium text-brand">{expCert.name}</p>
+              <div className="space-y-3">
+                <p className="text-sm font-medium text-brand">{expCert.name}</p>
+
+                {expCertPreview && expCert.type.startsWith("image/") && (
+                  <img
+                    src={expCertPreview}
+                    alt="Police Verification Certificate Preview"
+                    className="mt-3 h-40 w-auto rounded-lg border border-line object-contain"
+                  />
+                )}
+
+                {expCert.type === "application/pdf" && (
+                  <p className="text-sm text-muted">
+                    PDF document selected: {expCert.name}
+                  </p>
+                )}
+              </div>
             ) : (
               <>
                 <span className="text-2xl">📄</span>
                 <p className="mt-2 text-sm text-muted">
-                  Click to upload certificate
+                  Click to upload police verification certificate
                 </p>
                 <p className="text-xs text-muted mt-1">PDF, JPG, or PNG</p>
               </>
             )}
+            {!expCert &&
+  renderSavedDocumentPreview("POLICE_VERIFICATION_CERTIFICATE")}
             <input
               type="file"
-              accept="image/*,.pdf"
+              accept="image/jpeg,image/png,application/pdf"
               className="hidden"
-              onChange={(e) => setExpCert(e.target.files[0] || null)}
+              onChange={(e) => {
+                const file = e.target.files[0] || null;
+                setExpCert(file);
+              }}
             />
           </label>
-        </div>
 
+          <p className="mt-2 text-sm font-medium text-muted">
+            Status:{" "}
+            {getDocumentStatus("POLICE_VERIFICATION_CERTIFICATE")?.status ||
+              "Not uploaded"}
+          </p>
+
+          {getDocumentStatus("POLICE_VERIFICATION_CERTIFICATE")
+            ?.rejectionReason && (
+            <p className="mt-1 text-sm text-red-500">
+              Reason:{" "}
+              {
+                getDocumentStatus("POLICE_VERIFICATION_CERTIFICATE")
+                  .rejectionReason
+              }
+            </p>
+          )}
+        </div>
+        {/* Interview Details */}
+        <div className="rounded-xl border border-line bg-white p-5 shadow-2xs space-y-3">
+          <h2 className="text-xl font-bold text-navy">Interview Details</h2>
+
+          <div>
+            <p className="text-sm font-medium text-muted">Interview Status</p>
+            <p className="mt-1 font-semibold text-navy">
+              {verification.interview?.status || "PENDING"}
+            </p>
+          </div>
+
+          {verification.interview?.scheduledAt && (
+            <div>
+              <p className="text-sm font-medium text-muted">
+                Scheduled Date & Time
+              </p>
+              <p className="mt-1 font-semibold text-navy">
+                {new Date(verification.interview.scheduledAt).toLocaleString()}
+              </p>
+            </div>
+          )}
+
+          {verification.interview?.meetingUrl && (
+            <div>
+              <p className="text-sm font-medium text-muted">Meeting Link</p>
+              <a
+                href={verification.interview.meetingUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-brand underline break-all"
+              >
+                Join Interview
+              </a>
+            </div>
+          )}
+        </div>
         {/* Submit */}
         <div className="flex justify-end">
           {saveError && <p className="text-red-500 text-sm">{saveError}</p>}
@@ -381,7 +656,7 @@ export default function ProviderOnboardingPage() {
             type="submit"
             className="rounded-xl bg-brand px-6 py-3 text-sm font-semibold text-white hover:bg-[#1648a0] transition-colors cursor-pointer"
           >
-            {isSaving ? "Saving..." : "Save Service Areas"}
+            {isSaving ? "Saving..." : "Save Changes"}
           </button>
         </div>
       </form>

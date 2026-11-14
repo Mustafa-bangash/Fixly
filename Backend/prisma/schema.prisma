@@ -17,7 +17,7 @@ model User {
   email           String   @unique
   phone           String   @unique
   passwordHash    String
-  tokenVersion Int @default(0)
+  tokenVersion    Int      @default(0)
   isVerified      Boolean  @default(false)
   profilePhotoUrl String?
   createdAt       DateTime @default(now())
@@ -54,16 +54,16 @@ model CustomerProfile {
 }
 
 model ProviderProfile {
-  userId             String  @id
-  user               User    @relation(fields: [userId], references: [id])
+  userId             String   @id
+  user               User     @relation(fields: [userId], references: [id])
   bio                String?
   workingRadiusKm    Int?
   serviceCity        String?
   serviceAreas       String[] @default([])
-  isVerified         Boolean @default(false)
-  reliabilityScore   Float   @default(0)
-  completedJobsCount Int     @default(0)
-  cancelledJobsCount Int     @default(0)
+  isVerified         Boolean  @default(false)
+  reliabilityScore   Float    @default(0)
+  completedJobsCount Int      @default(0)
+  cancelledJobsCount Int      @default(0)
   baseLatitude       Float?
   baseLongitude      Float?
 
@@ -73,6 +73,8 @@ model ProviderProfile {
   ratingsReceived Rating[]
   broadcasts      RequestBroadcast[]
   conversations   Conversation[]
+  documents       ProviderDocument[]
+  interview       ProviderInterview?
 }
 
 model ServiceCategory {
@@ -108,6 +110,51 @@ enum VerificationStatus {
   PENDING
   APPROVED
   REJECTED
+}
+
+enum ProviderDocumentType {
+  CNIC_FRONT
+  CNIC_BACK
+  POLICE_VERIFICATION_CERTIFICATE
+}
+
+enum ProviderInterviewStatus {
+  PENDING
+  SCHEDULED
+  PASS
+  FAIL
+}
+
+model ProviderDocument {
+  id              String               @id @default(uuid())
+  providerId      String
+  provider        ProviderProfile      @relation(fields: [providerId], references: [userId])
+  documentType    ProviderDocumentType
+  publicId        String
+  status          VerificationStatus   @default(PENDING)
+  reviewedBy      String?
+  reviewedAt      DateTime?
+  rejectionReason String?
+  resourceType    String
+  format String?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  @@unique([providerId, documentType])
+}
+
+model ProviderInterview {
+  id          String                  @id @default(uuid())
+  providerId  String                  @unique
+  provider    ProviderProfile         @relation(fields: [providerId], references: [userId])
+  scheduledAt DateTime?
+  meetingUrl  String?
+  status      ProviderInterviewStatus @default(PENDING)
+  notes       String?
+  reviewedBy  String?
+  reviewedAt  DateTime?
+  createdAt   DateTime                @default(now())
+  updatedAt   DateTime                @updatedAt
 }
 
 model RepairRequest {
@@ -528,21 +575,21 @@ model RequestBroadcast {
 
 // Pending providers are deliberately separate from authenticated accounts.
 model PendingProviderRegistration {
-  id                String   @id @default(uuid())
-  email             String   @unique
+  id                String     @id @default(uuid())
+  email             String     @unique
   fullName          String
   phone             String
   passwordHash      String
-  challengeHash     String   @unique
+  challengeHash     String     @unique
   expiresAt         DateTime
   codeHash          String?
   otpExpiresAt      DateTime?
-  attemptCount      Int      @default(0)
+  attemptCount      Int        @default(0)
   lastSentAt        DateTime?
   requestTimes      DateTime[] @default([])
-  recoveryHash      String?  @unique
+  recoveryHash      String?    @unique
   recoveryExpiresAt DateTime?
-  createdAt         DateTime @default(now())
+  createdAt         DateTime   @default(now())
 
   @@index([expiresAt])
 }

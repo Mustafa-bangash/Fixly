@@ -8,6 +8,7 @@ import authRoutes from "./routes/authRoutes.js";
 import profileRoutes from "./routes/profileRoutes.js";
 import { socketAuth } from "./middleware/socketAuth.js";
 import conversationRoutes from "./routes/conversationRoutes.js";
+import technicianRoutes from "./routes/technicianRoutes.js";
 import { getAccessibleConversation } from "./services/conversationService.js";
 import { sendMessage } from "./services/messageService.js";
 import { AppError } from "./utils/apperror.js";
@@ -23,6 +24,7 @@ app.use(cookieParser());
 app.use("/api/upload", uploadRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/profile", profileRoutes);
+app.use("/api/technician", technicianRoutes);
 app.use("/api/conversations", conversationRoutes);
 app.use("/api/repair-requests", repairRequestRoutes);
 
