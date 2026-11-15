@@ -41,6 +41,7 @@ const SKILLS = [
 
 export default function ProviderOnboardingPage() {
   const [city, setCity] = useState("Islamabad");
+  const [initialProfile, setInitialProfile] = useState(null);
   const [selectedAreas, setSelectedAreas] = useState([]);
   const [selectedSkills, setSelectedSkills] = useState([]);
   const [profilePhoto, setProfilePhoto] = useState(null);
@@ -72,18 +73,29 @@ export default function ProviderOnboardingPage() {
 
         if (!providerProfile) return;
 
-        if (["Islamabad", "Rawalpindi"].includes(providerProfile.serviceCity)) {
-          setCity(providerProfile.serviceCity);
-        }
+        const initialCity = ["Islamabad", "Rawalpindi"].includes(
+          providerProfile.serviceCity,
+        )
+          ? providerProfile.serviceCity
+          : "Islamabad";
 
-        if (Array.isArray(providerProfile.serviceAreas)) {
-          setSelectedAreas(providerProfile.serviceAreas);
-          if (Array.isArray(providerProfile.skills)) {
-            setSelectedSkills(
-              providerProfile.skills.map((skill) => skill.category.name),
-            );
-          }
-        }
+        const initialAreas = Array.isArray(providerProfile.serviceAreas)
+          ? providerProfile.serviceAreas
+          : [];
+
+        const initialSkills = Array.isArray(providerProfile.skills)
+          ? providerProfile.skills.map((skill) => skill.category.name)
+          : [];
+
+        setCity(initialCity);
+        setSelectedAreas(initialAreas);
+        setSelectedSkills(initialSkills);
+
+        setInitialProfile({
+          city: initialCity,
+          areas: initialAreas,
+          skills: initialSkills,
+        });
       } catch (error) {
         if (isMounted) {
           setSaveError(
@@ -100,7 +112,6 @@ export default function ProviderOnboardingPage() {
       isMounted = false;
     };
   }, []);
-
   useEffect(() => {
     if (!cnicFront) {
       setCnicFrontPreview(null);
@@ -163,6 +174,87 @@ export default function ProviderOnboardingPage() {
       isMounted = false;
     };
   }, []);
+
+  useEffect(() => {
+  const handleBeforeUnload = (event) => {
+    if (!hasUnsavedChanges()) return;
+
+    event.preventDefault();
+    event.returnValue = "";
+  };
+
+  window.addEventListener("beforeunload", handleBeforeUnload);
+
+  return () => {
+    window.removeEventListener("beforeunload", handleBeforeUnload);
+  };
+}, [
+  city,
+  selectedAreas,
+  selectedSkills,
+  cnicFront,
+  cnicBack,
+  expCert,
+  profilePhoto,
+  initialProfile,
+]);
+
+useEffect(() => {
+  const handleLinkClick = (event) => {
+    // Only handle normal left-clicks.
+    if (
+      event.button !== 0 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+
+    const link = event.target.closest("a[href]");
+
+    if (!link || link.target === "_blank" || link.hasAttribute("download")) {
+      return;
+    }
+
+    const targetUrl = new URL(link.href, window.location.href);
+
+    // Ignore external links and links to the current page.
+    if (
+      targetUrl.origin !== window.location.origin ||
+      targetUrl.pathname === window.location.pathname
+    ) {
+      return;
+    }
+
+    if (hasUnsavedChanges()) {
+      const shouldLeave = window.confirm(
+        "You have unsaved changes. Are you sure you want to leave this page?",
+      );
+
+      if (!shouldLeave) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }
+  };
+
+  document.addEventListener("click", handleLinkClick, true);
+
+  return () => {
+    document.removeEventListener("click", handleLinkClick, true);
+  };
+}, [
+  city,
+  selectedAreas,
+  selectedSkills,
+  cnicFront,
+  cnicBack,
+  expCert,
+  profilePhoto,
+  initialProfile,
+]);
   const currentAreas =
     city === "Islamabad" ? ISLAMABAD_AREAS : RAWALPINDI_AREAS;
 
@@ -172,33 +264,31 @@ export default function ProviderOnboardingPage() {
     );
   };
   const renderSavedDocumentPreview = (documentType) => {
-  const document = getDocumentStatus(documentType);
+    const document = getDocumentStatus(documentType);
 
-  if (!document?.previewUrl) return null;
+    if (!document?.previewUrl) return null;
 
-  const isPdf = document.format === "pdf";
+    const isPdf = document.format === "pdf";
 
-  return (
-    <div className="mt-3">
-      {isPdf ? (
-        <iframe
-          src={document.previewUrl}
-          title={`${documentType} saved preview`}
-          className="h-64 w-full rounded-lg border border-line"
-        />
-      ) : (
-        <img
-          src={document.previewUrl}
-          alt={`${documentType} saved preview`}
-          className="h-40 w-auto rounded-lg border border-line object-contain"
-        />
-      )}
-      <p className="mt-2 text-xs text-muted">
-        Previously saved document
-      </p>
-    </div>
-  );
-};
+    return (
+      <div className="mt-3">
+        {isPdf ? (
+          <iframe
+            src={document.previewUrl}
+            title={`${documentType} saved preview`}
+            className="h-64 w-full rounded-lg border border-line"
+          />
+        ) : (
+          <img
+            src={document.previewUrl}
+            alt={`${documentType} saved preview`}
+            className="h-40 w-auto rounded-lg border border-line object-contain"
+          />
+        )}
+        <p className="mt-2 text-xs text-muted">Previously saved document</p>
+      </div>
+    );
+  };
 
   const toggleArea = (area) => {
     setSelectedAreas((prev) =>
@@ -216,6 +306,24 @@ export default function ProviderOnboardingPage() {
     setCity(newCity);
     setSelectedAreas([]);
   };
+
+  const hasProfileChanges = () => {
+    if (!initialProfile) return false;
+
+    return (
+      city !== initialProfile.city ||
+      JSON.stringify(selectedAreas) !== JSON.stringify(initialProfile.areas) ||
+      JSON.stringify(selectedSkills) !== JSON.stringify(initialProfile.skills)
+    );
+  };
+
+  const hasDocumentChanges = () => {
+  return Boolean(cnicFront || cnicBack || expCert || profilePhoto);
+};
+
+const hasUnsavedChanges = () => {
+  return hasProfileChanges() || hasDocumentChanges();
+};
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -580,7 +688,7 @@ export default function ProviderOnboardingPage() {
               </>
             )}
             {!expCert &&
-  renderSavedDocumentPreview("POLICE_VERIFICATION_CERTIFICATE")}
+              renderSavedDocumentPreview("POLICE_VERIFICATION_CERTIFICATE")}
             <input
               type="file"
               accept="image/jpeg,image/png,application/pdf"
