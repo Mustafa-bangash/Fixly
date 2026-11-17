@@ -1,0 +1,368 @@
+# Provider job feed and category-based discovery
+
+## Overview and implementation status
+
+Providers will browse existing customer repair requests and review their general
+locations before deciding whether to bid in a future feature. There is no separate
+job store for discovery. Subfeature 1 (backend feed retrieval) is implemented on
+2026-11-17 (Asia/Karachi), pending user review. Details and frontend are planned.
+
+## Approved business rules
+
+- Match the authenticated provider's saved `ProviderSkill.categoryId` values to
+  `RepairRequest.categoryId`. Include PENDING and APPROVED skills; exclude REJECTED.
+- No eligible skills means an empty feed, never a fallback to all categories.
+- Professional profile verification, documents and interview approval do not gate
+  discovery. Existing authenticated-account/email verification rules still apply.
+- Only OPEN requests without a related assigned Job are eligible.
+- A deadline must be strictly later than the retrieval cutoff, or null for legacy
+  OPEN requests. A deadline equal to the cutoff is excluded. Reads change no status.
+- No city, service area, radius, distance or coordinate filter is applied.
+- Return the existing general `serviceArea`, including null when absent. Never
+  invent location information. Do not select exact address, coordinates, customer
+  contacts or customer relations.
+- Bidding, assignment and notifications are excluded.
+
+## Existing architecture and data flow
+
+Express routes call controllers, which pass authenticated identity and validated
+query inputs to a service. Prisma connects to PostgreSQL. Existing `requireAuth`
+validates the cookie or Bearer JWT against the current User and tokenVersion;
+`requireRole("PROVIDER")` rejects other roles.
+
+Customer posts a request -> existing RepairRequest table stores it -> provider
+opens feed -> backend authenticates provider -> reads eligible saved category IDs
+-> database filters requests by category and availability -> paginated JSON with
+general location. A future frontend will render these results. No geographical
+filtering step exists.
+
+`ProviderProfile.userId` references User. `ProviderSkill.providerId` references that
+profile and `categoryId` references ServiceCategory. RepairRequest has one category
+referencing the same ServiceCategory. Although onboarding submits category names,
+its existing backend resolves them to saved category IDs; feed matching uses only
+those IDs. `Job` represents assigned work and is not the feed source.
+
+Existing indexes include RepairRequest `[status, categoryId]` and
+`[status, biddingDeadline]`, plus the unique ProviderSkill provider/category pair.
+No schema, migration or index change was made. Real query performance has not been
+benchmarked; index changes require measured need and approval.
+
+## Files created or modified
+
+| Repository-relative path | Purpose | Change and reason |
+| --- | --- | --- |
+| `Backend/src/app.js` | Express application wiring | Mount provider router at `/api/provider` |
+| `Backend/src/routes/providerRequestRoutes.js` | Provider discovery routes | Add authenticated PROVIDER-only GET `/requests` |
+| `Backend/src/controllers/providerRequestController.js` | HTTP boundary | Pass session identity/query to service; map safe errors |
+| `Backend/src/services/providerRequestService.js` | Retrieval and eligibility | Validate paging; read skills; filter/count/page requests; select safe fields |
+| `Backend/test/providerRequestRead.test.js` | Automated HTTP/service coverage | Mock Prisma and exercise real router, auth, controller and service |
+| `Backend/docs/provider-job-feed.md` | Feature documentation | Record approved rules, implementation, evidence and remaining work |
+| `Backend/developer-notes/README.txt` | Existing documentation index | Link this feature's current implementation record |
+
+## Backend implementation
+
+### Functions
+
+- `listProviderRepairRequestsController`: obtains `req.user.id` and `req.query`,
+  returns the service result, maps AppError to its HTTP status, and returns a generic
+  500 for unexpected errors. Logs only an allowlisted Prisma error code.
+- `listProviderRepairRequests`: validates parameters and owns one RepeatableRead
+  transaction covering eligible skills, request count and page retrieval.
+- `positiveInteger`: applies existing strict positive-decimal pagination rules.
+- `providerRequestSelect`: explicit allowlist of discovery response fields.
+
+### Database query
+
+Inside one repeatable-read snapshot, read ProviderSkill with:
+
+```js
+where: {
+  providerId: userId, // from authenticated middleware
+  verificationStatus: { in: ["PENDING", "APPROVED"] }
+}
+select: { categoryId: true }
+```
+
+If no categories are found, return an empty page without querying RepairRequest.
+A missing provider profile also cannot supply skills and therefore has no feed.
+Otherwise, capture one server Date and use the same predicate for count and page:
+
+```js
+{
+  categoryId: { in: savedCategoryIds },
+  status: "OPEN",
+  job: { is: null },
+  OR: [
+    { biddingDeadline: null },
+    { biddingDeadline: { gt: cutoff } }
+  ]
+}
+```
+
+Sort by `createdAt DESC, id DESC`, with Prisma `skip` and `take`. Filtering occurs
+before pagination in the database; the application never fetches the whole request
+collection to filter it. There are no profile-approval or location lookups, no media
+or customer relation loads, no status writes, and no external service calls.
+Separate page requests can shift as requests or skills change; each response is
+internally consistent. The cutoff describes retrieval, not a guarantee that the
+request stays available after the response arrives.
+
+### API contract
+
+`GET /api/provider/requests?page=1&limit=20`
+
+Only `page` and `limit` are allowed. Defaults are 1 and 20; maximums are 1000000 and
+100. Values must be single positive decimal integer strings without whitespace,
+leading zeroes, exponents or fractions. Unknown and repeated parameters are 400.
+This includes attempted category/provider/status/location overrides.
+
+Success (200) is `{requests, pagination: {page, limit, total, totalPages}}`.
+Each request contains exactly:
+
+- `id`, `categoryId`, `description`
+- `isComplexJob`, `isEmergency`, `emergencyType`, `status`
+- `serviceArea`, `createdAt`, `submittedAt`
+- `biddingDurationMinutes`, `biddingDeadline`
+- `category: {id, name, description}`
+
+Dates serialize as ISO strings. Nullable fields remain null. There is no title
+field in the source model. No media, bid counts or customer information is returned
+in this subfeature. Empty results preserve page/limit with total/totalPages zero.
+An out-of-range page is empty but retains real totals and requested page.
+
+Example empty response:
+
+```json
+{
+  "requests": [],
+  "pagination": {"page": 1, "limit": 20, "total": 0, "totalPages": 0}
+}
+```
+
+Error responses use `{message}`. Invalid parameters: 400. Missing/invalid/expired,
+stale or unverified-account session: 401. Wrong role: 403. Deleted authenticated
+account: existing middleware returns 404. Unexpected failures: 500 with generic
+message `Something went wrong. Please try again.` Authentication infrastructure
+failures retain the existing middleware's generic error contract.
+
+## Security and privacy
+
+No caller-supplied identity or category controls eligibility. Both cookie and
+Bearer sessions use the same server-derived identity. The projection excludes
+`customerId`, customer relations, `detailedAddress`, latitude/longitude, raw Job,
+skill verification documents and internal fields. This follows the existing privacy
+page's rule that exact address/contact is disclosed only to a hired provider.
+Descriptions remain customer-entered content and can contain information the
+customer typed; structured-field omission is not content redaction.
+
+## Subfeature 1 development history
+
+Date: 2026-11-17. Goal: secure backend feed retrieval using existing requests.
+
+1. Verified branch `feature/provider-job-feed`, clean working tree and base commit
+   `73866fd` (`feature/provider-changes-saved`). Re-read relevant notes, schema,
+   request routes/services, auth middleware and test conventions. No repository
+   AGENTS.md found; supplied session instructions apply.
+2. Added dedicated provider router/controller/service, preserving customer APIs.
+3. Implemented approved skill-status, availability and general-location rules.
+4. Added isolated tests and ran targeted plus full backend checks.
+5. Recorded results and limitations here; linked the existing developer-note index.
+
+Problems and solutions:
+
+- An initial test-file command used a redundant Backend prefix from the Backend
+  working directory. It created no file; the path was corrected.
+- Sandboxed HTTP tests could not bind localhost (`listen EPERM`). Requested approval
+  and reran outside the sandbox. Test setup now rejects server errors explicitly.
+- First permitted feature run: 12 passed, one assertion failed because its expected
+  category key array was unsorted. Corrected the assertion; subsequent runs pass.
+- Full regression run found six failures in existing profile tests. Those tests
+  import profileRoutes, not the new feed router or app.js. Their mocks replace
+  top-level Prisma user methods but omit `$transaction`, while the unchanged
+  profile service now uses transaction-client methods. Consequently these tests
+  are not fully isolated from configured PostgreSQL and return 404 instead of the
+  expected 200/409. No unrelated tests/service changes were made. The broad command
+  was selected from existing testing notes, whose isolation claim is stale for
+  these profile cases. No further profile runs were attempted.
+
+Completion: Subfeature 1 implemented and targeted tests passing; awaiting review.
+Commit reference: none; no commit/push/merge performed.
+
+## Testing and actual results
+
+Commands run from Backend unless stated otherwise:
+
+| Command | Actual result |
+| --- | --- |
+| `node --import tsx --test --test-reporter=spec test/providerRequestRead.test.js` (sandbox) | Failed to bind localhost; no successful test cases |
+| `node --import tsx test/providerRequestRead.test.js` (sandbox diagnostic) | Confirmed EPERM; 13 cancelled |
+| Same feature test command after permission | Initially 12 passed, 1 assertion-order failure; corrected |
+| `node --import tsx --test --test-reporter=spec test/*.test.js` after permission | 194 cases: 188 passed, 6 profile failures, 0 skipped/cancelled; all 13 new cases passed |
+| `node --import tsx --test --test-reporter=spec test/providerRequestRead.test.js test/repairRequestRead.test.js test/repairRequest.test.js` | 32 passed, 0 failed/skipped/cancelled |
+| Root: `node --check` for app, new route/controller/service and test file | All five syntax checks passed |
+| Root: `git diff --check` | Passed |
+
+The 13 new cases cover pending/approved single and multiple categories, foreign
+provider skills, rejected skills, no categories, different cities/areas and missing
+location, all excluded statuses, assigned jobs, future/past/null/equal deadlines,
+read-only behavior, strict response keys/privacy, pagination/order/empty/out-of-range,
+invalid/repeated/override parameters, missing/wrong-role/expired/stale/unverified/
+deleted identity, cookie auth, missing service identity, and safe skill/count/page
+failure handling. Predicate assertions ensure the mocks cannot hide a missing
+category/status/job/deadline restriction.
+
+The new and targeted request suites mock all Prisma operations they use and make
+no database, mail or cloud requests. The full suite's profile transaction-mocking
+gap above means that claim cannot be made for the broad run. No intentional live
+integration test, schema migration, seed or production operation was performed.
+Live PostgreSQL query execution/performance, transaction concurrency and browser
+integration are not verified by these mocks. Frontend tests/build were not run
+because this subfeature changes no frontend files.
+
+## Frontend and remaining subfeatures
+
+No frontend/API client or details endpoint was implemented. Existing provider
+pages still use their current prototype data.
+
+1. Subfeature 2: provider details endpoint with the same category/availability and
+   privacy rules, plus direct-ID authorization tests.
+2. Subfeature 3: real paginated provider feed and loading/empty/error/session states.
+3. Subfeature 4: real discovery details/media, navigation and integration checks.
+
+Bidding/submission/acceptance, assignment, job progress, bid management,
+notifications, professional review administration and geographical restrictions
+are outside this feature. Media presentation remains for the later approved stages.
+
+## Git history
+
+Actual branch: `feature/provider-job-feed`. Starting HEAD: `73866fd`.
+Working tree was clean before implementation. All changes remain uncommitted.
+No subfeature commit hash/message exists and no push has been made.
+Suggested commit message: `feat(provider): add category-scoped available request feed`.
+
+## Profile regression investigation before Subfeature 1 commit
+
+Investigated 2026-11-17 at the user's request. Conclusion: the six profile failures
+are pre-existing test-mock incompatibilities, unrelated to the provider feed.
+No profile service, repository test, feed implementation or Git reference changed
+in this investigation. Only this documentation was updated in the repository.
+
+### Exact failures
+
+All failures are `AssertionError [ERR_ASSERTION]: Expected values to be strictly
+equal`. The earlier full-suite run used configured persistence and returned 404.
+The controlled comparison disabled database access and returned 500 instead:
+
+| Test in `Backend/test/profile.test.js` | Line | Expected | Earlier full-suite actual | Controlled main and feature actual |
+| --- | --- | --- | --- | --- |
+| name/phone partial updates trim and preserve other fields | 66 | 200 | 404 | 500 |
+| duplicate phone is 409 | 68 | 409 | 404 | 500 |
+| customer address, coordinates, clearing and partial updates | 69 | 200 | 404 | 500 |
+| provider bio/radius and clearing | 71 | 200 | 404 | 500 |
+| customer coordinate boundaries and zero are accepted without clearing the address | 263 | 200 | 404 | 500 |
+| mixed invalid updates do not persist valid shared fields | 273 | 409 | 404 | 500 |
+
+Thus the original assertion messages were `404 !== 200` (four tests) and
+`404 !== 409` (two tests). Controlled comparison messages were `500 !== 200` and
+`500 !== 409`, respectively. Both versions fail at the same six assertions.
+The controlled response body was the controller's generic failure contract,
+`{message: "Unable to update profile"}`; logs show Prisma `P1001` because the
+transaction attempts to connect to the deliberately unavailable database target.
+The earlier 404 is consistent with the service's P2025-to-404 mapping; the previous
+run did not retain raw per-transaction diagnostics proving its underlying DB code.
+
+### Isolated unchanged-main comparison
+
+`git rev-parse HEAD main origin/main` returned
+`73866fdf6b9550957413b2dbf870cdaffc153b2b` for all three. This refers to local main
+and cached origin/main; no fetch or claim of fresh remote verification was made.
+The active branch remained `feature/provider-job-feed` throughout.
+
+Commands and setup:
+
+1. `git status --short`, `git branch --show-current`, and
+   `git rev-parse HEAD main origin/main` established branch and preserved changes.
+2. `git diff main -- Backend/src/services/profileService.js Backend/test/profile.test.js Backend/src/routes/profileRoutes.js Backend/src/controllers/profileController.js`
+   returned no differences.
+3. A temporary Python script extracted the bytes from `git archive main Backend`
+   into `/tmp/fixly-profile-main-6ceof5yv`. Only installed node_modules and ignored
+   generated Prisma client files were symlinked from the existing installation.
+   No working-tree checkout, worktree registration, stash or branch switch occurred.
+4. SHA-256 comparison confirmed identical main/current bytes for profile service,
+   test, routes, controller and authMiddleware. Main snapshot contains no feed code.
+5. Ran the command below from the temporary main Backend and current feature
+   Backend, using the same installed dependencies and runtime:
+
+```sh
+DATABASE_URL=postgresql://isolated:isolated@127.0.0.1:1/isolated \
+  node --import tsx --test --test-reporter=spec test/profile.test.js
+```
+
+The URL is a synthetic disabled target, not a credential or configured database.
+This prevents unmocked transactions from touching the actual database. The initial
+sandbox runs could not bind the HTTP server; permitted reruns used ephemeral
+localhost ports. `/tmp/fixly-profile-investigate.py` ran each subprocess and saved
+its output without printing configured secrets.
+
+| Comparison run | Exit | Actual result | Local evidence log |
+| --- | --- | --- | --- |
+| Unchanged main, unchanged test | 1 | 31 tests: 25 passed, same 6 failed | `/tmp/fixly-profile-main-original.log` |
+| Current feature, unchanged test | 1 | 31 tests: 25 passed, same 6 failed | `/tmp/fixly-profile-feature-original.log` |
+
+### Root cause and controlled mock experiment
+
+The existing test setup at lines 40-53 replaces top-level
+`prisma.user.findUnique` and `prisma.user.update`. It does not replace
+`prisma.$transaction`. The profile service now calls `tx.user.update` followed by
+`tx.user.findUnique` inside an interactive transaction (lines 312-365). Real
+transaction clients do not use those top-level mock methods. Consequently fixture
+users with IDs CUSTOMER/PROVIDER are not the records seen by the transaction.
+
+A second mock gap exists: the test's `pick(u, select)` at line 26 requires `select`,
+but the service's intermediate `tx.user.update` correctly omits it. Prisma permits
+this and returns the record by default; the test stub throws
+`TypeError: Cannot convert undefined or null to object` instead.
+
+To test causality without editing any tracked source, a temporary preload module
+`/tmp/fixly-profile-transaction-mock.mjs` supplied transaction user delegates that
+forward to the test's existing top-level mocks. The first experiment only forwarded
+the transaction: 27 passed, 4 failed with the select TypeError. The final runtime
+adapter also supplied `{id: true}` to the old update stub when select was omitted;
+the service ignores this intermediate update result and separately selects the
+final profile. No production service logic was replaced. The temporary harness
+supports only the methods needed by these existing tests, not full transactions.
+
+Final command, run from the unchanged temporary main Backend:
+
+```sh
+DATABASE_URL=postgresql://isolated:isolated@127.0.0.1:1/isolated \
+FIXLY_PROFILE_PRISMA_MODULE=file:///tmp/fixly-profile-main-6ceof5yv/Backend/src/config/prisma.js \
+node --import tsx --import /tmp/fixly-profile-transaction-mock.mjs \
+  --test --test-reporter=spec test/profile.test.js
+```
+
+Actual result: exit 0; **31 passed, 0 failed/skipped/cancelled**. The adapter recorded
+12 transaction callbacks and 12 no-select updates. Evidence:
+`/tmp/fixly-profile-main-runtime-mock-v2.log`. The earlier partial experiment is in
+`/tmp/fixly-profile-main-runtime-mock.log`. These are temporary local diagnostics,
+not committed tests or a repository fix.
+
+History inspection (`git log -5 --oneline -- Backend/src/services/profileService.js Backend/test/profile.test.js`
+and `git show f2d04a4 -- Backend/src/services/profileService.js`) shows the transaction
+was introduced in `f2d04a4` (`feature/persist provider profile data`); the profile test
+was last changed in `15dd7bf` (`feature/profile management`). Both precede the
+provider feed and are already in main.
+
+### Conclusion and limits
+
+The exact same six cases fail without any provider feed code, and updating only
+the runtime mock boundary makes every existing profile case pass. This establishes
+that these failures do not demonstrate a Provider Job Feed regression. The profile
+suite needs a separately approved test-maintenance change for transactions and
+optional select behavior. The repository remains unfixed intentionally, as asked.
+
+These experiments do not prove every live profile workflow or PostgreSQL
+transaction behavior is correct; transaction atomicity and real database integration
+were not tested. The configured database was not contacted during this
+investigation. No commit, push, merge, profile-service edit, unrelated-test edit,
+feed implementation change or Subfeature 2 work was performed.

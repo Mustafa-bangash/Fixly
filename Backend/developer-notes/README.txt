@@ -102,6 +102,8 @@ Frontend and existing Markdown notes remain historical pre-migration snapshots;
 current local status is authoritative here, database.txt and provider-registration.txt.
 
 RELATED EXISTING DOCUMENTS (PRESERVED)
+../docs/provider-job-feed.md - Subfeature 1 provider feed, approved eligibility,
+privacy, API contract and current test results (2026-11-17); details/UI pending.
 ../docs/pending-provider-registration.md - prior P2.3 API and migration handoff.
 ../docs/profile-management.md - profile contracts and historical manual review.
 ../docs/customer-request-read-api.md - detailed reads/history/offers contracts.

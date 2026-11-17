@@ -13,6 +13,7 @@ import { getAccessibleConversation } from "./services/conversationService.js";
 import { sendMessage } from "./services/messageService.js";
 import { AppError } from "./utils/apperror.js";
 import repairRequestRoutes from "./routes/repairRequestRoutes.js";
+import providerRequestRoutes from "./routes/providerRequestRoutes.js";
 import { runDraftCleanup } from "./services/draftCleanupService.js";
 
 const app = express();
@@ -27,6 +28,7 @@ app.use("/api/profile", profileRoutes);
 app.use("/api/technician", technicianRoutes);
 app.use("/api/conversations", conversationRoutes);
 app.use("/api/repair-requests", repairRequestRoutes);
+app.use("/api/provider", providerRequestRoutes);
 
 
 const PORT = process.env.PORT || 5000;
