@@ -247,10 +247,30 @@ with `Could not resolve host: github.com` inside the sandbox. The permission
 request to retry the same push outside the sandbox was rejected by the user.
 No successful remote update or remote hash verification is claimed.
 
-This Git-history update is committed separately from the implementation, as
-requested. It also remains local while push permission is unavailable. Its
-commit hash is reported in the final Git report rather than embedded in itself.
+The Git-history update was committed separately as
+`371794693f1e41083134299216079065a3109f52` with message
+`docs: record provider job feed commit and blocked push`.
+Both existing commits are valid local commits and must not be recreated.
 No merge into main or Subfeature 2 work was performed.
+
+### Updated Git workflow (supersedes the earlier push plan)
+
+- Continue all subfeatures on local `feature/provider-job-feed`.
+- After each subfeature is approved, create a local commit with the agreed naming
+  style. Do not push this feature branch or merge individual subfeatures into main.
+- Wait for approval before starting Subfeature 2.
+- After the entire feature is completed, tested, documented and approved, verify
+  the working tree is clean. Fetch remote references when network access is
+  available and compare local main with origin/main. Stop and request approval if
+  main has diverged or contains unexpected changes.
+- Merge the feature into local main only after explicit approval, then run
+  appropriate tests and verify the local merge.
+- Push local main to origin/main only after explicit approval.
+- Never force-push, reset or discard existing work.
+
+Current status: implementation commit `e9fbc740` and documentation commit
+`37179469` remain local. No further feature-branch push will be attempted. This
+workflow update remains an uncommitted documentation change pending approval.
 
 ## Profile regression investigation before Subfeature 1 commit
 
