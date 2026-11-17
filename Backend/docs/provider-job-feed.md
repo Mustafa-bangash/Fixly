@@ -185,8 +185,9 @@ Problems and solutions:
   was selected from existing testing notes, whose isolation claim is stale for
   these profile cases. No further profile runs were attempted.
 
-Completion: Subfeature 1 implemented and targeted tests passing; awaiting review.
-Commit reference: none; no commit/push/merge performed.
+Completion: Subfeature 1 implemented, targeted tests passing, and user-approved.
+Commit reference: `e9fbc740df26a04678bd2c681f5d44af8e1e1b9d`.
+Push remains blocked; see Git history below. No merge performed.
 
 ## Testing and actual results
 
@@ -236,9 +237,20 @@ are outside this feature. Media presentation remains for the later approved stag
 ## Git history
 
 Actual branch: `feature/provider-job-feed`. Starting HEAD: `73866fd`.
-Working tree was clean before implementation. All changes remain uncommitted.
-No subfeature commit hash/message exists and no push has been made.
-Suggested commit message: `feat(provider): add category-scoped available request feed`.
+Working tree was clean before implementation. User approved commit and push.
+Subfeature 1 commit: `e9fbc740df26a04678bd2c681f5d44af8e1e1b9d`.
+Exact commit message: `feature/provider-job-feed`.
+The commit includes only the seven files listed in the file table above.
+
+Push status: not pushed. `git push -u origin feature/provider-job-feed` failed
+with `Could not resolve host: github.com` inside the sandbox. The permission
+request to retry the same push outside the sandbox was rejected by the user.
+No successful remote update or remote hash verification is claimed.
+
+This Git-history update is committed separately from the implementation, as
+requested. It also remains local while push permission is unavailable. Its
+commit hash is reported in the final Git report rather than embedded in itself.
+No merge into main or Subfeature 2 work was performed.
 
 ## Profile regression investigation before Subfeature 1 commit
 
