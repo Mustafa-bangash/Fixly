@@ -1,5 +1,9 @@
 ﻿import { useEffect } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import {
+  Navigate,
+  createBrowserRouter,
+  RouterProvider,
+} from 'react-router-dom';
 import socket from './services/socket';
 import PublicLayout from './layouts/PublicLayout.jsx';
 
@@ -38,6 +42,88 @@ import { restoreSession } from './store/authSlice.js';
 import CustomerOnlyRoute from './components/common/CustomerOnlyRoute.jsx';
 import CreateRepairRequestPage from './pages/repair-requests/CreateRepairRequestPage.jsx';
 
+const router = createBrowserRouter([
+  {
+    element: <PublicLayout />,
+    children: [
+      // Public Pages
+      { path: ROUTES.home, element: <LandingPage /> },
+      { path: ROUTES.how, element: <HowItWorksPage /> },
+      { path: ROUTES.terms, element: <TermsAndConditionsPage /> },
+      { path: "/info/terms-and-conditions", element: <TermsAndConditionsPage /> },
+      { path: ROUTES.privacy, element: <PrivacyPolicyPage /> },
+      { path: "/info/privacy-policy", element: <PrivacyPolicyPage /> },
+
+      // Emergency guidance remains publicly accessible.
+      { path: ROUTES.emergency, element: <EmergencyPage /> },
+
+      // Customer Authentication Routes
+      {
+        path: ROUTES.signup,
+        element: <SignUpPage key="customer" role="customer" />,
+      },
+      {
+        path: ROUTES.login,
+        element: <SignInPage key="customer" role="customer" />,
+      },
+
+      // Provider Authentication Routes
+      {
+        path: ROUTES.providerSignup,
+        element: <SignUpPage key="provider" role="provider" />,
+      },
+      {
+        path: ROUTES.providerLogin,
+        element: <SignInPage key="provider" role="provider" />,
+      },
+      {
+        path: ROUTES.providerRegistrationRecovery,
+        element: <RecoverProviderRegistrationPage />,
+      },
+
+      // Shared Verification & Password Reset
+      { path: ROUTES.verifyEmail, element: <VerifyEmailPage /> },
+      { path: ROUTES.forgotPassword, element: <ForgotPasswordPage /> },
+      { path: ROUTES.resetPassword, element: <ResetPasswordPage /> },
+
+      // Customer Portal
+      {
+        element: <CustomerOnlyRoute />,
+        children: [
+          { path: ROUTES.dashboard, element: <CustomerDashboardPage /> },
+          { path: ROUTES.requests, element: <CustomerRequestsPage /> },
+          { path: ROUTES.messages, element: <CustomerMessagesPage /> },
+          { path: ROUTES.history, element: <CustomerHistoryPage /> },
+          { path: ROUTES.profile, element: <CustomerProfilePage /> },
+          {
+            path: ROUTES.createRepairRequest,
+            element: <CreateRepairRequestPage />,
+          },
+        ],
+      },
+
+      // Provider Portal
+      {
+        element: <ProviderOnlyRoute />,
+        children: [
+          { path: ROUTES.providerOnboarding, element: <ProviderOnboardingPage /> },
+          { path: ROUTES.providerDashboard, element: <ProviderDashboardPage /> },
+          { path: ROUTES.providerRequests, element: <ProviderRequestsPage /> },
+          { path: ROUTES.providerJobDetail, element: <ProviderJobDetailPage /> },
+          { path: ROUTES.providerEarnings, element: <ProviderEarningsPage /> },
+          { path: ROUTES.providerReviews, element: <ProviderReviewsPage /> },
+        ],
+      },
+    ],
+  },
+
+  // Fallback — remains outside PublicLayout
+  {
+    path: "*",
+    element: <Navigate to={ROUTES.home} replace />,
+  },
+]);
+
 export default function App() {
   const dispatch = useDispatch();
 
@@ -65,61 +151,6 @@ export default function App() {
   }, []);
 
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route element={<PublicLayout />}>
-          {/* Public Pages */}
-          <Route path={ROUTES.home} element={<LandingPage />} />
-          <Route path={ROUTES.how} element={<HowItWorksPage />} />
-          <Route path={ROUTES.terms} element={<TermsAndConditionsPage />} />
-          <Route path="/info/terms-and-conditions" element={<TermsAndConditionsPage />} />
-          <Route path={ROUTES.privacy} element={<PrivacyPolicyPage />} />
-          <Route path="/info/privacy-policy" element={<PrivacyPolicyPage />} />
-
-          {/* Emergency guidance remains publicly accessible. */}
-          <Route path={ROUTES.emergency} element={<EmergencyPage />} />
-
-          {/* Customer Authentication Routes */}
-          <Route path={ROUTES.signup} element={<SignUpPage key="customer" role="customer" />} />
-          <Route path={ROUTES.login} element={<SignInPage key="customer" role="customer" />} />
-
-          {/* Provider Authentication Routes */}
-          <Route path={ROUTES.providerSignup} element={<SignUpPage key="provider" role="provider" />} />
-          <Route path={ROUTES.providerLogin} element={<SignInPage key="provider" role="provider" />} />
-
-          <Route path={ROUTES.providerRegistrationRecovery} element={<RecoverProviderRegistrationPage />} />
-
-          {/* Shared Verification & Password Reset */}
-          <Route path={ROUTES.verifyEmail} element={<VerifyEmailPage />} />
-          <Route path={ROUTES.forgotPassword} element={<ForgotPasswordPage />} />
-          <Route path={ROUTES.resetPassword} element={<ResetPasswordPage />} />
-
-
-          <Route element={<CustomerOnlyRoute />}>
-            <Route path={ROUTES.dashboard} element={<CustomerDashboardPage />} />
-            <Route path={ROUTES.requests} element={<CustomerRequestsPage />} />
-            <Route path={ROUTES.messages} element={<CustomerMessagesPage />} />
-            <Route path={ROUTES.history} element={<CustomerHistoryPage />} />
-            <Route path={ROUTES.profile} element={<CustomerProfilePage />} />
-            <Route
-              path={ROUTES.createRepairRequest}
-              element={<CreateRepairRequestPage />}
-            />
-          </Route>
-
-          <Route element={<ProviderOnlyRoute />}>
-            <Route path={ROUTES.providerOnboarding} element={<ProviderOnboardingPage />} />
-            <Route path={ROUTES.providerDashboard} element={<ProviderDashboardPage />} />
-            <Route path={ROUTES.providerRequests} element={<ProviderRequestsPage />} />
-            <Route path={ROUTES.providerJobDetail} element={<ProviderJobDetailPage />} />
-            <Route path={ROUTES.providerEarnings} element={<ProviderEarningsPage />} />
-            <Route path={ROUTES.providerReviews} element={<ProviderReviewsPage />} />
-          </Route>
-
-          {/* Fallback */}
-          <Route path="*" element={<Navigate to={ROUTES.home} replace />} />
-        </Route>
-      </Routes>
-    </BrowserRouter>
+    <RouterProvider router={router} />
   );
 }

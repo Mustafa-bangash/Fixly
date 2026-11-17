@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Link } from "react-router-dom";
+import { Link, useBlocker } from "react-router-dom";
 import { ROUTES } from "../../utils/routes.js";
 import { getMyProfile, updateMyProfile } from "../../api/profileApi.js";
 import {
@@ -199,62 +199,7 @@ export default function ProviderOnboardingPage() {
   initialProfile,
 ]);
 
-useEffect(() => {
-  const handleLinkClick = (event) => {
-    // Only handle normal left-clicks.
-    if (
-      event.button !== 0 ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey ||
-      event.altKey
-    ) {
-      return;
-    }
 
-    const link = event.target.closest("a[href]");
-
-    if (!link || link.target === "_blank" || link.hasAttribute("download")) {
-      return;
-    }
-
-    const targetUrl = new URL(link.href, window.location.href);
-
-    // Ignore external links and links to the current page.
-    if (
-      targetUrl.origin !== window.location.origin ||
-      targetUrl.pathname === window.location.pathname
-    ) {
-      return;
-    }
-
-    if (hasUnsavedChanges()) {
-      const shouldLeave = window.confirm(
-        "You have unsaved changes. Are you sure you want to leave this page?",
-      );
-
-      if (!shouldLeave) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    }
-  };
-
-  document.addEventListener("click", handleLinkClick, true);
-
-  return () => {
-    document.removeEventListener("click", handleLinkClick, true);
-  };
-}, [
-  city,
-  selectedAreas,
-  selectedSkills,
-  cnicFront,
-  cnicBack,
-  expCert,
-  profilePhoto,
-  initialProfile,
-]);
   const currentAreas =
     city === "Islamabad" ? ISLAMABAD_AREAS : RAWALPINDI_AREAS;
 
@@ -324,6 +269,30 @@ useEffect(() => {
 const hasUnsavedChanges = () => {
   return hasProfileChanges() || hasDocumentChanges();
 };
+
+const blocker = useBlocker(
+  ({ currentLocation, nextLocation }) =>
+    hasUnsavedChanges() &&
+    (
+      currentLocation.pathname !== nextLocation.pathname ||
+      currentLocation.search !== nextLocation.search ||
+      currentLocation.hash !== nextLocation.hash
+    ),
+);
+
+useEffect(() => {
+  if (blocker.state !== "blocked") return;
+
+  const shouldLeave = window.confirm(
+    "You have unsaved changes. Are you sure you want to leave this page?",
+  );
+
+  if (shouldLeave) {
+    blocker.proceed();
+  } else {
+    blocker.reset();
+  }
+}, [blocker]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
