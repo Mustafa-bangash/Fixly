@@ -1,4 +1,4 @@
-import { listProviderRepairRequests } from "../services/providerRequestService.js";
+import { listProviderRepairRequests, getProviderRepairRequest } from "../services/providerRequestService.js";
 import { AppError } from "../utils/apperror.js";
 
 export async function listProviderRepairRequestsController(req, res) {
@@ -8,12 +8,26 @@ export async function listProviderRepairRequestsController(req, res) {
       query: req.query,
     }));
   } catch (error) {
-    if (error instanceof AppError) {
-      return res.status(error.status).json({ message: error.message });
-    }
-    console.error("Provider request controller error", {
-      code: /^P[0-9]{4}$/.test(error?.code) ? error.code : undefined,
-    });
-    return res.status(500).json({ message: "Something went wrong. Please try again." });
+    return handleError(res, error);
   }
+}
+
+export async function getProviderRepairRequestController(req, res) {
+  try {
+    return res.status(200).json(await getProviderRepairRequest({
+      userId: req.user.id, requestId: req.params.requestId, query: req.query,
+    }));
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+
+function handleError(res, error) {
+  if (error instanceof AppError) {
+    return res.status(error.status).json({ message: error.message });
+  }
+  console.error("Provider request controller error", {
+    code: /^P[0-9]{4}$/.test(error?.code) ? error.code : undefined,
+  });
+  return res.status(500).json({ message: "Something went wrong. Please try again." });
 }

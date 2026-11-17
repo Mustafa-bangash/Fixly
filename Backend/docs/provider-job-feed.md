@@ -4,8 +4,9 @@
 
 Providers will browse existing customer repair requests and review their general
 locations before deciding whether to bid in a future feature. There is no separate
-job store for discovery. Subfeature 1 (backend feed retrieval) is implemented on
-2026-11-17 (Asia/Karachi), pending user review. Details and frontend are planned.
+job store for discovery. Subfeature 1 (backend feed retrieval) is approved and
+merged into local main. Subfeature 2 (backend details/authorization) is implemented
+on 2026-11-17 (Asia/Karachi), pending review. Frontend work remains planned.
 
 ## Approved business rules
 
@@ -52,9 +53,9 @@ benchmarked; index changes require measured need and approval.
 | Repository-relative path | Purpose | Change and reason |
 | --- | --- | --- |
 | `Backend/src/app.js` | Express application wiring | Mount provider router at `/api/provider` |
-| `Backend/src/routes/providerRequestRoutes.js` | Provider discovery routes | Add authenticated PROVIDER-only GET `/requests` |
+| `Backend/src/routes/providerRequestRoutes.js` | Provider discovery routes | Authenticated PROVIDER-only feed and details GET routes |
 | `Backend/src/controllers/providerRequestController.js` | HTTP boundary | Pass session identity/query to service; map safe errors |
-| `Backend/src/services/providerRequestService.js` | Retrieval and eligibility | Validate paging; read skills; filter/count/page requests; select safe fields |
+| `Backend/src/services/providerRequestService.js` | Retrieval and eligibility | Shared category/availability rules; paginated feed and safe details/media |
 | `Backend/test/providerRequestRead.test.js` | Automated HTTP/service coverage | Mock Prisma and exercise real router, auth, controller and service |
 | `Backend/docs/provider-job-feed.md` | Feature documentation | Record approved rules, implementation, evidence and remaining work |
 | `Backend/developer-notes/README.txt` | Existing documentation index | Link this feature's current implementation record |
@@ -220,7 +221,7 @@ Live PostgreSQL query execution/performance, transaction concurrency and browser
 integration are not verified by these mocks. Frontend tests/build were not run
 because this subfeature changes no frontend files.
 
-## Frontend and remaining subfeatures
+## Frontend and remaining subfeatures (Subfeature 1 snapshot)
 
 No frontend/API client or details endpoint was implemented. Existing provider
 pages still use their current prototype data.
@@ -398,3 +399,186 @@ transaction behavior is correct; transaction atomicity and real database integra
 were not tested. The configured database was not contacted during this
 investigation. No commit, push, merge, profile-service edit, unrelated-test edit,
 feed implementation change or Subfeature 2 work was performed.
+
+## Subfeature 2 — Backend Job Details and Authorization
+
+### Objective and development status
+
+Implemented on 2026-11-17 (Asia/Karachi), pending review. Authenticated providers
+can read permitted details and available media for an eligible RepairRequest.
+No assigned Job is used as the discovery source. Frontend integration is pending.
+This section is the current status; earlier Subfeature 1 sections retain their
+historical scope and results.
+
+Before implementation the user switched to `feature/provider-job-feed`; read-only
+Git checks confirmed that branch and a clean working tree at `8dead123`. That
+commit and the two earlier approved commits had been fast-forwarded into local
+main in the preceding approved step. No Git writes were performed for Subfeature 2.
+The current instruction is that the user handles all Git operations manually.
+
+Reviewed the complete feature document, existing architecture/security/request/media
+notes, Prisma models, customer detail projection, media upload stages and provider
+feed tests. No applicable repository AGENTS.md was found; supplied instructions
+remain applicable.
+
+### Files changed
+
+| Repository-relative path | Purpose | Changes and reason |
+| --- | --- | --- |
+| `Backend/src/services/providerRequestService.js` | Discovery data access and authorization | Extract shared category lookup and eligibility predicate; add safe details with media in one snapshot |
+| `Backend/src/controllers/providerRequestController.js` | HTTP/error boundary | Add details controller and share existing sanitized error mapping with feed |
+| `Backend/src/routes/providerRequestRoutes.js` | Protected routes | Add PROVIDER-only GET `/requests/:requestId` |
+| `Backend/test/providerRequestRead.test.js` | Feed/details regressions | Extend Prisma mocks for scoped detail/media projections; retain 13 feed cases and add 9 details cases |
+| `Backend/docs/provider-job-feed.md` | Feature record | Add Subfeature 2 architecture, API, privacy/media rules, test results and remaining work |
+
+No new files, dependencies, schema changes, indexes, frontend changes or unrelated
+profile service/test changes were introduced.
+
+### Important functions and data flow
+
+- `eligibleCategoryIds(tx, userId)` reads only saved category IDs from the current
+  provider's PENDING/APPROVED skills. It is used by both feed and details.
+- `providerRequestEligibility(categoryIds, cutoff)` builds the common database
+  predicate: matching category, OPEN status, no Job, and future or null deadline.
+- `getProviderRepairRequest` validates identity, UUID and query; runs category
+  lookup and scoped request/media retrieval in one RepeatableRead transaction;
+  returns `{request}` or the generic not-found error.
+- `providerRequestSelect` remains the explicit safe allowlist shared with the feed.
+  Details extend it with an explicit nested media projection.
+- `getProviderRepairRequestController` passes only session identity, route ID and
+  query to the service. Both controllers use `handleError`, preserving the feed's
+  previous error bodies and sanitized logging.
+
+The existing customer UUID convention is hexadecimal 8-4-4-4-12 structure,
+case-insensitive. Validation occurs before any category/request read. All query
+parameters are rejected for details; no client identity, category, status, location
+or media selector can alter authorization.
+
+Within the transaction, no eligible categories immediately gives 404 without a
+request read. Otherwise `findFirst` includes both the requested ID and the shared
+eligibility predicate. There is no unrestricted request lookup followed by an
+application-side authorization check. The shared predicate leaves feed pagination,
+ordering and response fields unchanged. No GET writes statuses or creates Jobs.
+
+Feed/details apply identical rules at their own retrieval time; a deadline passing,
+assignment or category change between separate calls can legitimately make a
+previously listed request unavailable. Snapshot consistency does not promise
+permanent access or lock a request for future bidding.
+
+### API and responses
+
+`GET /api/provider/requests/:requestId`
+
+Requires the existing cookie or Bearer authentication and PROVIDER role. Professional
+profile, document and interview approval are not required. Success: HTTP 200,
+`{request: {...}}`. Fields are the feed fields documented above, plus `media`:
+
+```text
+request: {
+  id, categoryId, description, isComplexJob, isEmergency, emergencyType,
+  status, serviceArea, createdAt, submittedAt,
+  biddingDurationMinutes, biddingDeadline,
+  category: {id, name, description},
+  media: [{id, mediaType, fileUrl, stage, createdAt}]
+}
+```
+
+This is a field map, not a literal JSON example. Dates serialize as ISO strings;
+nullable values stay null and no media is `[]`. No location is synthesized.
+
+| Condition | Status and response |
+| --- | --- |
+| Malformed request UUID | 400 `{message: "Invalid repair request ID"}` |
+| Any query parameters | 400 `{message: "Unsupported request query parameter"}` |
+| Missing, category-ineligible, rejected-only/no categories, assigned or otherwise unavailable request | 404 `{message: "Repair request not found"}` |
+| Missing/invalid/expired/stale session or unverified account | Existing middleware 401 |
+| Authenticated non-provider | Existing middleware 403 |
+| Deleted authenticated account | Existing middleware 404 `User not found` |
+| Unexpected skill/request read failure | 500 `{message: "Something went wrong. Please try again."}` |
+
+The required generic 404 hides whether a restricted request exists. Authentication
+errors retain the existing middleware contract rather than exposing request data.
+
+### Location, privacy and media
+
+Only stored `serviceArea` is selected; null is preserved. No geographical filter,
+profile-city lookup, distance query or maps service is present. Exact address,
+latitude/longitude, customer identity/contact/profile, skills/documents, raw Job
+and storage administration data are not selected.
+
+Media is loaded only through the authorized RepairRequest's nested relation,
+ordered by `createdAt ASC, id ASC`. It must have `cleanupStatus: NOT_REQUIRED`.
+PENDING/FAILED cleanup records are excluded; deleted rows cannot be returned.
+The model has no separate deleted/failed-upload flag to invent or query.
+
+Existing customer detail reads select available media across BEFORE and AFTER
+stages. Provider details follow that convention and retain the actual stage; normal
+customer request upload persists BEFORE media. Only `id`, `mediaType`, `fileUrl`,
+`stage` and `createdAt` are returned. No raw `publicId`, request ownership, cleanup
+attempts/errors, credential or signed verification-document URL is exposed.
+
+Repair media uses existing public Cloudinary `fileUrl` values, so no signing,
+download proxy or new access service is needed. Retrieval does not contact
+Cloudinary or verify remote asset existence. This database authorization does not
+revoke a public media URL already known to someone. Descriptions and photos/videos
+are customer content and can themselves contain sensitive details; structured
+field privacy is not automatic content redaction.
+
+### Development and testing record
+
+1. Extracted feed category/availability logic without changing its semantics.
+2. Added UUID-scoped details route/controller/service with explicit safe projection.
+3. Reused existing available-media filtering, stages and deterministic ordering.
+4. Expanded the existing isolated HTTP tests using real middleware/controllers and
+   mocked persistence, including predicate/projection assertions.
+5. Updated this document; no user-managed Git operation was executed.
+
+Initial test invocations: one used a test-relative path from the repository root
+and failed with file-not-found; corrected the working directory. The sandboxed
+provider suite then failed before cases could run because localhost server binding
+is restricted. Requested permission and ran the actual isolated HTTP suites with
+localhost access. These were environment/command issues, not application failures.
+
+Commands run from Backend:
+
+| Command | Actual result |
+| --- | --- |
+| `node --import tsx --test --test-reporter=spec test/providerRequestRead.test.js` (sandbox) | File-level failure before HTTP cases; rerun with localhost permission |
+| `node --import tsx --test --test-reporter=spec test/providerRequestRead.test.js test/repairRequestRead.test.js test/repairRequest.test.js test/customerOffers.test.js test/completedHistory.test.js` | Exit 0: 98 passed, 0 failed/skipped/cancelled |
+| `node --import tsx --test --test-reporter=spec test/providerAuth.test.js test/passwordRecovery.test.js test/seedCategories.test.js` | Exit 0: 74 passed, 0 failed/skipped/cancelled |
+| Root: `node --check` on modified service, controller, router and test file | All four passed |
+| Root: `git diff --check` | Passed |
+
+Total: **172 passed, zero failed in the permitted runs**, across all backend
+`.test.js` suites except the existing profile suite. Provider suite contains 22
+passing cases: 13 feed regressions and 9 new details cases. The nine new cases cover
+pending/approved/multiple skills and cookie auth; manual-ID/rejected/no-skill/foreign
+provider access; every unavailable status and assignment; future/past/null/equal
+cutoffs; missing IDs; cross-city/null location; invalid UUID/query overrides;
+auth/role/session boundaries; safe fields and associated photo/video visibility,
+stages, ordering and cleanup exclusions; and sanitized DB errors/missing identity.
+Fixture comparisons confirm no request/media mutation.
+
+The known profile suite was intentionally not rerun: six cases already fail on
+unchanged main because of the documented transaction/select mock gaps. It was not
+modified or counted as a new passing/failing run. `emailTest.js` is a live-email
+utility and was not executed. No database, mail or Cloudinary call, seed, migration
+or dependency installation was performed by these isolated regression runs.
+
+### Known limitations and future integration
+
+No native PostgreSQL integration, concurrency/performance test or actual cloud URL
+availability check was performed. Mocked tests validate predicates, response
+allowlists and HTTP authorization but cannot prove database query plans or public
+media delivery. No frontend tests/build are needed for this backend-only change.
+
+Subfeature 3 must use the real feed with pagination and loading/empty/error/session
+states. Subfeature 4 must use this details endpoint with RepairRequest UUIDs,
+handle 400/401/403/404 safely, display null location honestly and render supported
+media/stages without inventing customer identity, exact location or bidding actions.
+No frontend, bidding, acceptance, assignment, notifications or professional review
+was implemented here. No Subfeature 3 work started.
+
+Git status for this subfeature: five modified files, all unstaged/uncommitted on
+`feature/provider-job-feed`; no branch switch, stage, commit, merge or push by the
+agent. Suggested commit message for user review: `feature/provider-job-feed`.

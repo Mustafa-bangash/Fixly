@@ -30,6 +30,24 @@ function positiveInteger(value, fallback, maximum, name) {
   return number;
 }
 
+async function eligibleCategoryIds(tx, userId) {
+  const skills = await tx.providerSkill.findMany({
+    where: { providerId: userId, verificationStatus: { in: ["PENDING", "APPROVED"] } },
+    select: { categoryId: true },
+  });
+  return skills.map(skill => skill.categoryId);
+}
+
+// Shared by feed and details so direct-ID access cannot bypass discovery rules.
+function providerRequestEligibility(categoryIds, cutoff = new Date()) {
+  return {
+    categoryId: { in: categoryIds },
+    status: "OPEN",
+    job: { is: null },
+    OR: [{ biddingDeadline: null }, { biddingDeadline: { gt: cutoff } }],
+  };
+}
+
 export async function listProviderRepairRequests({ userId, query = {} }) {
   if (!userId) throw new AppError("Authentication required", 401);
   if (Object.keys(query).some(key => !["page", "limit"].includes(key))) {
@@ -39,22 +57,13 @@ export async function listProviderRepairRequests({ userId, query = {} }) {
   const limit = positiveInteger(query.limit, 20, 100, "limit");
 
   return prisma.$transaction(async tx => {
-    const skills = await tx.providerSkill.findMany({
-      where: { providerId: userId, verificationStatus: { in: ["PENDING", "APPROVED"] } },
-      select: { categoryId: true },
-    });
-    if (!skills.length) {
+    const categoryIds = await eligibleCategoryIds(tx, userId);
+    if (!categoryIds.length) {
       return { requests: [], pagination: { page, limit, total: 0, totalPages: 0 } };
     }
 
     // One cutoff for count and page; reading never changes persisted statuses.
-    const now = new Date();
-    const where = {
-      categoryId: { in: skills.map(skill => skill.categoryId) },
-      status: "OPEN",
-      job: { is: null },
-      OR: [{ biddingDeadline: null }, { biddingDeadline: { gt: now } }],
-    };
+    const where = providerRequestEligibility(categoryIds);
     const total = await tx.repairRequest.count({ where });
     const requests = await tx.repairRequest.findMany({
       where,
@@ -64,5 +73,33 @@ export async function listProviderRepairRequests({ userId, query = {} }) {
       select: providerRequestSelect,
     });
     return { requests, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+  }, { isolationLevel: "RepeatableRead" });
+}
+
+export async function getProviderRepairRequest({ userId, requestId, query = {} }) {
+  if (!userId) throw new AppError("Authentication required", 401);
+  if (typeof requestId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId)) {
+    throw new AppError("Invalid repair request ID", 400);
+  }
+  if (Object.keys(query).length) {
+    throw new AppError("Unsupported request query parameter", 400);
+  }
+  return prisma.$transaction(async tx => {
+    const categoryIds = await eligibleCategoryIds(tx, userId);
+    if (!categoryIds.length) throw new AppError("Repair request not found", 404);
+    const request = await tx.repairRequest.findFirst({
+      where: { id: requestId, ...providerRequestEligibility(categoryIds) },
+      select: {
+        ...providerRequestSelect,
+        media: {
+          where: { cleanupStatus: "NOT_REQUIRED" },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          select: { id: true, mediaType: true, fileUrl: true, stage: true, createdAt: true },
+        },
+      },
+    });
+    if (!request) throw new AppError("Repair request not found", 404);
+    return { request };
   }, { isolationLevel: "RepeatableRead" });
 }

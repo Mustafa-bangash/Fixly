@@ -5,11 +5,11 @@ import cookieParser from 'cookie-parser';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../src/config/prisma.js';
 import routes from '../src/routes/providerRequestRoutes.js';
-import { listProviderRepairRequests } from '../src/services/providerRequestService.js';
+import { listProviderRepairRequests, getProviderRepairRequest } from '../src/services/providerRequestService.js';
 import { AUTH_COOKIE_NAME } from '../src/utils/cookieOptions.js';
 
 const saved = { user: prisma.user.findUnique, skills: prisma.providerSkill.findMany,
-  count: prisma.repairRequest.count, many: prisma.repairRequest.findMany,
+  count: prisma.repairRequest.count, many: prisma.repairRequest.findMany, one: prisma.repairRequest.findFirst,
   tx: prisma.$transaction, secret: process.env.JWT_SECRET };
 let server, base, rows, skills, calls;
 const skill = (categoryId, verificationStatus = 'PENDING', providerId = 'provider') => ({ categoryId, verificationStatus, providerId });
@@ -23,15 +23,23 @@ const fixture = (id, categoryId = 'plumbing', extra = {}) => ({
   biddingDurationMinutes: null, biddingDeadline: null, ...extra,
 });
 function project(row, select) {
-  return Object.fromEntries(Object.entries(select).map(([key, spec]) =>
-    [key, spec === true ? row[key] : project(row[key], spec.select)]));
+  return Object.fromEntries(Object.entries(select).map(([key, spec]) => {
+    if (key === 'media') {
+      assert.deepEqual(spec.where, { cleanupStatus: 'NOT_REQUIRED' });
+      assert.deepEqual(spec.orderBy, [{ createdAt: 'asc' }, { id: 'asc' }]);
+      return [key, (row.media ?? []).filter(item => item.cleanupStatus === spec.where.cleanupStatus)
+        .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+        .map(item => project(item, spec.select))];
+    }
+    return [key, spec === true ? row[key] : project(row[key], spec.select)];
+  }));
 }
 function matches(row, where) {
-  assert.deepEqual(Object.keys(where).sort(), ['OR', 'categoryId', 'job', 'status']);
+  assert.deepEqual(Object.keys(where).sort(), ['OR', 'categoryId', ...(where.id ? ['id'] : []), 'job', 'status']);
   assert.equal(where.status, 'OPEN'); assert.deepEqual(where.job, { is: null });
   assert.deepEqual(where.OR[0], { biddingDeadline: null });
   assert.ok(where.OR[1].biddingDeadline.gt instanceof Date);
-  return where.categoryId.in.includes(row.categoryId) && row.status === 'OPEN' &&
+  return (!where.id || row.id === where.id) && where.categoryId.in.includes(row.categoryId) && row.status === 'OPEN' &&
     row.job === null && (row.biddingDeadline === null || row.biddingDeadline > where.OR[1].biddingDeadline.gt);
 }
 before(async () => {
@@ -56,6 +64,11 @@ before(async () => {
     return rows.filter(row => matches(row, where)).sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id))
       .slice(skip, skip + take).map(row => project(row, select));
   };
+  prisma.repairRequest.findFirst = async ({ where, select }) => {
+    calls.one++; calls.detailWhere = where;
+    const row = rows.find(row => matches(row, where));
+    return row ? project(row, select) : null;
+  };
   prisma.$transaction = async (callback, options) => {
     assert.deepEqual(options, { isolationLevel: 'RepeatableRead' }); return callback(prisma);
   };
@@ -71,10 +84,11 @@ after(async () => {
   if (server?.listening) await new Promise(resolve => server.close(resolve));
   prisma.user.findUnique = saved.user; prisma.providerSkill.findMany = saved.skills;
   prisma.repairRequest.count = saved.count; prisma.repairRequest.findMany = saved.many;
+  prisma.repairRequest.findFirst = saved.one;
   prisma.$transaction = saved.tx;
   if (saved.secret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = saved.secret;
 });
-beforeEach(() => { rows = []; skills = []; calls = { skills: 0, count: 0, many: 0 }; });
+beforeEach(() => { rows = []; skills = []; calls = { skills: 0, count: 0, many: 0, one: 0 }; });
 async function get(query = '', user = 'provider', options = {}) {
   const token = jwt.sign({ id: user, role: ['customer', 'admin'].includes(user) ? user.toUpperCase() : 'PROVIDER',
     tokenVersion: options.stale ? 1 : 0 }, process.env.JWT_SECRET, options.expired ? { expiresIn: -1 } : {});
@@ -174,6 +188,121 @@ test('skill/count/page failures return safe 500 and sanitized logs', async () =>
       const result = await get(); assert.equal(result.status, 500);
       assert.deepEqual(result.body, { message: 'Something went wrong. Please try again.' });
       assert.equal(JSON.stringify(logs).includes('PRIVATE'), false);
+    } finally { model[key] = original; console.error = log; }
+  }
+});
+
+const requestId = '00000000-0000-4000-8000-000000000001';
+const otherId = '00000000-0000-4000-8000-000000000002';
+const notFound = { status: 404, body: { message: 'Repair request not found' } };
+
+test('details accept pending and approved categories, multiple skills and cookie sessions', async () => {
+  rows = [fixture(requestId)];
+  for (const verification of ['PENDING', 'APPROVED']) {
+    skills = [skill('electrical'), skill('plumbing', verification)];
+    const result = await get(`/${requestId}`, 'provider', { cookie: true });
+    assert.equal(result.status, 200); assert.equal(result.body.request.id, requestId);
+    assert.equal(result.body.request.status, 'OPEN'); assert.deepEqual(result.body.request.media, []);
+    const { media, ...detail } = result.body.request;
+    assert.deepEqual(detail, (await get()).body.requests[0]);
+    assert.deepEqual(media, []);
+  }
+});
+test('manual IDs cannot access unregistered, rejected or another providers categories', async () => {
+  rows = [fixture(requestId)];
+  for (const registered of [[skill('electrical')], [skill('plumbing', 'REJECTED')],
+    [skill('plumbing', 'APPROVED', 'other')], []]) {
+    skills = registered;
+    assert.deepEqual(await get(`/${requestId}`), notFound);
+  }
+  assert.equal(calls.one, 1); // Only the unrelated-but-eligible skill set issues a scoped query.
+});
+test('all unavailable statuses, assigned jobs and elapsed deadlines have the same 404 as missing IDs', async () => {
+  skills = [skill('plumbing')];
+  assert.deepEqual(await get(`/${requestId}`), notFound);
+  for (const extra of [
+    ...['DRAFT', 'BIDDING_CLOSED', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'EXPIRED'].map(status => ({ status })),
+    { job: { id: 'assigned' } }, { biddingDeadline: new Date(0) },
+  ]) {
+    rows = [fixture(requestId, 'plumbing', extra)];
+    const original = structuredClone(rows);
+    assert.deepEqual(await get(`/${requestId}`), notFound);
+    assert.deepEqual((await get()).body.requests, []);
+    assert.deepEqual(rows, original);
+  }
+  rows = [fixture(otherId)]; assert.deepEqual(await get(`/${requestId}`), notFound);
+});
+test('future and legacy null deadlines, different cities and null general location allow details', async () => {
+  skills = [skill('plumbing')];
+  for (const biddingDeadline of [null, new Date('2099-01-01')]) {
+    for (const serviceArea of ['Karachi', 'Lahore', null]) {
+      rows = [fixture(requestId, 'plumbing', { serviceArea, biddingDeadline })];
+      const result = await get(`/${requestId}`);
+      assert.equal(result.status, 200); assert.equal(result.body.request.serviceArea, serviceArea);
+      assert.equal(result.body.request.biddingDeadline, biddingDeadline?.toISOString() ?? null);
+    }
+  }
+});
+test('details exclude a deadline exactly equal to their server cutoff', async () => {
+  skills = [skill('plumbing')]; rows = [fixture(requestId)];
+  const one = prisma.repairRequest.findFirst;
+  prisma.repairRequest.findFirst = args => {
+    rows[0].biddingDeadline = new Date(args.where.OR[1].biddingDeadline.gt); return one(args);
+  };
+  try { assert.deepEqual(await get(`/${requestId}`), notFound); }
+  finally { prisma.repairRequest.findFirst = one; }
+});
+test('details reject malformed UUIDs and all query overrides before category/database reads', async () => {
+  for (const id of ['invalid', '123', 'undefined', requestId + 'x']) {
+    assert.deepEqual(await get(`/${id}`), { status: 400, body: { message: 'Invalid repair request ID' } });
+  }
+  for (const query of ['providerId=other', 'categoryId=electrical', 'status=COMPLETED', 'city=Karachi',
+    'page=1', 'history=completed', 'categoryId=x&categoryId=y']) {
+    assert.deepEqual(await get(`/${requestId}?${query}`),
+      { status: 400, body: { message: 'Unsupported request query parameter' } });
+  }
+  assert.equal(calls.skills, 0); assert.equal(calls.one, 0);
+});
+test('details enforce missing/invalid/expired/stale/unverified/deleted sessions and role boundaries', async () => {
+  for (const [user, options, status] of [[null, {}, 401], ['customer', {}, 403], ['admin', {}, 403],
+    ['provider', { expired: true }, 401], ['provider', { stale: true }, 401], ['unverified', {}, 401], ['deleted', {}, 404]]) {
+    assert.equal((await get(`/${requestId}`, user, options)).status, status);
+  }
+  assert.equal((await fetch(`${base}/${requestId}`, { headers: { Authorization: 'Bearer invalid' } })).status, 401);
+  assert.equal(calls.skills, 0); assert.equal(calls.one, 0);
+});
+test('details select only safe fields and only available associated photos/videos in deterministic order', async () => {
+  skills = [skill('plumbing')];
+  const media = (id, mediaType = 'PHOTO', stage = 'BEFORE', cleanupStatus = 'NOT_REQUIRED', createdAt = new Date('2026-01-01')) =>
+    ({ id, mediaType, stage, cleanupStatus, createdAt, fileUrl: `https://res.cloudinary.com/test/${id}`,
+      publicId: 'PRIVATE', cleanupLastError: 'PRIVATE', requestId });
+  rows = [fixture(requestId, 'plumbing', { media: [media('b', 'VIDEO'), media('a'),
+    media('after', 'PHOTO', 'AFTER'), media('pending', 'PHOTO', 'BEFORE', 'PENDING'),
+    media('failed', 'PHOTO', 'BEFORE', 'FAILED'), media('old', 'PHOTO', 'BEFORE', 'NOT_REQUIRED', new Date('2025-01-01'))] }),
+    fixture(otherId, 'plumbing', { media: [media('foreign')] })];
+  const original = structuredClone(rows);
+  const result = await get(`/${requestId}`); assert.equal(result.status, 200);
+  const row = result.body.request;
+  assert.deepEqual(Object.keys(result.body), ['request']);
+  assert.deepEqual(Object.keys(row).sort(), ['id', 'categoryId', 'description', 'isComplexJob', 'isEmergency',
+    'emergencyType', 'status', 'serviceArea', 'createdAt', 'submittedAt', 'biddingDurationMinutes', 'biddingDeadline', 'category', 'media'].sort());
+  assert.deepEqual(row.media.map(item => item.id), ['old', 'a', 'after', 'b']);
+  for (const item of row.media) assert.deepEqual(Object.keys(item).sort(), ['id', 'mediaType', 'fileUrl', 'stage', 'createdAt'].sort());
+  assert.equal(row.media.at(-1).mediaType, 'VIDEO');
+  assert.equal(JSON.stringify(result).includes('PRIVATE'), false);
+  assert.deepEqual(rows, original);
+});
+test('details handle missing service identity and database failures safely', async () => {
+  await assert.rejects(getProviderRepairRequest({ requestId }), error => error.status === 401);
+  skills = [skill('plumbing')];
+  for (const [model, key] of [[prisma.providerSkill, 'findMany'], [prisma.repairRequest, 'findFirst']]) {
+    const original = model[key], log = console.error, logs = [];
+    model[key] = async () => { throw Object.assign(new Error('PRIVATE credentials'), { code: 'P1001' }); };
+    console.error = (...args) => logs.push(args);
+    try {
+      assert.deepEqual(await get(`/${requestId}`), { status: 500, body: { message: 'Something went wrong. Please try again.' } });
+      assert.equal(JSON.stringify(logs).includes('PRIVATE'), false);
+      assert.equal(logs[0][1].code, 'P1001');
     } finally { model[key] = original; console.error = log; }
   }
 });
