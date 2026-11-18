@@ -1,5 +1,6 @@
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
+import { eligibleCategoryIds, isRepairRequestId, providerRequestEligibility } from "./providerRequestEligibility.js";
 
 // Discovery is visible before hiring: never select exact location or customer data.
 const providerRequestSelect = {
@@ -28,24 +29,6 @@ function positiveInteger(value, fallback, maximum, name) {
     throw new AppError(`${name} must not exceed ${maximum}`, 400);
   }
   return number;
-}
-
-async function eligibleCategoryIds(tx, userId) {
-  const skills = await tx.providerSkill.findMany({
-    where: { providerId: userId, verificationStatus: { in: ["PENDING", "APPROVED"] } },
-    select: { categoryId: true },
-  });
-  return skills.map(skill => skill.categoryId);
-}
-
-// Shared by feed and details so direct-ID access cannot bypass discovery rules.
-function providerRequestEligibility(categoryIds, cutoff = new Date()) {
-  return {
-    categoryId: { in: categoryIds },
-    status: "OPEN",
-    job: { is: null },
-    OR: [{ biddingDeadline: null }, { biddingDeadline: { gt: cutoff } }],
-  };
 }
 
 export async function listProviderRepairRequests({ userId, query = {} }) {
@@ -78,8 +61,7 @@ export async function listProviderRepairRequests({ userId, query = {} }) {
 
 export async function getProviderRepairRequest({ userId, requestId, query = {} }) {
   if (!userId) throw new AppError("Authentication required", 401);
-  if (typeof requestId !== "string" ||
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId)) {
+  if (!isRepairRequestId(requestId)) {
     throw new AppError("Invalid repair request ID", 400);
   }
   if (Object.keys(query).length) {

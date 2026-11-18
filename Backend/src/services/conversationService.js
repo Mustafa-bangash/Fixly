@@ -1,5 +1,6 @@
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
+import { eligibleCategoryIds, isRepairRequestId, providerRequestEligibility } from "./providerRequestEligibility.js";
 
 /**
  * Create or retrieve a private conversation between a customer
@@ -11,165 +12,66 @@ export async function createOrGetConversation({
   userId,
   role,
 }) {
-  if (!requestId) {
-    throw new AppError("Repair request ID is required", 400);
-  }
-
   if (!userId || !role) {
     throw new AppError("Authentication required", 401);
   }
-
   if (!["CUSTOMER", "PROVIDER"].includes(role)) {
     throw new AppError("You are not allowed to access conversations", 403);
   }
-
-  const request = await prisma.repairRequest.findUnique({
-    where: { id: requestId },
-    select: {
-      id: true,
-      customerId: true,
-      status: true,
-      categoryId: true,
-      job: {
-        select: {
-          customerId: true,
-          providerId: true,
-        },
-      },
-    },
-  });
-
-  if (!request) {
-    throw new AppError("Repair request not found", 404);
+  if (!requestId) {
+    throw new AppError("Repair request ID is required", 400);
+  }
+  if (!isRepairRequestId(requestId)) {
+    throw new AppError("Invalid repair request ID", 400);
   }
 
-  let targetProviderId;
+  const isCustomer = role === "CUSTOMER";
+  if (isCustomer && (typeof providerId !== "string" || !providerId.trim())) {
+    throw new AppError("Provider ID is required", 400);
+  }
+  if (!isCustomer && providerId != null && providerId !== userId) {
+    throw new AppError("Providers can only open their own conversations", 403);
+  }
 
-  if (role === "CUSTOMER") {
-    if (request.customerId !== userId) {
-      throw new AppError(
-        "You can only access conversations for your own repair requests",
-        403,
-      );
+  const targetProviderId = isCustomer ? providerId : userId;
+  const where = { requestId_providerId: { requestId, providerId: targetProviderId } };
+
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await prisma.$transaction(async tx => {
+        const existing = await tx.conversation.findUnique({ where });
+        if (existing) {
+          const participantId = isCustomer ? existing.customerId : existing.providerId;
+          if (participantId !== userId) throw new AppError("Repair request not found", 404);
+          return existing;
+        }
+
+        // ProviderSkill has a foreign key to ProviderProfile.
+        const categoryIds = await eligibleCategoryIds(tx, targetProviderId);
+        if (!categoryIds.length) throw new AppError("Repair request not found", 404);
+
+        const request = await tx.repairRequest.findFirst({
+          where: {
+            id: requestId,
+            ...(isCustomer && { customerId: userId }),
+            ...providerRequestEligibility(categoryIds),
+          },
+          select: { customerId: true },
+        });
+        if (!request) throw new AppError("Repair request not found", 404);
+
+        return tx.conversation.upsert({
+          where,
+          create: { requestId, customerId: request.customerId, providerId: targetProviderId },
+          update: {},
+        });
+      }, { isolationLevel: "Serializable" });
+    } catch (error) {
+      // A competing insert may surface as a unique or serialization conflict.
+      // Retry with a fresh snapshot and recheck access before returning the winner.
+      if (attempt === 3 || !["P2002", "P2034"].includes(error?.code)) throw error;
     }
-
-    if (!providerId) {
-      throw new AppError("Provider ID is required", 400);
-    }
-
-    targetProviderId = providerId;
-  } else {
-    targetProviderId = userId;
-
-    if (providerId && providerId !== userId) {
-      throw new AppError(
-        "Providers can only open their own conversations",
-        403,
-      );
-    }
   }
-
-  // Check whether this conversation already exists.
-  const existingConversation = await prisma.conversation.findUnique({
-    where: {
-      requestId_providerId: {
-        requestId,
-        providerId: targetProviderId,
-      },
-    },
-  });
-
-  if (existingConversation) {
-    const isCustomer =
-      role === "CUSTOMER" &&
-      existingConversation.customerId === userId;
-
-    const isProvider =
-      role === "PROVIDER" &&
-      existingConversation.providerId === userId;
-
-    if (!isCustomer && !isProvider) {
-      throw new AppError(
-        "You do not have access to this conversation",
-        403,
-      );
-    }
-
-    // Preserve access to an existing conversation after another
-    // provider is booked, so its history is not lost.
-    return existingConversation;
-  }
-
-  // Do not create new conversations with other providers after booking.
-  if (
-    request.job &&
-    request.job.providerId !== targetProviderId
-  ) {
-    throw new AppError(
-      "This repair request has already been assigned to another provider",
-      403,
-    );
-  }
-
-  if (request.status !== "OPEN") {
-    throw new AppError(
-      "New conversations can only be opened for open repair requests",
-      403,
-    );
-  }
-
-  // Only providers notified about the request or providers who
-  // submitted a bid can start a conversation about it.
-  const [broadcast, bid] = await Promise.all([
-    prisma.requestBroadcast.findUnique({
-      where: {
-        requestId_providerId: {
-          requestId,
-          providerId: targetProviderId,
-        },
-      },
-      select: { id: true },
-    }),
-    prisma.bid.findFirst({
-      where: {
-        requestId,
-        providerId: targetProviderId,
-      },
-      select: { id: true },
-    }),
-  ]);
-
-  if (!broadcast && !bid) {
-    throw new AppError(
-      "This provider has not been invited to or bid on this repair request",
-      403,
-    );
-  }
-
-  // Confirm that the provider profile exists.
-  const provider = await prisma.providerProfile.findUnique({
-    where: { userId: targetProviderId },
-    select: { userId: true },
-  });
-
-  if (!provider) {
-    throw new AppError("Service provider not found", 404);
-  }
-
-  return prisma.conversation.upsert({
-    where: {
-      requestId_providerId: {
-        requestId,
-        providerId: targetProviderId,
-      },
-    },
-    create: {
-      requestId,
-      customerId: request.customerId,
-      providerId: targetProviderId,
-    },
-    update: {},
-  });
 }
 
 /**

@@ -57,20 +57,18 @@ export async function socketAuth(socket, next) {
         tokenVersion: true,
       },
     });
-    if (
-  !Number.isInteger(decoded.tokenVersion) ||
-  decoded.tokenVersion !== user.tokenVersion
-) {
-  return next(
-    new Error("Session expired. Please log in again.")
-  );
-}
+    if (!user) {
+      return next(new Error("Authentication required"));
+    }
 
     if (
-      !user ||
-      !user.isVerified ||
-      user.role !== decoded.role
+      !Number.isInteger(decoded.tokenVersion) ||
+      decoded.tokenVersion !== user.tokenVersion
     ) {
+      return next(new Error("Session expired. Please log in again."));
+    }
+
+    if (!user.isVerified || user.role !== decoded.role) {
       return next(new Error("Invalid authentication token"));
     }
 

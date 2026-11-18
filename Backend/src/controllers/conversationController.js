@@ -25,7 +25,7 @@ function handleError(res, error) {
  */
 export async function openConversation(req, res) {
   try {
-    const { requestId, providerId } = req.body;
+    const { requestId, providerId } = req.body ?? {};
 
     const conversation = await createOrGetConversation({
       requestId,
