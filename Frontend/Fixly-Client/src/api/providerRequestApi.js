@@ -30,3 +30,16 @@ export async function getProviderRequests({ page, signal }) {
   const requests = [...new Map(data.requests.map(request => [request.id, request])).values()];
   return { requests, pagination };
 }
+
+export function isProviderRequestId(id) {
+  return typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+}
+
+export async function getProviderRequest(id, signal) {
+  const { data } = await api.get(`/provider/requests/${encodeURIComponent(id)}`, { signal });
+  const request = data?.request;
+  if (!validRequest(request) || request.id.toLowerCase() !== id.toLowerCase() || !Array.isArray(request.media)) {
+    throw new Error('Invalid provider request details response');
+  }
+  return request;
+}

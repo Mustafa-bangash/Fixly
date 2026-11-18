@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { setImmediate } from 'node:timers';
+import { cloneElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createMemoryRouter } from 'react-router-dom';
 import { transformWithOxc } from 'vite';
 
 const url = code => `data:text/javascript,${encodeURIComponent(code)}`;
@@ -9,6 +12,7 @@ const read = path => readFile(new URL(path, import.meta.url), 'utf8');
 const routes = import.meta.resolve('../src/utils/routes.js');
 const router = url(`
   export const Link = 'a';
+  export const useParams = () => globalThis.feedUI.params;
   export { generatePath } from ${JSON.stringify(import.meta.resolve('react-router-dom'))};
 `);
 const hooks = url(`
@@ -88,7 +92,7 @@ const page = (requests, number = 1, total = requests.length) => ({
 const httpError = status => Object.assign(new Error('private server detail'), { response: { status } });
 const requestId = '40f02ecb-17bf-454d-8d4e-4c2561bf9a45';
 
-function harness(answer) {
+function harness(answer, navigation) {
   let slots = [];
   let cursor, effects, tree, key;
   const calls = [];
@@ -126,12 +130,16 @@ function harness(answer) {
   }
   function render() {
     globalThis.feedUI = ui;
-    const child = FeedPage();
+    ui.params = navigation?.state.matches.at(-1)?.params ?? {};
+    const details = navigation && navigation.state.location.pathname !== ROUTES.providerRequests;
+    const wrapper = details ? DetailsPage() : null;
+    const child = wrapper ? wrapper.props.children[1] : FeedPage();
     if (key !== child?.key) unmount();
     key = child?.key;
     cursor = 0;
     effects = [];
-    tree = child?.type(child.props);
+    const content = typeof child?.type === 'function' ? child.type(child.props) : child;
+    tree = wrapper ? cloneElement(wrapper, {}, wrapper.props.children[0], content) : content;
     effects.forEach(effect => effect());
   }
   render();
@@ -318,17 +326,208 @@ test('discarded effects and old account requests cannot populate the feed', asyn
   assert.doesNotMatch(text(h.tree), /Rawalpindi/);
 });
 
-test('provider navigation preserves guarded paths and details show a safe placeholder', async () => {
+test('provider navigation preserves the dashboard links and guarded routes', async () => {
   globalThis.feedUI = { user: { id: 'provider-one', fullName: 'Test Provider' } };
   const dashboard = Dashboard();
   for (const route of [ROUTES.providerRequests, ROUTES.providerEarnings, ROUTES.providerReviews, ROUTES.providerOnboarding]) {
     assert.ok(links(dashboard).some(link => link.props.to === route));
   }
   assert.doesNotMatch(text(dashboard), /Verification Pending|Bid Placed|Track/);
-  const detail = DetailsPage();
-  assert.equal(links(detail)[0].props.to, ROUTES.providerRequests);
-  assert.match(text(detail), /details aren’t available here yet/);
-  assert.doesNotMatch(text(detail), /Job not found|Job Progress|Start Work/);
   const app = await read('../src/App.jsx');
   assert.match(app, /element: <ProviderOnlyRoute \/>,\s*children: \[[\s\S]*?path: ROUTES\.providerRequests, element: <ProviderRequestsPage \/>[\s\S]*?path: ROUTES\.providerJobDetail, element: <ProviderJobDetailPage \/>/);
+});
+
+const secondRequestId = '00000000-0000-4000-8000-000000000002';
+const photoUrl = 'https://res.cloudinary.com/fixly/image/upload/pipe.jpg';
+const videoUrl = 'https://res.cloudinary.com/fixly/video/upload/pipe.mp4';
+const detailPath = id => ROUTES.providerJobDetail.replace(':id', id);
+const detail = (id = requestId, fields = {}) => ({
+  request: { ...row(id, 'F-10, Islamabad'), media: [], ...fields },
+});
+const attachment = (id, mediaType, fileUrl) => ({
+  id, mediaType, fileUrl, stage: 'BEFORE', createdAt: '2026-11-17T10:00:00Z',
+});
+const elements = (tree, type) => findAll(tree, node => node.type === type);
+
+function detailsHarness(t, answer, entry = detailPath(requestId)) {
+  const navigation = createMemoryRouter([
+    { path: ROUTES.providerRequests },
+    { path: ROUTES.providerJobDetail },
+    { path: '/provider/job' },
+  ], { initialEntries: [entry] });
+  const h = harness(answer, navigation);
+  t.after(() => { h.unmount(); navigation.dispose(); });
+  return { ...h, navigation, readTree: () => h.tree };
+}
+
+test('a fresh direct detail URL loads the matching record through the authenticated API', async t => {
+  const h = detailsHarness(t, async () => detail(requestId, {
+    media: [
+      { ...attachment('photo', 'PHOTO', photoUrl), publicId: 'PRIVATE storage key' },
+      attachment('video', 'VIDEO', videoUrl),
+    ],
+    detailedAddress: 'PRIVATE street address',
+    latitude: 123.4567,
+    longitude: 456.789,
+    customer: { email: 'PRIVATE email', phone: 'PRIVATE phone' },
+    title: 'Fake title', bidCount: 899, amount: 'Fake price',
+  }), detailPath(requestId.toUpperCase()));
+  assert.match(text(h.readTree()), /Loading request details/);
+  await h.settle();
+  const [call] = h.calls;
+  assert.equal(h.calls.length, 1);
+  assert.equal(call.method, 'get');
+  assert.equal(call.url, `/provider/requests/${requestId.toUpperCase()}`);
+  assert.equal(call.baseURL, 'http://localhost:5000/api');
+  assert.equal(call.params, undefined);
+  assert.equal(call.withCredentials, true);
+  const tree = h.readTree();
+  assert.equal(text(elements(tree, 'h1')[0]), 'Plumbing');
+  for (const value of ['OPEN', 'Repair a leaking pipe', 'F-10, Islamabad',
+    requestDate(row(requestId, null).submittedAt), requestDate(row(requestId, null).biddingDeadline)]) {
+    assert.ok(text(tree).includes(value), value);
+  }
+  assert.doesNotMatch(renderToStaticMarkup(tree), /PRIVATE|123\.4567|456\.789|Fake|899|Place Bid|Job Progress/);
+  const [photo] = elements(tree, 'img');
+  const [video] = elements(tree, 'video');
+  assert.equal(photo.props.src, photoUrl);
+  assert.equal(photo.props.alt, 'Repair request photo 1');
+  assert.equal(links(tree).find(link => link.props.href === photoUrl).props.rel, 'noopener noreferrer');
+  assert.equal(video.props.src, videoUrl);
+  assert.equal(video.props.controls, true);
+  assert.equal(video.props['aria-label'], 'Repair request video 2');
+});
+
+test('null area, null deadline and empty media have explicit fallbacks', async t => {
+  const h = detailsHarness(t, async () => detail(requestId, {
+    serviceArea: null, submittedAt: null, biddingDeadline: null,
+  }));
+  await h.settle();
+  const content = text(h.readTree());
+  assert.match(content, /Service areaNot provided/);
+  assert.match(content, /No deadline specified/);
+  assert.match(content, /No photos or videos were provided/);
+  assert.ok(content.includes(requestDate(row(requestId, null).createdAt)));
+  assert.doesNotMatch(content, /Expired|Invalid Date/);
+});
+
+test('broken items degrade individually and unsafe URLs are never attached', async t => {
+  const h = detailsHarness(t, async () => detail(requestId, { media: [
+    attachment('photo', 'PHOTO', photoUrl),
+    attachment('video', 'VIDEO', videoUrl),
+    attachment('unsafe', 'PHOTO', 'javascript:alert(1)'),
+  ] }));
+  await h.settle();
+  assert.equal(elements(h.readTree(), 'img').length, 1);
+  assert.doesNotMatch(renderToStaticMarkup(h.readTree()), /javascript:/);
+  elements(h.readTree(), 'img')[0].props.onError();
+  h.render();
+  assert.match(text(h.readTree()), /Repair request photo 1 is unavailable/);
+  assert.equal(elements(h.readTree(), 'video').length, 1);
+  elements(h.readTree(), 'video')[0].props.onError();
+  h.render();
+  assert.match(text(h.readTree()), /Repair request video 2 is unavailable/);
+  assert.match(text(h.readTree()), /Repair a leaking pipe/);
+});
+
+test('missing or malformed IDs show an invalid-link state without calling the API', async t => {
+  const h = detailsHarness(t, async () => assert.fail('invalid ID reached API'), '/provider/job');
+  await h.settle();
+  assert.match(text(h.readTree()), /link is invalid/);
+  await h.navigation.navigate(detailPath('bad-id'));
+  h.render();
+  await h.settle();
+  assert.match(text(h.readTree()), /link is invalid/);
+  assert.deepEqual(h.calls, []);
+  assert.equal(links(h.readTree())[0].props.to, ROUTES.providerRequests);
+});
+
+test('400, 401, 403 and 404 responses are safe and only 401 restores the session', async t => {
+  for (const status of [400, 401, 403, 404]) {
+    const h = detailsHarness(t, async () => { throw httpError(status); });
+    await h.settle();
+    const tree = h.readTree();
+    assert.match(text(tree), {
+      400: /link is invalid/,
+      401: /session could not be confirmed/,
+      403: /no longer available or cannot be accessed/,
+      404: /no longer available or cannot be accessed/,
+    }[status]);
+    assert.doesNotMatch(text(tree), /private server detail|Repair a leaking pipe/);
+    assert.equal(button(tree, 'Retry'), undefined);
+    assert.deepEqual(h.actions, status === 401 ? [{ type: 'restoreSession' }] : []);
+    assert.equal(links(tree)[0].props.to, ROUTES.providerRequests);
+    h.unmount();
+  }
+});
+
+test('network and server failures and an inconsistent response can be retried for the same request', async t => {
+  let attempts = 0;
+  const h = detailsHarness(t, async () => {
+    switch (++attempts) {
+      case 1: throw new Error('private network detail');
+      case 2: throw httpError(500);
+      case 3: return detail(secondRequestId, { description: 'Wrong request description' });
+      default: return detail();
+    }
+  });
+  for (let i = 0; i < 3; i++) {
+    await h.settle();
+    assert.match(text(h.readTree()), /Unable to load request details/);
+    assert.doesNotMatch(text(h.readTree()), /private|Wrong request description/);
+    button(h.readTree(), 'Retry').props.onClick();
+    h.render();
+    assert.match(text(h.readTree()), /Loading request details/);
+  }
+  await h.settle();
+  assert.match(text(h.readTree()), /Repair a leaking pipe/);
+  assert.deepEqual(h.calls.map(call => call.url), Array(4).fill(`/provider/requests/${requestId}`));
+});
+
+test('feed links, browser history and the explicit back link resolve to the expected views', async t => {
+  const h = detailsHarness(t, async config => config.url === '/provider/requests'
+    ? page([row(requestId, 'Islamabad')])
+    : detail(), ROUTES.providerRequests);
+  await h.settle();
+  const viewDetails = links(h.readTree())[0];
+  assert.equal(viewDetails.props.to, detailPath(requestId));
+  await h.navigation.navigate(viewDetails.props.to);
+  h.render();
+  await h.settle();
+  assert.match(text(h.readTree()), /Request information/);
+  await h.navigation.navigate(-1);
+  h.render();
+  await h.settle();
+  assert.match(text(h.readTree()), /Available Jobs.*Islamabad/);
+  await h.navigation.navigate(1);
+  h.render();
+  await h.settle();
+  await h.navigation.navigate(links(h.readTree())[0].props.to);
+  h.render();
+  await h.settle();
+  assert.match(text(h.readTree()), /Available Jobs.*Islamabad/);
+  assert.deepEqual(h.calls.map(call => call.url), [
+    '/provider/requests', `/provider/requests/${requestId}`, '/provider/requests',
+    `/provider/requests/${requestId}`, '/provider/requests',
+  ]);
+});
+
+test('route and account changes abort pending details and discard stale results', async t => {
+  const finish = [];
+  const h = detailsHarness(t, config => new Promise(resolve => finish.push({ config, resolve })));
+  await h.settle();
+  await h.navigation.navigate(detailPath(secondRequestId));
+  h.render();
+  await h.settle();
+  assert.equal(finish[0].config.signal.aborted, true);
+  h.ui.user = { id: 'provider-two', role: 'PROVIDER' };
+  h.render();
+  await h.settle();
+  assert.equal(finish[1].config.signal.aborted, true);
+  finish[2].resolve(detail(secondRequestId, { description: 'Current request details' }));
+  finish[0].resolve(detail(requestId, { description: 'Prior route data' }));
+  finish[1].resolve(detail(secondRequestId, { description: 'Prior account data' }));
+  await h.settle();
+  assert.match(text(h.readTree()), /Current request details/);
+  assert.doesNotMatch(text(h.readTree()), /Prior route|Prior account/);
 });

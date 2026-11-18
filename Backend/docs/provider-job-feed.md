@@ -675,3 +675,119 @@ invalid, unauthorized and unavailable requests. It should render the authorized
 details and supported media, handle null location, and account for requests that
 become unavailable after the feed was loaded. Bidding, acceptance, assignment and
 job progress remain outside this integration.
+
+## Subfeature 4 — Frontend Job Details and Integration
+
+### Objective and development
+
+Implemented on 2026-11-18 (Asia/Karachi) on `feature/provider-job-feed` from
+clean starting commit `6af567b`. The protected details page now displays the
+authorized repair request and its photos and videos. Development followed the
+existing backend route, service projection and authorization tests, the frontend
+feed and session guard, and the Fixly card and media-preview conventions.
+
+| Repository-relative path | Change |
+| --- | --- |
+| `Frontend/Fixly-Client/src/api/providerRequestApi.js` | Add request ID validation and an authenticated details read. Validate the response envelope, request ID, card fields and media array. |
+| `Frontend/Fixly-Client/src/pages/provider/ProviderJobDetailPage.jsx` | Replace the placeholder with a responsive details view, media gallery, back link, and loading, unavailable and retry states. |
+| `Frontend/Fixly-Client/test/providerJobFeed.test.js` | Extend the feed regression suite with details, media, privacy, failure, race and navigation cases. |
+| `Backend/docs/provider-job-feed.md` | Add the final integration record and end-to-end flow summary. |
+
+### API, session and navigation
+
+- The feed's existing View Details link opens `/provider/job/:id` using the
+  repair request UUID. The page reads the route directly, so it does not require
+  feed state. It validates the UUID format before sending
+  `GET /api/provider/requests/:requestId` through the shared credentialed Axios
+  adapter. The API returns `{request}`, and the returned ID must match the URL.
+- `ProviderOnlyRoute` still handles session checking, sign-in redirect and role
+  access. The details page delegates 401 responses to the existing Redux
+  session restore. It sends no provider ID, category or location override.
+- The backend determines eligibility for each details read, including direct
+  links and requests that became unavailable after being listed. A 403 or 404
+  shows the same unavailable message without identifying the underlying cause.
+  Missing or invalid IDs supplied to the page and a backend 400 show an invalid
+  link message. The existing application fallback handles URLs without a
+  matching route.
+- The request view is keyed by provider and request ID. Navigation, account
+  changes and unmounts abort pending reads. Async results from abandoned reads
+  cannot replace the active request. Loading has a dedicated status message.
+  Network, server and unexpected response failures offer Retry for the same ID.
+- Back to Available Jobs is available in every page state and opens the feed
+  through the existing routes. Normal history navigation also returns to the
+  feed, which loads its default page. Refresh on the detail URL relies on the
+  same SPA hosting fallback and authenticated session restoration as other
+  protected routes.
+
+### UI, media and privacy
+
+The category heading and persisted status appear above a responsive card layout.
+On wide screens, the repair description and gallery sit beside request
+information. On narrow screens, the cards stack. The information card shows
+general service area, date posted and bidding deadline. Date formatting matches
+the feed. A missing area shows “Not provided” and a null deadline shows “No
+deadline specified”. Status and deadline reflect the server response at the time
+of the read. The page provides no countdown or bidding controls.
+
+The gallery uses the details response's ordered PHOTO and VIDEO attachments.
+HTTPS file URLs are used as supplied after validating the scheme and excluding
+embedded credentials. Images have numbered accessible labels, lazy loading and
+a full-size link. Videos have accessible labels and native playback controls.
+Broken or unusable URLs show a per-item fallback. An empty media array shows an
+empty-gallery message. The customer upload preview is tied to local File
+objects and removal controls, so the details gallery uses native read-only
+elements with the existing card styling.
+
+The UI renders explicit public-facing fields. Exact address, coordinates,
+customer contact/profile fields and storage metadata are omitted. The backend
+also excludes these structured fields in its projection and controls access for
+manually entered IDs. Public Cloudinary URLs are used as delivered. The
+discovery gate cannot revoke a media URL already known to someone. Customer
+descriptions and media may contain information the customer added directly.
+
+### Verification and remaining work
+
+| Check | Actual result |
+| --- | --- |
+| `node test/providerJobFeed.test.js` | 17 passed, including 8 new details cases |
+| Each frontend `test/*.test.js` executed directly with Node | 274 cases across 12 files, 271 passed, 3 failed, zero skipped or cancelled |
+| ESLint on the modified adapter, page and test | Passed |
+| `npm run build` | Passed with Vite's main bundle size warning |
+| Repository root `git diff --check` | Passed |
+
+An archive of the starting commit reproduced the same three regression-suite
+failures using the same dependencies. They are the Messages unread-dot test in
+`header.test.js` and the dashboard registration and public recovery route tests
+in `providerAuth.test.js`. The auth boundary suite passed all 10 cases.
+Details tests used transformed components, the real Axios adapter with a mocked
+transport, static React markup and an in-memory router for direct entries,
+history and feed returns. They exercised the gallery error handlers and checked
+rendered HTML for structured private information and unsafe media URLs.
+
+The integration review traced login and guard restoration through the existing
+feed request, category matching, details request and return navigation. No live
+browser/backend session was exercised. Browser refresh against deployed
+hosting, real cookie and CORS behavior, responsive rendering in a browser, and
+Cloudinary asset playback remain unverified. Backend, hosting and upload
+infrastructure received no changes. Bidding, acceptance, assignment and job
+progress belong to future approved work.
+
+### Completed provider discovery flow
+
+1. A provider signs in through the existing session flow and opens Available
+   Jobs from the provider dashboard.
+2. The frontend requests one page of repair requests. Express resolves the
+   authenticated user and enforces the PROVIDER role. Prisma matches registered
+   PENDING and APPROVED skills to request categories, then selects OPEN,
+   unassigned requests with future or null deadlines across all service areas.
+3. The feed renders the safe projected results with page navigation and
+   page-local search. View Details opens the selected request UUID.
+4. The details API repeats authorization and availability checks for that ID,
+   and returns the safe request projection plus available photo and video URLs.
+   The frontend renders the description, general area, dates and gallery, or a
+   safe error when the request cannot be accessed.
+5. The provider returns to the paginated feed through browser history or Back
+   to Available Jobs. Both API operations are read-only.
+
+Suggested commit message is `feature/provider-job-feed`. All Git operations are
+user-managed.
