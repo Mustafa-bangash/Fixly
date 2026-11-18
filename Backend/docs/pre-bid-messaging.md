@@ -113,3 +113,111 @@ workflow or existing Socket.IO session revalidation policy.
 Subfeature 2 covers contact-information detection and content filtering. A
 later frontend integration can add Ask Customer using the existing
 conversation endpoint. This subfeature adds no messaging UI.
+
+## Subfeature 2 — Messaging Privacy & Anti-Bypass Protection
+
+Implementation started on a clean `feature/pre-bid-messaging-privacy` branch
+at `e81a47e`. The existing REST controller and Socket.IO handler both use
+`sendMessage`. The service applies the same protections regardless of
+transport.
+
+### Content and initial-message rules
+
+- Before booking, both participants' messages are checked for recognizable
+  phone numbers, email addresses, direct-contact links or social handles,
+  explicit requests to bypass Fixly booking or payment, numbered street
+  addresses, and coordinate pairs. The validator uses a separate normalized
+  copy of the text, including Unicode compatibility normalization, removal
+  of invisible formatting characters, and normalization of Arabic-Indic
+  digits and dash variants. The persisted content retains its original
+  spelling and formatting, apart from existing outer whitespace trimming.
+- Detection uses focused patterns and context. The tests cover normal
+  measurements, numeric model and part identifiers, appliance specifications,
+  dates, general areas, repair prices, and an ordinary manufacturer link.
+  A contact or bypass rejection returns HTTP 400 with a static message
+  asking both participants to keep the conversation on Fixly.
+- A provider can save one clarification before the conversation has any
+  saved customer message. A customer can reply or start the discussion.
+  A saved customer message allows further repair-related messages while
+  pre-booking content checks are still active. If the provider has already
+  sent a message and the customer has not, the next provider attempt returns
+  HTTP 403 asking them to wait for a reply. The unique request/provider
+  conversation preserves this state across reopening. Failed writes and
+  rejected messages have no effect on the limit.
+- Once a Job identifies the conversation's two participants as the booked
+  pair, the pre-booking content and initial-message restrictions no longer
+  apply to them. Membership and the conversation lock still apply.
+  Unsuccessful providers' existing conversations retain participant-only
+  history access and remain read-only after booking.
+
+### Enforcement, concurrency, and privacy
+
+The send transaction reads participant membership, conversation status,
+booking, and any history needed for the limit. It then updates the
+conversation activity timestamp and persists the message atomically.
+Serializable isolation and the shared conversation-row update force
+overlapping sends to contend. A Prisma P2034 conflict retries the checks
+against a fresh snapshot, up to three attempts. Exhausted retries produce a
+static 503 message. The existing unique conversation key and message index
+support this design without a migration.
+
+A committed conversation lock takes effect on retries because the lock and
+activity update share the conversation row. A booking already visible to the
+send transaction is enforced. An overlapping booking that only changes the
+Job can still be ordered after an in-flight send by PostgreSQL. Full booking
+transition coordination would require a shared locking protocol with the
+assignment writer and was outside this change.
+
+REST retains its response shapes. Socket.IO retains `message:send`,
+`message:new` and `chat:error`. It broadcasts successful sends only after
+commit and emits the same policy message on rejection. A rejection leaves
+message storage and conversation timestamps untouched. The controller logs
+a static message for unexpected failures so database diagnostics cannot
+echo message text. Existing conversation, sender and request projections
+continue to omit structured phone, email, exact address, coordinates and
+private profile data. Previously stored messages remain available under
+the existing participant history policy.
+
+### Files changed
+
+| Repository-relative path | Purpose |
+| --- | --- |
+| `Backend/src/services/preBidMessagePolicy.js` | Reusable normalization and contact, address and bypass detection |
+| `Backend/src/services/messageService.js` | Shared send transaction, initial-message enforcement and bounded retries |
+| `Backend/src/services/conversationService.js` | Read authorization and booking state through the send transaction |
+| `Backend/src/controllers/messageController.js` | Avoid logging sensitive database details and handle a missing request body |
+| `Backend/test/preBidMessagePolicy.test.js` | Focused blocked-content and legitimate-repair cases |
+| `Backend/test/preBidMessaging.test.js` | REST and Socket.IO protections, rollback, post-booking exceptions and simulated conflict retries |
+| `Backend/docs/pre-bid-messaging.md` | Feature behavior, verification and remaining work |
+
+### Verification
+
+| Check | Actual result |
+| --- | --- |
+| Backend policy suite | 6 passed |
+| Backend messaging REST and Socket.IO suite | 18 passed, including 5 new cases |
+| Backend provider request suite | 22 passed |
+| All backend `test/*.test.js` files, run with Node and tsx | 227 cases, 221 passed and 6 failed |
+| Starting commit's profile suite | 25 passed and the same 6 failed, with matching assertion values |
+| Frontend messaging suite | 41 passed |
+| Disposable PostgreSQL 14 smoke check | 12 rounds of four concurrent provider sends saved exactly one initial message per conversation. The customer reply restored sending in every round. An overlapping conversation lock blocked the send. |
+| `node --check` on all six changed JavaScript files and `git diff --check` | Passed |
+
+The backend regression runs used a disabled database target and mocked Prisma
+where supported. The PostgreSQL smoke check used a temporary local cluster,
+the existing Prisma schema and synthetic data. It exercised the actual
+message service and tested a lock transition, with no claim of complete
+booking-transition protection.
+
+### Limitations and frontend work
+
+Pattern matching covers recognizable text and can miss unsupported languages,
+multi-message fragments, unknown platforms and disguised data. Phone-like
+numbers, address-like text and quotes of bypass language can still yield
+false positives. The checks apply to new messages, with no retroactive edits
+to history or filtering of other customer-provided content.
+
+The future frontend work can connect Ask Customer to the existing conversation
+endpoint and guide users through the waiting-for-reply and privacy errors.
+This subfeature requires no new UI, endpoint, socket event, schema or
+dependency.

@@ -11,7 +11,7 @@ function handleError(res, error) {
     });
   }
 
-  console.error("Message controller error:", error);
+  console.error("Unexpected message controller error");
 
   return res.status(500).json({
     message: "Something went wrong. Please try again.",
@@ -28,7 +28,7 @@ export async function createMessage(req, res) {
       conversationId: req.params.conversationId,
       userId: req.user.id,
       role: req.user.role,
-      content: req.body.content,
+      content: req.body?.content,
     });
 
     return res.status(201).json({

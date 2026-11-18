@@ -4,6 +4,7 @@ import {
   getAccessibleConversation,
   assertCanSendMessage,
 } from "./conversationService.js";
+import { assertPreBidMessagePrivacy } from "./preBidMessagePolicy.js";
 
 const MAX_MESSAGE_LENGTH = 5000;
 const DEFAULT_MESSAGE_LIMIT = 50;
@@ -34,47 +35,51 @@ export async function sendMessage({
     );
   }
 
-  const conversation = await getAccessibleConversation({
-    conversationId,
-    userId,
-    role,
-  });
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await prisma.$transaction(async (tx) => {
+        const conversation = await getAccessibleConversation({ conversationId, userId, role }, tx);
+        const booked = assertCanSendMessage(conversation);
 
-  await assertCanSendMessage({
-    conversation,
-    userId,
-    role,
-  });
+        if (!booked) {
+          assertPreBidMessagePrivacy(cleanContent);
+          if (role === "PROVIDER") {
+            // The unique request/provider conversation owns all initial messages.
+            const customerMessage = await tx.message.findFirst({
+              where: { conversationId, senderId: conversation.customerId },
+              select: { id: true },
+            });
+            const providerMessage = !customerMessage && await tx.message.findFirst({
+              where: { conversationId, senderId: userId },
+              select: { id: true },
+            });
+            if (providerMessage) {
+              throw new AppError("Wait for the customer to reply before sending another message.", 403);
+            }
+          }
+        }
 
-  // The sender ID always comes from the authenticated user,
-  // never from the request body.
-  const message = await prisma.$transaction(async (tx) => {
-    const savedMessage = await tx.message.create({
-      data: {
-        conversationId,
-        senderId: userId,
-        content: cleanContent,
-      },
-      include: {
-        sender: {
-          select: {
-            id: true,
-            fullName: true,
-            profilePhotoUrl: true,
+        // Every successful send writes the same conversation row. Concurrent
+        // writers at Serializable isolation retry with a fresh history snapshot.
+        await tx.conversation.update({
+          where: { id: conversationId },
+          data: { updatedAt: new Date() },
+        });
+
+        return tx.message.create({
+          data: { conversationId, senderId: userId, content: cleanContent },
+          include: {
+            sender: {
+              select: { id: true, fullName: true, profilePhotoUrl: true },
+            },
           },
-        },
-      },
-    });
-
-    await tx.conversation.update({
-      where: { id: conversationId },
-      data: { updatedAt: new Date() },
-    });
-
-    return savedMessage;
-  });
-
-  return message;
+        });
+      }, { isolationLevel: "Serializable" });
+    } catch (error) {
+      if (error?.code !== "P2034") throw error;
+      if (attempt === 3) throw new AppError("Unable to send the message right now. Please try again.", 503);
+    }
+  }
 }
 
 /**

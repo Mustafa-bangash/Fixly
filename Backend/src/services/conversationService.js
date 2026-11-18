@@ -175,12 +175,12 @@ export async function getAccessibleConversation({
   conversationId,
   userId,
   role,
-}) {
+}, db = prisma) {
   if (!conversationId) {
     throw new AppError("Conversation ID is required", 400);
   }
 
-  const conversation = await prisma.conversation.findUnique({
+  const conversation = await db.conversation.findUnique({
     where: {
       id: conversationId,
     },
@@ -221,65 +221,22 @@ export async function getAccessibleConversation({
 }
 
 /**
- * Determine whether a participant can send a new message.
- * A locked conversation is read-only.
+ * Check the lock and booking state of an already authorized conversation.
+ * Return whether its participants are booked together.
  */
-export async function assertCanSendMessage({
-  conversation,
-  userId,
-  role,
-}) {
+export function assertCanSendMessage(conversation) {
   if (conversation.status !== "OPEN") {
     throw new AppError("This conversation is locked", 403);
   }
 
-  const isCustomer =
-    role === "CUSTOMER" && conversation.customerId === userId;
+  const { job } = conversation.request;
+  if (!job) return false;
 
-  const isProvider =
-    role === "PROVIDER" && conversation.providerId === userId;
-
-  if (!isCustomer && !isProvider) {
+  if (conversation.customerId !== job.customerId || conversation.providerId !== job.providerId) {
     throw new AppError(
-      "You do not have permission to send messages here",
+      "Only the customer and booked provider can send messages after a bid is accepted",
       403,
     );
   }
-
-  const job = await prisma.job.findUnique({
-    where: {
-      requestId: conversation.requestId,
-    },
-    select: {
-      customerId: true,
-      providerId: true,
-    },
-  });
-
-    if (job) {
-        const isBookedConversation =
-            conversation.customerId === job.customerId &&
-            conversation.providerId === job.providerId;
-
-        const isBookedCustomer =
-            role === "CUSTOMER" &&
-            userId === job.customerId &&
-            isBookedConversation;
-
-        const isBookedProvider =
-            role === "PROVIDER" &&
-            userId === job.providerId &&
-            isBookedConversation;
-
-        if (!isBookedCustomer && !isBookedProvider) {
-            throw new AppError(
-            "Only the customer and booked provider can send messages after a bid is accepted",
-            403,
-            );
-        }
-    }
-
-
-
   return true;
 }

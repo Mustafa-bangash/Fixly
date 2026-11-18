@@ -24,7 +24,7 @@ const sharedFields = { id: 'customer', fullName: 'Customer', profilePhotoUrl: nu
 const secret = 'isolated-pre-bid-messaging-secret';
 const originalSecret = process.env.JWT_SECRET;
 const originals = [];
-let server, io, origin, request, job, skills, conversations, messages, conflicts, sockets, eligibilityReads, beforeUpsert;
+let server, io, origin, request, job, skills, conversations, messages, conflicts, sockets, eligibilityReads, beforeUpsert, beforeSendWrite, messageRevision, activityWrites, messageConflicts, failMessageWrite;
 
 function mock(target, name, replacement) {
   originals.push([target, name, target[name]]);
@@ -95,28 +95,56 @@ before(async () => {
     conversations.set(recordKey, row);
     return row;
   });
-  mock(prisma.job, 'findUnique', async ({ where }) => {
-    assert.equal(where.requestId, requestId);
-    return job;
-  });
-  mock(prisma.message, 'create', async ({ data, include }) => {
-    assert.deepEqual(include.sender.select, { id: true, fullName: true, profilePhotoUrl: true });
-    const row = { ...data, id: `message-${messages.length + 1}`, sentAt: new Date(),
-      sender: { id: data.senderId, fullName: data.senderId, profilePhotoUrl: null } };
-    messages.unshift(row);
-    return row;
-  });
   mock(prisma.message, 'findMany', async ({ where, take, include }) => {
     assert.deepEqual(include.sender.select, { id: true, fullName: true, profilePhotoUrl: true });
     return messages.filter(row => row.conversationId === where.conversationId).slice(0, take);
   });
-  mock(prisma.conversation, 'update', async ({ where, data }) => {
-    assert.ok([...conversations.values()].some(row => row.id === where.id));
-    assert.ok(data.updatedAt instanceof Date);
-  });
   mock(prisma, '$transaction', async (callback, options) => {
-    if (options) assert.deepEqual(options, { isolationLevel: 'Serializable' });
-    return callback(prisma);
+    assert.deepEqual(options, { isolationLevel: 'Serializable' });
+    const snapshot = messages.slice();
+    const revision = messageRevision;
+    let updated = false;
+    let pending;
+    const tx = {
+      providerSkill: prisma.providerSkill,
+      repairRequest: prisma.repairRequest,
+      conversation: {
+        findUnique: prisma.conversation.findUnique,
+        upsert: prisma.conversation.upsert,
+        async update({ where, data }) {
+          assert.ok([...conversations.values()].some(row => row.id === where.id));
+          assert.ok(data.updatedAt instanceof Date);
+          updated = true;
+          await beforeSendWrite?.();
+        },
+      },
+      message: {
+        async findFirst({ where, select }) {
+          assert.deepEqual(select, { id: true });
+          const saved = snapshot.find(row => row.conversationId === where.conversationId && row.senderId === where.senderId);
+          return saved ? { id: saved.id } : null;
+        },
+        async create({ data, include }) {
+          assert.deepEqual(include.sender.select, { id: true, fullName: true, profilePhotoUrl: true });
+          if (failMessageWrite) throw new Error(data.content);
+          pending = { ...data, id: `message-${snapshot.length + 1}`, sentAt: new Date(),
+            sender: { id: data.senderId, fullName: data.senderId, profilePhotoUrl: null } };
+          return pending;
+        },
+      },
+    };
+    const result = await callback(tx);
+    if (updated) {
+      if (messageRevision !== revision) {
+        messageConflicts++;
+        throw Object.assign(new Error('isolated concurrent write'), { code: 'P2034' });
+      }
+      assert.ok(pending);
+      messages.unshift(pending);
+      messageRevision++;
+      activityWrites++;
+    }
+    return result;
   });
 
   const app = express();
@@ -154,6 +182,11 @@ beforeEach(() => {
   sockets = [];
   eligibilityReads = 0;
   beforeUpsert = null;
+  beforeSendWrite = null;
+  messageRevision = 0;
+  activityWrites = 0;
+  messageConflicts = 0;
+  failMessageWrite = false;
 });
 
 function cookie(user) {
@@ -371,5 +404,143 @@ test('Socket.IO rejects a signed session for a missing user with a controlled er
     assert.deepEqual(JSON.parse((await peer.handshake()).slice(2)), { message: 'Authentication required' });
   } finally {
     await peer.close();
+  }
+});
+
+test('REST rejects contact and bypass attempts by either participant without side effects', async () => {
+  const { id } = await opened();
+  for (const [user, body] of [
+    ['provider', 'Call 0300 1234567'],
+    ['customer', 'Reach me at repair@example.com'],
+    ['provider', 'Continue on https://wa.me/923001234567'],
+    ['customer', 'My Telegram handle is repairer'],
+    ['customer', 'Contact me at https://other.example/repairer'],
+    ['provider', 'We can make a private deal'],
+    ['customer', 'House 15, Street 9'],
+    ['customer', '33.6844, 73.0479'],
+  ]) {
+    const result = await send(id, user, body);
+    assert.equal(result.status, 400);
+    assert.match(result.body.message, /cannot be shared before booking/);
+    assert.equal(result.body.message.includes(body), false);
+  }
+  assert.equal(messages.length, 0);
+  assert.equal(activityWrites, 0);
+  assert.equal((await send(id, 'provider', 'A 12 mm fitting should cost PKR 1,200.')).status, 201);
+  assert.equal(activityWrites, 1);
+});
+
+test('only a saved customer reply unlocks the next clarification, including after reopening', async () => {
+  const { id } = await opened();
+  assert.equal((await send(id, 'provider')).status, 201);
+  assert.equal((await opened()).id, id);
+  assert.equal((await send(id, 'customer', 'Email customer@example.com')).status, 400);
+  const blocked = await send(id, 'provider', 'Is the pipe copper?');
+  assert.equal(blocked.status, 403);
+  assert.match(blocked.body.message, /Wait for the customer to reply/);
+  assert.equal(activityWrites, 1);
+  assert.equal((await send(id, 'customer', 'The pipe runs under the sink.')).status, 201);
+  assert.equal((await send(id, 'provider', 'Is the pipe copper?')).status, 201);
+  assert.equal((await send(id, 'provider', 'Please measure the pipe diameter.')).status, 201);
+  assert.equal(activityWrites, 4);
+  assert.equal((await http(`/${id}/messages`)).body.messages.length, 4);
+});
+
+test('a failed provider write rolls back activity, does not consume the limit, and logs no content', async () => {
+  const { id } = await opened();
+  const log = console.error;
+  const entries = [];
+  console.error = (...args) => entries.push(args);
+  failMessageWrite = true;
+  try {
+    const failed = await send(id, 'provider', 'Private repair details');
+    assert.deepEqual(failed, { status: 500, body: { message: 'Something went wrong. Please try again.' } });
+    assert.equal(messages.length, 0);
+    assert.equal(activityWrites, 0);
+    assert.deepEqual(entries, [['Unexpected message controller error']]);
+  } finally {
+    console.error = log;
+    failMessageWrite = false;
+  }
+  assert.equal((await send(id, 'provider')).status, 201);
+});
+
+test('simultaneous REST and Socket.IO initial messages share the transaction guard', async () => {
+  const { id } = await opened();
+  const peer = connect('provider');
+  try {
+    assert.match(await peer.handshake(), /^40\{/);
+    peer.emit('conversation:join', { conversationId: id });
+    assert.deepEqual(await peer.event(), ['conversation:joined', { conversationId: id }]);
+
+    const barrier = Promise.withResolvers();
+    let arrivals = 0;
+    beforeSendWrite = async () => {
+      if (++arrivals === 2) barrier.resolve();
+      await Promise.race([
+        barrier.promise,
+        setTimeout(1000, undefined, { ref: false }).then(() => assert.fail('Concurrent send did not reach update')),
+      ]);
+    };
+    const rest = send(id, 'provider', 'What material is the pipe?');
+    peer.emit('message:send', { conversationId: id, content: 'How long has it leaked?' });
+    const [result, socketResult] = await Promise.all([rest, peer.event()]);
+    if (result.status === 201) {
+      assert.equal(socketResult[0], 'chat:error');
+      assert.match(socketResult[1].message, /Wait for the customer to reply/);
+    } else {
+      assert.equal(result.status, 403);
+      assert.equal(socketResult[0], 'message:new');
+    }
+    assert.equal(messageConflicts, 1);
+    assert.equal(messages.length, 1);
+    assert.equal(activityWrites, 1);
+  } finally {
+    await peer.close();
+  }
+});
+
+test('Socket.IO rejects private content and broadcasts only successful messages', async () => {
+  const { id } = await opened();
+  const provider = connect('provider');
+  const customer = connect('customer');
+  try {
+    for (const peer of [provider, customer]) {
+      assert.match(await peer.handshake(), /^40\{/);
+      peer.emit('conversation:join', { conversationId: id });
+      assert.deepEqual(await peer.event(), ['conversation:joined', { conversationId: id }]);
+    }
+    for (const [peer, content] of [
+      [provider, 'WhatsApp me at 03001234567'],
+      [customer, 'Skip the booking process'],
+    ]) {
+      peer.emit('message:send', { conversationId: id, content });
+      const [event, error] = await peer.event();
+      assert.equal(event, 'chat:error');
+      assert.equal(error.event, 'message:send');
+      assert.match(error.message, /cannot be shared before booking/);
+      assert.equal(error.message.includes(content), false);
+    }
+    assert.equal(activityWrites, 0);
+    assert.equal(messages.length, 0);
+
+    provider.emit('message:send', { conversationId: id, content: 'Which fitting leaks?' });
+    for (const peer of [provider, customer]) {
+      const [event, message] = await peer.event();
+      assert.equal(event, 'message:new');
+      assert.equal(message.content, 'Which fitting leaks?');
+    }
+
+    job = { customerId: 'customer', providerId: 'provider' };
+    customer.emit('message:send', { conversationId: id, content: 'Email me at customer@example.com.' });
+    for (const peer of [provider, customer]) {
+      const [event, message] = await peer.event();
+      assert.equal(event, 'message:new');
+      assert.equal(message.content, 'Email me at customer@example.com.');
+    }
+    assert.equal((await send(id, 'provider', 'Call me at 03001234567.')).status, 201);
+    assert.equal(activityWrites, 3);
+  } finally {
+    await Promise.all([provider.close(), customer.close()]);
   }
 });
