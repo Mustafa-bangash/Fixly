@@ -13,9 +13,11 @@ const routes = import.meta.resolve('../src/utils/routes.js');
 const router = url(`
   export const Link = 'a';
   export const useParams = () => globalThis.feedUI.params;
+  export const useNavigate = () => globalThis.feedUI.navigate;
   export { generatePath } from ${JSON.stringify(import.meta.resolve('react-router-dom'))};
 `);
 const hooks = url(`
+  export const useRef = (...args) => globalThis.feedUI.useRef(...args);
   export const useState = (...args) => globalThis.feedUI.useState(...args);
   export const useEffect = (...args) => globalThis.feedUI.useEffect(...args);
 `);
@@ -31,6 +33,8 @@ const apiUrl = url((await read('../src/api/axiosInstance.js'))
   .replace("'axios'", JSON.stringify(import.meta.resolve('axios')))
   .replace('import.meta.env.VITE_API_URL', 'undefined'));
 const { default: api } = await import(apiUrl);
+const messagingApi = url((await read('../src/api/messagingApi.js'))
+  .replace("'./axiosInstance.js'", JSON.stringify(apiUrl)));
 const providerApi = url((await read('../src/api/providerRequestApi.js'))
   .replace("'./axiosInstance.js'", JSON.stringify(apiUrl)));
 const repairApi = url((await read('../src/api/repairRequestApi.js'))
@@ -45,6 +49,7 @@ async function loadPage(name) {
     'react-redux': redux,
     'react-router-dom': router,
     '../../api/providerRequestApi.js': providerApi,
+    '../../api/messagingApi.js': messagingApi,
     '../../store/authSlice.js': auth,
     '../../utils/customerRequests.js': dates,
     '../../utils/routes.js': routes,
@@ -104,6 +109,8 @@ function harness(answer, navigation) {
   const ui = {
     user: { id: 'provider-one', city: 'Rawalpindi', role: 'PROVIDER' },
     dispatch: action => actions.push(action),
+    navigate: navigation?.navigate,
+    useRef(initial) { return slots[cursor++] ||= { current: initial }; },
     useState(initial) {
       const index = cursor++;
       const scope = slots;
@@ -352,6 +359,7 @@ const elements = (tree, type) => findAll(tree, node => node.type === type);
 function detailsHarness(t, answer, entry = detailPath(requestId)) {
   const navigation = createMemoryRouter([
     { path: ROUTES.providerRequests },
+    { path: ROUTES.providerMessages },
     { path: ROUTES.providerJobDetail },
     { path: '/provider/job' },
   ], { initialEntries: [entry] });
@@ -530,4 +538,113 @@ test('route and account changes abort pending details and discard stale results'
   await h.settle();
   assert.match(text(h.readTree()), /Current request details/);
   assert.doesNotMatch(text(h.readTree()), /Prior route|Prior account/);
+});
+
+const conversationId = '11000000-0000-4000-8000-000000000001';
+const conversationResponse = (id = conversationId) => ({
+  message: 'Conversation retrieved successfully',
+  conversation: { id, requestId, providerId: 'provider-one' },
+});
+
+test('Ask Customer appears after eligibility loads and opens or resumes the same conversation', async t => {
+  let finish;
+  let opens = 0;
+  const h = detailsHarness(t, async config => {
+    if (config.method !== 'post') return detail();
+    if (++opens === 1) return new Promise(resolve => { finish = resolve; });
+    return conversationResponse();
+  });
+  assert.equal(button(h.readTree(), 'Ask Customer'), undefined);
+  await h.settle();
+
+  const ask = button(h.readTree(), 'Ask Customer').props.onClick;
+  const open = ask();
+  ask();
+  h.render();
+  assert.equal(button(h.readTree(), 'Opening conversation…').props.disabled, true);
+  await h.settle();
+  const [call] = h.calls.filter(call => call.method === 'post');
+  assert.equal(opens, 1);
+  assert.equal(call.url, '/conversations');
+  assert.equal(call.withCredentials, true);
+  assert.deepEqual(JSON.parse(call.data), { requestId });
+
+  finish(conversationResponse());
+  await open;
+  assert.equal(h.navigation.state.location.pathname, ROUTES.providerMessages);
+  assert.equal(new URLSearchParams(h.navigation.state.location.search).get('conversationId'), conversationId);
+
+  await h.navigation.navigate(-1);
+  h.render();
+  await h.settle();
+  assert.equal(h.navigation.state.location.pathname, detailPath(requestId));
+  await button(h.readTree(), 'Ask Customer').props.onClick();
+  assert.equal(opens, 2);
+  assert.equal(new URLSearchParams(h.navigation.state.location.search).get('conversationId'), conversationId);
+});
+
+test('Ask Customer stays hidden for unavailable and unauthorized details', async t => {
+  for (const status of [401, 403, 404]) {
+    const h = detailsHarness(t, async () => { throw httpError(status); });
+    await h.settle();
+    assert.equal(button(h.readTree(), 'Ask Customer'), undefined);
+    assert.ok(h.calls.every(call => call.method === 'get'));
+    h.unmount();
+  }
+});
+
+test('Ask Customer retries network errors and rejects mismatched or malformed responses', async t => {
+  let opens = 0;
+  const h = detailsHarness(t, async config => {
+    if (config.method !== 'post') return detail();
+    switch (++opens) {
+      case 1: throw new Error('Private server information');
+      case 2: return { conversation: { ...conversationResponse().conversation, providerId: 'other-account' } };
+      case 3: return conversationResponse('invalid-id');
+      case 4: return { conversation: { ...conversationResponse().conversation, requestId: secondRequestId } };
+      default: return conversationResponse();
+    }
+  });
+  await h.settle();
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await button(h.readTree(), 'Ask Customer').props.onClick();
+    h.render();
+    assert.match(text(h.readTree()), /Unable to open the conversation/);
+    assert.doesNotMatch(text(h.readTree()), /Private server information/);
+    assert.equal(h.navigation.state.location.pathname, detailPath(requestId));
+  }
+  await button(h.readTree(), 'Ask Customer').props.onClick();
+  assert.equal(h.navigation.state.location.pathname, ROUTES.providerMessages);
+});
+
+test('Ask Customer handles 401 with session restoration and 403 or 404 with one safe message', async t => {
+  for (const status of [401, 403, 404]) {
+    const h = detailsHarness(t, async config => {
+      if (config.method === 'post') throw httpError(status);
+      return detail();
+    });
+    await h.settle();
+    await button(h.readTree(), 'Ask Customer').props.onClick();
+    h.render();
+    assert.match(text(h.readTree()), status === 401 ? /session could not be confirmed/ : /conversation is unavailable/);
+    assert.equal(h.navigation.state.location.pathname, detailPath(requestId));
+    assert.deepEqual(h.actions, status === 401 ? [{ type: 'restoreSession' }] : []);
+    h.unmount();
+  }
+});
+
+test('changing request IDs aborts an in-flight Ask Customer action', async t => {
+  let finish;
+  const h = detailsHarness(t, async config => config.method === 'post'
+    ? new Promise(resolve => { finish = resolve; })
+    : detail(config.url.split('/').at(-1)));
+  await h.settle();
+  const pending = button(h.readTree(), 'Ask Customer').props.onClick();
+  await h.settle();
+  await h.navigation.navigate(detailPath(secondRequestId));
+  h.render();
+  assert.equal(h.calls.find(call => call.method === 'post').signal.aborted, true);
+  finish(conversationResponse());
+  await pending;
+  assert.equal(h.navigation.state.location.pathname, detailPath(secondRequestId));
 });

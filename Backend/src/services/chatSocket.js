@@ -76,8 +76,12 @@ export function registerChatSocket(io) {
 
         io.to(room).emit("message:new", message);
       } catch (error) {
+        const submissionId = payload?.submissionId;
+        const confirmedRejection = error instanceof AppError &&
+          Number.isSafeInteger(submissionId) && submissionId > 0;
         socket.emit("chat:error", {
           event: "message:send",
+          ...(confirmedRejection && { submissionId }),
           message:
             error instanceof AppError
               ? error.message

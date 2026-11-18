@@ -5,6 +5,7 @@ import { ROUTES } from '../../utils/routes.js';
 
 const NAV_LINKS = [
   { label: 'Available Jobs', to: ROUTES.providerRequests, icon: '🔍' },
+  { label: 'Messages', to: ROUTES.providerMessages, icon: '💬' },
   { label: 'Earnings', to: ROUTES.providerEarnings, icon: '💰' },
   { label: 'Reviews', to: ROUTES.providerReviews, icon: '⭐' },
   { label: 'Complete Verification', to: ROUTES.providerOnboarding, icon: '✅' },

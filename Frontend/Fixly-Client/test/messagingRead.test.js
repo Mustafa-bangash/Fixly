@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { createMemoryRouter } from 'react-router-dom';
+import { ROUTES } from '../src/utils/routes.js';
+import { providerLoginDestination } from '../src/utils/authNavigation.js';
 import { transformWithOxc } from 'vite';
 
 const url = code => `data:text/javascript,${encodeURIComponent(code)}`;
@@ -18,8 +21,12 @@ let hookSource = await read('../src/hooks/useCustomerMessages.js');
 for (const [specifier, target] of Object.entries({ react: hooks, 'react-redux': redux, '../store/authSlice.js': auth, '../api/messagingApi.js': messagingUrl, './useConversationChat.js': realtimeUrl, '../api/repairRequestApi.js': requestUrl })) hookSource = hookSource.replace(`'${specifier}'`, JSON.stringify(target));
 const hookUrl = url(hookSource);
 const { chatDate } = await import(hookUrl);
+const providerApiUrl = url((await read('../src/api/providerRequestApi.js')).replace("'./axiosInstance.js'", JSON.stringify(apiUrl)));
+const routerUrl = url(`export const Link = 'a';
+  export { generatePath } from ${JSON.stringify(import.meta.resolve('react-router-dom'))};
+  export const useSearchParams = () => globalThis.chatUI.useSearchParams();`);
 const source = await read('../src/pages/customer/CustomerMessagesPage.jsx');
-const pageCode = source.replace("'../../hooks/useCustomerMessages.js'", JSON.stringify(hookUrl)).replace("'react-router-dom'", JSON.stringify(url("export const Link='a';"))).replace("'../../utils/routes.js'", JSON.stringify(import.meta.resolve('../src/utils/routes.js')));
+const pageCode = source.replace("'../../hooks/useCustomerMessages.js'", JSON.stringify(hookUrl)).replace("'react-router-dom'", JSON.stringify(routerUrl)).replace("'../../api/providerRequestApi.js'", JSON.stringify(providerApiUrl)).replace("'../../utils/routes.js'", JSON.stringify(import.meta.resolve('../src/utils/routes.js')));
 const transformed = await transformWithOxc(pageCode, 'CustomerMessagesPage.jsx', { jsx: { runtime: 'automatic' } });
 const { default: Page } = await import(url(transformed.code.replace(/from (["'])react\/jsx-runtime\1/g, `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)));
 const rawText = node => typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(rawText).join(' ') : node?.props && !node.props.hidden ? rawText(node.props.children) : '';
@@ -30,7 +37,9 @@ const requestId = '33333333-3333-4333-8333-333333333333';
 const message = (id = 'message-1', conversationId = id1, senderId = 'provider-1') => ({ id, conversationId, jobId: null, senderId, content: 'Actual saved message', sentAt: '2026-10-27T20:15:32.112Z', sender: { id: senderId, fullName: 'Fixture Technician', profilePhotoUrl: null } });
 const conversation = (id = id1, name = 'Fixture Technician') => ({ id, customerId: 'customer-1', providerId: 'provider-1', requestId, status: 'OPEN', createdAt: '2026-10-27T00:00:00Z', updatedAt: '2026-10-27T20:15:32.112Z', provider: { userId: 'provider-1', user: { fullName: name, profilePhotoUrl: 'https://example.com/provider.jpg' } }, request: { id: requestId, description: 'Door repair', status: 'OPEN', job: null }, messages: [{ id: 'latest-1', content: 'Real last message', senderId: 'provider-1', sentAt: '2026-10-27T20:15:32.112Z' }] });
 const failure = status => Object.assign(new Error('private backend diagnostic'), { response: { status } });
-function harness({ conversations = [conversation()], respond, authenticated = false } = {}) {
+function harness({ conversations = [conversation()], respond, authenticated = false,
+  role = 'CUSTOMER', initialEntries = [ROUTES.providerMessages] } = {}) {
+  const navigation = createMemoryRouter([{ path: ROUTES.providerMessages }], { initialEntries });
   let cursor = 0, tree, effects = [], response = respond;
   const slots = [], calls = [], actions = [], listeners = new Map();
   const defaultResponse = config => {
@@ -52,18 +61,22 @@ function harness({ conversations = [conversation()], respond, authenticated = fa
     disconnect() { this.disconnects += 1; const wasConnected = this.connected; this.connected = false; if (wasConnected) this.server('disconnect', 'io client disconnect'); },
     count(event) { return socketListeners.get(event)?.size || 0; },
   };
-  const ui = { socket, authenticated, user: { id: 'customer-1', role: 'CUSTOMER' }, dispatch: action => actions.push(action),
+  const ui = { socket, authenticated, user: { id: role === 'PROVIDER' ? 'provider-1' : 'customer-1', role }, dispatch: action => actions.push(action),
+    useSearchParams() {
+      return [new URLSearchParams(navigation.state.location.search),
+        params => navigation.navigate({ search: new URLSearchParams(params).toString() })];
+    },
     useState(initial) { const index = cursor++; if (!(index in slots)) slots[index] = initial; return [slots[index], next => { slots[index] = typeof next === 'function' ? next(slots[index]) : next; }]; },
     useCallback(fn, deps) { const index = cursor++; const old = slots[index]; if (!old || deps.some((value, i) => value !== old.deps[i])) slots[index] = { fn, deps }; return slots[index].fn; },
     useRef(initial) { const index = cursor++; return slots[index] ||= { current: initial }; },
     useEffect(callback, deps) { const index = cursor++; const old = slots[index]; if (!old || deps.some((value, i) => value !== old.deps[i])) { old?.cleanup?.(); const effect = { deps }; slots[index] = effect; effects.push(() => { effect.cleanup = callback(); }); } },
   };
-  function render() { cursor = 0; effects = []; globalThis.chatUI = ui; tree = Page(); effects.forEach(run => run()); return tree; }
+  function render() { cursor = 0; effects = []; globalThis.chatUI = ui; tree = Page({ role }); effects.forEach(run => run()); return tree; }
   render();
-  return { socket, calls, actions, ui, listeners, render, get tree() { return tree; }, respond(fn) { response = fn; },
+  return { socket, calls, actions, ui, listeners, navigation, render, get tree() { return tree; }, respond(fn) { response = fn; },
     async settle() { await new Promise(resolve => setTimeout(resolve, 0)); render(); }, async ready() { await this.settle(); await this.settle(); },
     choose(id) { const button = all(tree, node => node.type === 'button' && node.key === id)[0]; assert.ok(button); button.props.onClick(); render(); },
-    focus() { listeners.get('focus')?.(); render(); }, unmount() { slots.forEach(slot => slot?.cleanup?.()); },
+    focus() { listeners.get('focus')?.(); render(); }, unmount() { slots.forEach(slot => slot?.cleanup?.()); navigation.dispose(); },
   };
 }
 
@@ -188,7 +201,7 @@ test('original chat layout, initials, composer classes, bubble classes and navig
   ];
   for (const value of classes) assert.ok(source.includes(`className="${value}"`), value);
   for (const value of ['bg-brand text-white rounded-br-xs', 'bg-white border border-line text-ink rounded-bl-xs shadow-2xs', 'ml-auto items-end', 'mr-auto items-start']) assert.ok(source.includes(value));
-  const h = harness(); await h.ready(); const link = all(h.tree, node => node.type === 'a')[0]; assert.equal(link.props.to, '/requests'); assert.equal(text(link), 'View Request'); h.unmount();
+  const h = harness(); await h.ready(); const link = all(h.tree, node => node.type === 'a')[0]; assert.equal(link.props.to, '/requests'); assert.deepEqual(link.props.state, { requestId }); assert.equal(text(link), 'View Request'); h.unmount();
 });
 
 const inputOf = h => all(h.tree, node => node.type === 'input')[0];
@@ -243,7 +256,10 @@ test('every reconnection resets room state, rejoins, and recovers missed persist
 });
 test('sending uses only socket transport and renders only the persisted server echo', async () => {
   const h = harness({ authenticated: true }); await connectChat(h); type(h, '  New real message  ');
-  send(h); assert.deepEqual(sends(h), [{ event: 'message:send', payload: { conversationId: id1, content: 'New real message' } }]);
+  send(h);
+  const [{ payload }] = sends(h);
+  assert.deepEqual(payload, { conversationId: id1, content: 'New real message', submissionId: payload.submissionId });
+  assert.ok(Number.isSafeInteger(payload.submissionId));
   assert.equal(text(h.tree).includes('New real message'), false); assert.equal(inputOf(h).props.value, '  New real message  '); assert.equal(inputOf(h).props.disabled, true);
   const echo = { ...message('persisted-own', id1, 'customer-1'), content: 'New real message', sentAt: '2026-10-28T00:00:00Z' };
   h.socket.server('message:new', echo); h.render(); assert.match(text(h.tree), /New real message/); assert.equal(inputOf(h).props.value, ''); assert.equal(inputOf(h).props.disabled, false);
@@ -347,4 +363,149 @@ test('a delayed history response merges with persisted events instead of overwri
   const live = { ...message('live-before-history'), content: 'Live event survives', sentAt: '2026-10-30T00:00:00Z' };
   h.socket.server('message:new', live); h.render(); finish({ messages: [message()] }); await h.settle();
   assert.match(text(h.tree), /Live event survives/); assert.equal(all(h.tree, node => node.key === 'live-before-history').length, 1); h.unmount();
+});
+
+const providerRow = (id, name) => ({
+  ...conversation(id), provider: undefined,
+  customer: { id: 'customer-1', fullName: name, phone: 'Private phone', email: 'Private email' },
+  request: { id: requestId, description: 'Private address text', status: 'OPEN' },
+  messages: [],
+});
+const providerUrl = id => `${ROUTES.providerMessages}?conversationId=${id}`;
+
+test('provider deep links select the exact authorized conversation on fresh entry and through history', async () => {
+  const app = await read('../src/App.jsx');
+  assert.match(app, /element: <ProviderOnlyRoute \/>[\s\S]*?path: ROUTES\.providerMessages, element: <MessagesPage role="PROVIDER" \/>/);
+  assert.equal(providerLoginDestination({ pathname: ROUTES.providerMessages, search: `?conversationId=${id2}` }), providerUrl(id2));
+  for (let reload = 0; reload < 2; reload++) {
+    const h = harness({
+      role: 'PROVIDER', authenticated: true, initialEntries: [providerUrl(id2)],
+      conversations: [providerRow(id1, 'First Customer'), providerRow(id2, 'Second Customer')],
+      respond: (config, fallback) => config.url === `/conversations/${id2}/messages`
+        ? { messages: [{ ...message('specific', id2, 'customer-1'), content: 'Only second-thread message' }] }
+        : fallback(config),
+    });
+    try {
+      await h.ready();
+      assert.equal(all(h.tree, node => node.type === 'button' && node.props.className?.includes('border-l-4'))[0].key, id2);
+      assert.match(text(h.tree), /Only second-thread message/);
+      assert.doesNotMatch(text(h.tree), /Private (phone|email|address)/);
+      assert.ok(!h.calls.some(call => call.url === `/conversations/${id1}` || call.url.startsWith('/repair-requests/')));
+      assert.equal(all(h.tree, node => node.type === 'a')[0].props.to, `/provider/job/${requestId}`);
+
+      h.choose(id1);
+      await h.ready();
+      assert.equal(h.navigation.state.location.search, `?conversationId=${id1}`);
+      await h.navigation.navigate(-1);
+      h.render();
+      await h.ready();
+      assert.match(text(h.tree), /Only second-thread message/);
+    } finally {
+      h.unmount();
+    }
+  }
+});
+
+test('provider deep links outside the inbox and forbidden details expose no selected history or room', async () => {
+  for (const listed of [false, true]) {
+    const h = harness({
+      role: 'PROVIDER', authenticated: true, initialEntries: [providerUrl(id2)],
+      conversations: listed ? [providerRow(id2, 'Customer')] : [providerRow(id1, 'Customer')],
+      respond: (config, fallback) => config.url === `/conversations/${id2}` ? Promise.reject(failure(403)) : fallback(config),
+    });
+    try {
+      await h.ready();
+      h.socket.server('connect');
+      h.render();
+      assert.match(text(h.tree), /conversation is unavailable/);
+      assert.doesNotMatch(text(h.tree), /Actual saved message/);
+      assert.equal(inputOf(h).props.disabled, true);
+      assert.ok(!h.socket.emissions.some(({ event }) => event === 'conversation:join'));
+      if (!listed) assert.ok(!h.calls.some(call => call.url.includes(id2) || call.url.includes(id1)));
+    } finally {
+      h.unmount();
+    }
+  }
+});
+
+test('provider sends one clarification and a customer reply re-enables the shared composer', async () => {
+  const h = harness({
+    role: 'PROVIDER', authenticated: true, conversations: [providerRow(id1, 'Customer')],
+    respond: (config, fallback) => config.url.endsWith('/messages') ? { messages: [] } : fallback(config),
+  });
+  try {
+    await connectChat(h);
+    assert.match(text(h.tree), /one clarification before the customer replies/);
+    type(h, 'Is the pipe leaking at a joint?');
+    send(h);
+    assert.equal(sends(h).length, 1);
+    h.socket.server('message:new', { ...message('clarification'), content: 'Is the pipe leaking at a joint?' });
+    h.render();
+    assert.match(text(h.tree), /wait for the customer's reply/);
+    assert.equal(inputOf(h).props.disabled, true);
+
+    h.socket.server('message:new', { ...message('reply', id1, 'customer-1'), content: 'Yes, at the joint.' });
+    h.render();
+    assert.match(text(h.tree), /Yes, at the joint/);
+    assert.equal(inputOf(h).props.disabled, false);
+    type(h, 'Could you measure it?');
+    send(h);
+    assert.equal(sends(h).length, 2);
+  } finally {
+    h.unmount();
+  }
+});
+
+test('correlated backend policy failures display safely, preserve the draft, and leave no message bubble', async () => {
+  const h = harness({
+    role: 'PROVIDER', authenticated: true, conversations: [providerRow(id1, 'Customer')],
+    respond: (config, fallback) => config.url.endsWith('/messages') ? { messages: [] } : fallback(config),
+  });
+  try {
+    await connectChat(h);
+    for (const [draft, backendMessage, expected] of [
+      ['Can you provide a photo?', 'Wait for the customer to reply before sending another message.', /already sent a clarification/],
+      ['Call 0300 1234567.', 'Contact details and off-platform arrangements cannot be shared before booking. Keep the conversation on Fixly.', /cannot be shared before booking/],
+    ]) {
+      type(h, draft);
+      send(h);
+      const { submissionId } = sends(h).at(-1).payload;
+      h.socket.server('chat:error', { event: 'message:send', message: 'Stale error', submissionId: submissionId + 100 });
+      h.render();
+      assert.equal(inputOf(h).props.disabled, true);
+      assert.doesNotMatch(text(h.tree), /Stale error/);
+      h.socket.server('chat:error', { event: 'message:send', message: backendMessage, submissionId });
+      h.render();
+      await h.settle();
+      assert.match(text(h.tree), expected);
+      assert.ok(!text(h.tree).includes(draft));
+      assert.equal(inputOf(h).props.value, draft);
+      assert.equal(inputOf(h).props.disabled, false);
+    }
+    assert.equal(sends(h).length, 2);
+  } finally {
+    h.unmount();
+  }
+});
+
+test('the customer inbox sees a new provider-initiated conversation on focus and can reply', async () => {
+  const h = harness({ authenticated: true, conversations: [] });
+  try {
+    await h.ready();
+    assert.match(text(h.tree), /No conversations yet/);
+    h.respond((config, fallback) => config.url === '/conversations'
+      ? { conversations: [{ ...conversation(), messages: [] }] }
+      : fallback(config));
+    h.focus();
+    await connectChat(h);
+    assert.match(text(h.tree), /Fixture Technician/);
+    assert.match(text(h.tree), /Carpenter/);
+    assert.deepEqual(all(h.tree, node => node.type === 'a')[0].props.state, { requestId });
+    type(h, 'The pipe is copper.');
+    send(h);
+    assert.equal(sends(h)[0].payload.conversationId, id1);
+    assert.equal(sends(h)[0].payload.content, 'The pipe is copper.');
+  } finally {
+    h.unmount();
+  }
 });

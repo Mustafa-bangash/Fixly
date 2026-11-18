@@ -221,3 +221,100 @@ The future frontend work can connect Ask Customer to the existing conversation
 endpoint and guide users through the waiting-for-reply and privacy errors.
 This subfeature requires no new UI, endpoint, socket event, schema or
 dependency.
+
+## Subfeature 3 — Provider Job Details Messaging Integration
+
+Implementation started on a clean `feature/provider-job-messaging` branch at
+`38471cc`. Local `main`, cached `origin/main`, and the starting commit matched.
+
+### Ask Customer and navigation
+
+1. A provider opens an authorized request at `/provider/job/:id`. Ask Customer
+   appears only after the details API succeeds.
+2. The action calls `POST /api/conversations` with `{requestId}` through the
+   shared credentialed Axios client. The session supplies the provider identity.
+   The action shows a loading state and uses an in-flight guard to prevent
+   duplicate clicks. Navigation or an account change aborts obsolete requests.
+3. The frontend validates that the returned conversation ID is a UUID and that
+   the conversation matches the current request and provider. A new or existing
+   conversation opens the same way at `/provider/messages?conversationId=<id>`.
+4. The provider route uses the existing chat screen. The URL selects a conversation
+   from the authorized inbox and supports refresh, Back, and direct entry. The
+   provider login return allowlist preserves this URL. The provider dashboard
+   links to the inbox for later access, including to existing historical threads.
+5. A manipulated or unavailable conversation ID shows a generic error without
+   selecting another conversation's messages. The room is joined only after
+   separate authorized detail and history reads. View Request links back to the
+   related protected request, which can itself become unavailable.
+
+Ask Customer failures keep the provider on the request. A network or malformed
+response allows another attempt. A 401 invokes the existing Redux session restore.
+A 403 or 404 shows the same safe unavailable message.
+
+### Shared inbox, message delivery and privacy
+
+The shared screen and hooks read the existing conversation list, detail and
+history APIs, validate participant IDs, and use the existing Socket.IO client
+to send and receive. The provider sees the customer's display name and a
+request link. Customer private contact data, exact addresses and coordinates
+are not rendered as structured fields. The customer's inbox and category
+lookup use their existing endpoints and refresh behavior. View Request passes
+the conversation's request ID to the existing customer request route so the
+customer can identify the right request when several have the same category.
+
+For an unbooked provider conversation, the UI explains the one-clarification rule.
+When the history window is complete and shows a provider message without a
+customer reply, the shared composer displays the waiting state. A saved customer
+reply re-enables the composer. A full history window can omit earlier replies,
+so the frontend leaves that decision to the server in those cases. The existing
+server-side privacy, rate and booking checks still apply to every send.
+
+A voluntary numeric `submissionId` on `message:send` is echoed on `chat:error`
+only for explicit application rejections. This is the sole backend contract
+addition and lets the shared UI distinguish a confirmed policy denial from
+an uncertain delivery. It keeps the draft editable after confirmed rejections,
+shows the privacy or waiting message, and never inserts an unsaved bubble.
+Clients that omit the ID still receive the original error payload. Unknown
+errors and disconnects retain the existing uncertain-delivery behavior.
+No persistence, eligibility, assignment or bid workflow changed.
+
+### Files changed
+
+| Repository-relative path | Purpose |
+| --- | --- |
+| `Frontend/Fixly-Client/src/pages/provider/ProviderJobDetailPage.jsx` | Add Ask Customer, request validation, retry, cancellation and navigation |
+| `Frontend/Fixly-Client/src/pages/provider/ProviderDashboardPage.jsx` | Link to the provider inbox |
+| `Frontend/Fixly-Client/src/App.jsx` | Register the shared chat screen under the provider guard |
+| `Frontend/Fixly-Client/src/utils/routes.js` | Define the provider messaging path |
+| `Frontend/Fixly-Client/src/utils/authNavigation.js` | Preserve provider inbox deep links after login |
+| `Frontend/Fixly-Client/src/api/messagingApi.js` | Add the existing conversation endpoint adapter and ID validation |
+| `Frontend/Fixly-Client/src/pages/customer/CustomerMessagesPage.jsx` | Reuse the existing inbox layout for providers and link each role to its request |
+| `Frontend/Fixly-Client/src/hooks/useCustomerMessages.js` | Load and select authorized conversations for either role and derive the provider waiting state |
+| `Frontend/Fixly-Client/src/hooks/useConversationChat.js` | Accept either conversation counterpart and correlate explicit send rejections |
+| `Frontend/Fixly-Client/test/providerJobFeed.test.js` | Test Ask Customer eligibility, duplicate clicks, retries, and navigation |
+| `Frontend/Fixly-Client/test/messagingRead.test.js` | Test provider selection, shared sending, customer replies and inbox compatibility |
+| `Backend/src/services/chatSocket.js` | Echo the optional submission ID on explicit rejections |
+| `Backend/test/preBidMessaging.test.js` | Verify socket policy errors with and without a submission ID |
+| `Backend/docs/pre-bid-messaging.md` | Document the frontend integration and verification |
+
+### Verification and limitations
+
+| Check | Actual result |
+| --- | --- |
+| Frontend `test/providerJobFeed.test.js` | 22 passed, including 5 new cases |
+| Frontend `test/messagingRead.test.js` | 46 passed, including 5 new cases |
+| All 12 frontend test files run individually with Node | 284 cases, 281 passed, 3 failed |
+| Backend messaging, message policy and provider request suites | 18, 6 and 22 passed respectively |
+| Frontend ESLint on changed files and backend syntax checks | Passed |
+| Frontend `npm run build` | Passed with Vite's bundle-size warning |
+| `git diff --check` | Passed |
+
+The three frontend failures reproduced on the archived starting commit. They
+are the header Messages unread-dot assertion and the provider-auth dashboard
+and public recovery route assertions. Frontend tests used mocked Axios and
+Socket.IO boundaries and an in-memory router. Backend transport tests ran over
+localhost with mocked Prisma and a disabled database target. Live multi-browser
+behavior and deployed refresh were not exercised. New customer conversations
+are visible on the existing inbox load or focus refresh, with no new inbox
+notification behavior. The history endpoint still supplies up to 100 messages,
+and the existing persisted-message reconciliation governs uncertain delivery.

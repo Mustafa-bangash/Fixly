@@ -24,7 +24,7 @@ import ResetPasswordPage from './pages/auth/ResetPasswordPage.jsx';
 // Customer Portal Pages
 import CustomerDashboardPage from './pages/customer/CustomerDashboardPage.jsx';
 import CustomerRequestsPage from './pages/customer/CustomerRequestsPage.jsx';
-import CustomerMessagesPage from './pages/customer/CustomerMessagesPage.jsx';
+import MessagesPage from './pages/customer/CustomerMessagesPage.jsx';
 import CustomerHistoryPage from './pages/customer/CustomerHistoryPage.jsx';
 import EmergencyPage from './pages/customer/EmergencyPage.jsx';
 import CustomerProfilePage from './pages/customer/CustomerProfilePage.jsx';
@@ -92,7 +92,7 @@ const router = createBrowserRouter([
         children: [
           { path: ROUTES.dashboard, element: <CustomerDashboardPage /> },
           { path: ROUTES.requests, element: <CustomerRequestsPage /> },
-          { path: ROUTES.messages, element: <CustomerMessagesPage /> },
+          { path: ROUTES.messages, element: <MessagesPage /> },
           { path: ROUTES.history, element: <CustomerHistoryPage /> },
           { path: ROUTES.profile, element: <CustomerProfilePage /> },
           {
@@ -110,6 +110,7 @@ const router = createBrowserRouter([
           { path: ROUTES.providerDashboard, element: <ProviderDashboardPage /> },
           { path: ROUTES.providerRequests, element: <ProviderRequestsPage /> },
           { path: ROUTES.providerJobDetail, element: <ProviderJobDetailPage /> },
+          { path: ROUTES.providerMessages, element: <MessagesPage role="PROVIDER" /> },
           { path: ROUTES.providerEarnings, element: <ProviderEarningsPage /> },
           { path: ROUTES.providerReviews, element: <ProviderReviewsPage /> },
         ],

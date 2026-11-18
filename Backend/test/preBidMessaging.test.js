@@ -510,16 +510,17 @@ test('Socket.IO rejects private content and broadcasts only successful messages'
       peer.emit('conversation:join', { conversationId: id });
       assert.deepEqual(await peer.event(), ['conversation:joined', { conversationId: id }]);
     }
-    for (const [peer, content] of [
-      [provider, 'WhatsApp me at 03001234567'],
-      [customer, 'Skip the booking process'],
+    for (const [peer, content, submissionId] of [
+      [provider, 'WhatsApp me at 03001234567', 12],
+      [customer, 'Skip the booking process', undefined],
     ]) {
-      peer.emit('message:send', { conversationId: id, content });
+      peer.emit('message:send', { conversationId: id, content, submissionId });
       const [event, error] = await peer.event();
       assert.equal(event, 'chat:error');
       assert.equal(error.event, 'message:send');
       assert.match(error.message, /cannot be shared before booking/);
       assert.equal(error.message.includes(content), false);
+      assert.equal(error.submissionId, submissionId);
     }
     assert.equal(activityWrites, 0);
     assert.equal(messages.length, 0);

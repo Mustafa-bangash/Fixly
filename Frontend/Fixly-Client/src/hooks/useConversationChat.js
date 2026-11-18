@@ -14,10 +14,12 @@ export function mergeMessages(...groups) {
 }
 
 const uncertainText = 'Delivery is unconfirmed. Your draft is preserved; no message has been resent. Return to this conversation to check its history.';
+let nextSubmissionId = 0;
+const waitForReply = 'Wait for the customer to reply before sending another message.';
 const authenticationErrors = new Set(['Authentication required', 'Invalid authentication token', 'Invalid or expired authentication token', 'Session expired. Please log in again.']);
 
 // Socket transport only. The existing read integration owns HTTP history and permission checks.
-export default function useConversationChat({ enabled, userId, conversationId, providerId, authorized, permitted, messages, onMessage, onReconcile, onAuthError }) {
+export default function useConversationChat({ enabled, userId, conversationId, counterpartId, authorized, permitted, messages, onMessage, onReconcile, onAuthError }) {
   const [connection, setConnection] = useState({ ownerId: null, connected: false, generation: 0, error: '' });
   const [room, setRoom] = useState({ ownerId: null, id: null, generation: 0, joined: false, error: '' });
   const [drafts, setDrafts] = useState({ ownerId: null, values: {} });
@@ -74,14 +76,28 @@ export default function useConversationChat({ enabled, userId, conversationId, p
         callbacks.current.onAuthError();
       }
     };
+    const rejectSubmission = data => {
+      const operation = pending.current;
+      if (data?.event !== 'message:send' || !operation || operation.ownerId !== userId ||
+          operation.submissionId !== data.submissionId) return;
+      clearTimeout(timer.current);
+      pending.current = null;
+      const message = typeof data.message === 'string' ? data.message : 'Unable to send the message.';
+      setSendState({ ownerId: userId, id: operation.id, pending: false, error: message === waitForReply
+        ? "You've already sent a clarification. Please wait for the customer's reply."
+        : message });
+      callbacks.current.onReconcile();
+    };
     socket.on('connect', connect);
     socket.on('disconnect', disconnect);
     socket.on('connect_error', reject);
+    socket.on('chat:error', rejectSubmission);
     if (socket.connected) connect(); else socket.connect();
     return () => {
       socket.off('connect', connect);
       socket.off('disconnect', disconnect);
       socket.off('connect_error', reject);
+      socket.off('chat:error', rejectSubmission);
       clearTimeout(timer.current);
       // A temporary session check must not make an uncertain send retryable.
       markUncertain();
@@ -100,13 +116,14 @@ export default function useConversationChat({ enabled, userId, conversationId, p
     };
     const receive = message => {
       if (!validPersistedMessage(message) || message.conversationId !== conversationId ||
-          ![userId, providerId].includes(message.senderId)) return;
+          ![userId, counterpartId].includes(message.senderId)) return;
       reconcileMessages([message]);
       callbacks.current.onMessage(message);
     };
     const fail = data => {
       if (!['conversation:join', 'message:send'].includes(data?.event)) return;
-      // Errors have no conversation/submission ID; do not claim a particular send failed.
+      if (data.event === 'message:send' && data.submissionId !== undefined) return;
+      // Legacy or unexpected errors cannot confirm the outcome of a particular send.
       markUncertain();
       setRoom({ ownerId: userId, id: conversationId, generation: connection.generation, joined: false,
         error: 'Chat access or sending was refused. Check this conversation again; no message has been automatically resent.' });
@@ -123,13 +140,17 @@ export default function useConversationChat({ enabled, userId, conversationId, p
       if (pending.current?.id === conversationId) markUncertain();
       if (socket.connected) socket.emit('conversation:leave', { conversationId });
     };
-  }, [connected, connection.generation, conversationId, providerId, authorized, userId, markUncertain, reconcileMessages]);
+  }, [connected, connection.generation, conversationId, counterpartId, authorized, userId, markUncertain, reconcileMessages]);
 
   const joined = connected && room.ownerId === userId && room.id === conversationId && room.generation === connection.generation && room.joined;
   const canSend = Boolean(joined && permitted && authorized);
   const isPending = sendState.ownerId === userId && sendState.pending;
   const draft = drafts.ownerId === userId ? drafts.values[conversationId] || '' : '';
-  const setDraft = value => setDrafts(previous => ({ ownerId: userId, values: { ...(previous.ownerId === userId ? previous.values : {}), [conversationId]: value } }));
+  const setDraft = value => {
+    setDrafts(previous => ({ ownerId: userId, values: { ...(previous.ownerId === userId ? previous.values : {}), [conversationId]: value } }));
+    setSendState(previous => previous.ownerId === userId && previous.id === conversationId && !previous.pending
+      ? { ...previous, error: '' } : previous);
+  };
   const sendMessage = () => {
     if (!canSend || !socket.connected || pending.current) return;
     const content = draft.trim();
@@ -137,15 +158,16 @@ export default function useConversationChat({ enabled, userId, conversationId, p
       setSendState({ ownerId: userId, pending: false, error: !content ? 'Please enter a message.' : 'Messages must not exceed 5,000 characters.' });
       return;
     }
-    pending.current = { ownerId: userId, id: conversationId, content, knownIds: new Set(messages.map(message => message.id)), uncertain: false };
+    const submissionId = ++nextSubmissionId;
+    pending.current = { ownerId: userId, id: conversationId, submissionId, content, knownIds: new Set(messages.map(message => message.id)), uncertain: false };
     setSendState({ ownerId: userId, pending: true, error: '' });
     timer.current = setTimeout(() => { markUncertain(); callbacks.current.onReconcile(); }, 15000);
     // volatile prevents disconnected transport buffering and silent delivery after reconnect.
-    socket.volatile.emit('message:send', { conversationId, content });
+    socket.volatile.emit('message:send', { conversationId, content, submissionId });
   };
   return {
     draft, setDraft, sendMessage, pending: isPending, canSend, reconcileMessages,
-    error: (sendState.ownerId === userId ? sendState.error : '') ||
+    error: (sendState.ownerId === userId && (!sendState.id || sendState.id === conversationId) ? sendState.error : '') ||
       (connection.ownerId === userId ? connection.error : '') ||
       (room.ownerId === userId && room.id === conversationId ? room.error : '') ||
       (authorized && !permitted ? 'This conversation is read-only.' : ''),

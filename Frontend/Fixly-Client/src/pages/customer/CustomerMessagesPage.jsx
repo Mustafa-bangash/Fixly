@@ -1,9 +1,24 @@
 import useCustomerMessages, { chatDate } from '../../hooks/useCustomerMessages.js';
-import { Link } from 'react-router-dom';
+import { generatePath, Link, useSearchParams } from 'react-router-dom';
 import { ROUTES } from '../../utils/routes.js';
+import { isProviderRequestId } from '../../api/providerRequestApi.js';
 
-export default function CustomerMessagesPage() {
-  const { conversations, activeConvo, selectConversation, messages, listLoading, listError, historyLoading, historyError, userId, draft, setDraft, sendMessage, canSend, sending, sendError } = useCustomerMessages();
+export default function MessagesPage({ role = 'CUSTOMER' } = {}) {
+  const provider = role === 'PROVIDER';
+  const [search, setSearch] = useSearchParams();
+  const conversationId = provider ? search.get('conversationId') : null;
+  const {
+    conversations, activeConvo, selectConversation, messages, listLoading, listError, historyLoading,
+    historyError, userId, draft, setDraft, sendMessage, canSend, sending, sendError, awaitingFirstReply, waitingForReply,
+  } = useCustomerMessages({ role, conversationId });
+  const select = id => {
+    if (provider) setSearch({ conversationId: id });
+    else selectConversation(id);
+  };
+  const requestLink = provider
+    ? (activeConvo && isProviderRequestId(activeConvo.requestId)
+      ? generatePath(ROUTES.providerJobDetail, { id: activeConvo.requestId }) : ROUTES.providerRequests)
+    : ROUTES.requests;
   const listText = listLoading ? 'Loading conversations...' : listError || (conversations.length === 0 ? 'No conversations yet.' : '');
   const messageText = listText || (historyLoading ? 'Loading messages...' : historyError || sendError || (messages.length === 0 ? 'No messages yet.' : ''));
   const handleSendMessage = event => {
@@ -15,12 +30,12 @@ export default function CustomerMessagesPage() {
     <div className="mx-auto max-w-[1000px] space-y-5">
       <div>
         <h1 className="text-2xl sm:text-3xl font-bold text-navy">Messages & Chat</h1>
-        <p className="mt-1 text-sm text-muted">Direct communication with your selected service providers.</p>
+        <p className="mt-1 text-sm text-muted">{provider ? 'Clarify repair requirements with customers.' : 'Direct communication with your selected service providers.'}</p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-[320px_1fr] rounded-xl border border-line bg-white shadow-2xs overflow-hidden min-h-[520px]">
         
-        {/* Left: Provider Chat List */}
+        {/* Left: Conversation list */}
         <div className="border-r border-line bg-page/40">
           <div className="p-3.5 border-b border-line bg-white">
             <h2 className="text-xs font-bold text-navy uppercase tracking-wider">Conversations</h2>
@@ -31,17 +46,17 @@ export default function CustomerMessagesPage() {
               <button
                 key={convo.id}
                 type="button"
-                onClick={() => selectConversation(convo.id)}
+                onClick={() => select(convo.id)}
                 className={`w-full p-4 text-left transition-colors flex items-start gap-3 cursor-pointer ${
                   activeConvo?.id === convo.id ? 'bg-brand-light/60 border-l-4 border-brand' : 'bg-white hover:bg-slate-50'
                 }`}
               >
                 <div className="flex h-11 w-11 items-center justify-center rounded-full bg-navy text-sm font-bold text-white shrink-0">
-                  {convo.providerName.charAt(0)}
+                  {convo.counterpartName.charAt(0)}
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between">
-                    <span className="text-sm font-bold text-navy truncate">{convo.providerName}</span>
+                    <span className="text-sm font-bold text-navy truncate">{convo.counterpartName}</span>
                     <span className="text-[11px] text-muted">{convo.time}</span>
                   </div>
                   <p className="text-xs text-brand font-medium truncate">{convo.service}</p>
@@ -59,21 +74,22 @@ export default function CustomerMessagesPage() {
           <div className="p-4 border-b border-line flex items-center justify-between bg-page/30">
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-full bg-navy text-sm font-bold text-white">
-                {activeConvo?.providerName.charAt(0) || ''}
+                {activeConvo?.counterpartName.charAt(0) || ''}
               </div>
               <div>
                 <h3 className="text-sm font-bold text-navy flex items-center gap-1.5">
-                  {activeConvo?.providerName || listText}
+                  {activeConvo?.counterpartName || listText}
                   <span hidden className="text-xs text-green-700 font-semibold bg-green-50 px-1.5 py-0.5 rounded border border-green-200"></span>
                 </h3>
                 <p className="text-xs text-muted">{activeConvo?.service || ''}</p>
               </div>
             </div>
             <Link
-              to={ROUTES.requests}
+              to={requestLink}
+              state={!provider && activeConvo ? { requestId: activeConvo.requestId } : undefined}
               className="text-xs font-semibold text-brand hover:underline"
             >
-              View Request
+              {provider && requestLink === ROUTES.providerRequests ? 'Available Jobs' : 'View Request'}
             </Link>
           </div>
 
@@ -101,6 +117,14 @@ export default function CustomerMessagesPage() {
             ))}
           </div>
 
+          {awaitingFirstReply && (
+            <p role="status" className="px-4 pb-2 text-xs text-muted">
+              {waitingForReply
+                ? "You've already sent a clarification. Please wait for the customer's reply."
+                : 'You can send one clarification before the customer replies.'}
+            </p>
+          )}
+
           {/* Input Bar */}
           <form onSubmit={handleSendMessage} className="p-3 border-t border-line flex gap-2 bg-white">
             <input
@@ -108,6 +132,7 @@ export default function CustomerMessagesPage() {
               value={draft}
               onChange={event => setDraft(event.target.value)}
               disabled={!canSend || sending}
+              aria-label="Message"
               placeholder="Type your message..."
               className="flex-1 rounded-xl border border-line px-4 py-2.5 text-sm text-ink outline-none focus:border-brand"
             />

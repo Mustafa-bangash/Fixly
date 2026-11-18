@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { isConversationId, openProviderConversation } from '../../api/messagingApi.js';
 import { getProviderRequest, isProviderRequestId } from '../../api/providerRequestApi.js';
 import { restoreSession, selectCurrentUser } from '../../store/authSlice.js';
 import { requestDate } from '../../utils/customerRequests.js';
@@ -68,8 +69,50 @@ function DetailsError({ message, onRetry }) {
   );
 }
 
-function RequestDetails({ id }) {
+function RequestDetails({ id, providerId }) {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
+  const opening = useRef(null);
+  const [openingConversation, setOpeningConversation] = useState(false);
+  const [conversationError, setConversationError] = useState('');
+
+  useEffect(() => () => opening.current?.abort(), []);
+
+  async function askCustomer(requestId) {
+    if (opening.current) return;
+    const controller = new AbortController();
+    opening.current = controller;
+    setOpeningConversation(true);
+    setConversationError('');
+    try {
+      const { conversation } = await openProviderConversation(requestId, controller.signal);
+      if (controller.signal.aborted) return;
+      if (!isConversationId(conversation?.id) || conversation.requestId !== requestId ||
+          conversation.providerId !== providerId) {
+        throw new Error('Invalid conversation response');
+      }
+      await navigate({
+        pathname: ROUTES.providerMessages,
+        search: new URLSearchParams({ conversationId: conversation.id }).toString(),
+      });
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      const status = error?.response?.status;
+      if (status === 401) {
+        setConversationError('Your session could not be confirmed. Please sign in again.');
+        dispatch(restoreSession());
+      } else {
+        setConversationError(status === 403 || status === 404
+          ? 'A conversation is unavailable for this repair request.'
+          : 'Unable to open the conversation. Please try again.');
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        opening.current = null;
+        setOpeningConversation(false);
+      }
+    }
+  }
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState(null);
   const [failedMedia, setFailedMedia] = useState(new Set());
@@ -116,7 +159,12 @@ function RequestDetails({ id }) {
         <h1 className="wrap-break-word text-2xl font-bold text-navy sm:text-3xl">{request.category?.name || 'Repair request'}</h1>
         {request.status && <span className="rounded-full bg-brand-light px-3 py-1 text-xs font-semibold text-brand">{request.status}</span>}
         {request.isEmergency && <span className="rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-danger">Emergency</span>}
+        <button type="button" disabled={openingConversation} onClick={() => askCustomer(request.id)}
+          className="rounded-xl bg-brand px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#1648a0] disabled:opacity-50 sm:ml-auto">
+          {openingConversation ? 'Opening conversation…' : 'Ask Customer'}
+        </button>
       </header>
+      {conversationError && <p role="alert" className="text-sm text-danger">{conversationError}</p>}
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
         <div className="min-w-0 space-y-6">
@@ -159,7 +207,7 @@ export default function ProviderJobDetailPage() {
       </Link>
       {!isProviderRequestId(id)
         ? <DetailsError message="This repair request link is invalid." />
-        : providerId && <RequestDetails key={`${providerId}:${id}`} id={id} />}
+        : providerId && <RequestDetails key={`${providerId}:${id}`} id={id} providerId={providerId} />}
     </div>
   );
 }
