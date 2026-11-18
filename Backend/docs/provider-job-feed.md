@@ -582,3 +582,96 @@ was implemented here. No Subfeature 3 work started.
 Git status for this subfeature: five modified files, all unstaged/uncommitted on
 `feature/provider-job-feed`; no branch switch, stage, commit, merge or push by the
 agent. Suggested commit message for user review: `feature/provider-job-feed`.
+
+## Subfeature 3 — Frontend Job Feed Integration
+
+### Objective and implementation
+
+Implemented on 2026-11-18 (Asia/Karachi) on `feature/provider-job-feed` from
+clean starting commit `790b51d`. Available Jobs now displays eligible customer
+repair requests through the existing provider route. The implementation reviewed
+the backend contract and existing provider UI, added the Axios adapter, replaced
+the feed and details prototypes, removed misleading dashboard content, and added
+frontend regression coverage.
+
+| Repository-relative path | Responsibility |
+| --- | --- |
+| `Frontend/Fixly-Client/src/api/providerRequestApi.js` | Read one authenticated page, validate the response envelope and card field types, and collapse duplicate IDs within the page |
+| `Frontend/Fixly-Client/src/pages/provider/ProviderRequestsPage.jsx` | Manage feed state, render cards and status messages, and handle search, pagination, retry and detail links |
+| `Frontend/Fixly-Client/src/pages/provider/ProviderDashboardPage.jsx` | Preserve the dashboard greeting, Browse Available Jobs action and quick links while removing prototype statistics, activity, tracking links and the fabricated verification banner |
+| `Frontend/Fixly-Client/src/pages/provider/ProviderJobDetailPage.jsx` | Show a neutral placeholder and a link back to Available Jobs |
+| `Frontend/Fixly-Client/test/providerJobFeed.test.js` | Exercise transformed frontend components and the real Axios adapter with a mocked transport |
+| `Backend/docs/provider-job-feed.md` | Record this integration, verification results and the scope of Subfeature 4 |
+
+### API, state and behavior
+
+- The adapter uses the shared Axios client with its existing cookie and API base
+  configuration. It reads `GET /api/provider/requests?page=1&limit=20`, starting
+  on page 1, and consumes `{requests, pagination: {page, limit, total, totalPages}}`.
+  Only page and limit are sent. The existing provider route guard and Redux
+  session remain the source of frontend identity.
+- Feed page, retry attempt, search and response state live in the feed component
+  scoped to the authenticated provider ID. Superseded requests are aborted,
+  including on account changes. Strict Mode's discarded setup can cancel before
+  dispatching an HTTP request. A page replacement clears previous cards while
+  loading, and search changes make no network calls.
+- Backend eligibility applies to every result. Saved PENDING and APPROVED
+  categories qualify, REJECTED categories are excluded, and a provider without
+  eligible categories receives an empty feed. The frontend applies no geography
+  or professional-verification condition. Cards display category, description,
+  general service area, posting timestamp (submitted first, with created as a
+  fallback), deadline, status and the emergency flag when present. Missing
+  area or dates have explicit fallbacks. Structured customer fields, exact
+  address and coordinates are never rendered.
+- Previous and Next use server pagination and respect the API cap of 1,000,000
+  pages. A page beyond current totals offers a First page action. Failed pages
+  can be retried, or the provider can go back from page 2 or later. Results are
+  replaced per page rather than appended. Offset pagination can shift between
+  page reads when the underlying feed changes.
+- Search matches category names and descriptions on the displayed page. It is
+  labeled accordingly and offers Clear search when no requests match. Search
+  changes keep the current page, and moving between pages clears the search.
+  The mock category and city dropdowns were removed.
+- Loading, empty feed, empty page, no search match and failed reads have their
+  own UI states. Failed reads show safe messages and a Retry action. A 401 or a
+  deleted-account 404 dispatches the existing Redux session restoration, and the
+  provider guard handles reauthentication. A 403 shows a provider-role message.
+- View Details links use the returned repair request ID at `/provider/job/:id`.
+  The route remains protected alongside the existing provider navigation and
+  shows the placeholder on direct visits as well. The feed's fake jobs, bid
+  modal and success confirmation, and the details screen's mock assignment
+  records and progress controls were removed. No backend or dependency change
+  was required.
+
+### Verification and limits
+
+Commands ran from `Frontend/Fixly-Client` unless noted.
+
+| Check | Actual result |
+| --- | --- |
+| `node test/providerJobFeed.test.js` | 9 passed, 0 failed |
+| Each `test/*.test.js` run directly with Node | 266 cases across 12 files, 263 passed and 3 failed, zero skipped or cancelled |
+| `npm run lint` | 6 errors and 1 warning, all in the existing `ProviderOnboardingPage.jsx` |
+| ESLint on the changed JavaScript and JSX files | Passed |
+| `npm run build` | Passed. Vite warned that the main JavaScript chunk exceeds 500 kB after minification |
+| Repository root `git diff --check` | Passed |
+
+The same three test failures and onboarding lint findings were reproduced using
+an archived copy of the starting commit and the same installed dependencies.
+The failed tests are the Messages unread-dot assertion in `header.test.js` and
+the dashboard and public recovery route assertions in `providerAuth.test.js`.
+The new suite covers authenticated retrieval, safe card content, cross-city and
+missing areas, date fallbacks, loading and empty states, error and retry, auth
+restoration, page boundaries and recovery, stale requests, search, provider links,
+and removal of fake bid and progress actions.
+
+The tests use mocked HTTP transport. Live browser and backend integration,
+including cookie delivery and CORS, was not exercised. Request descriptions are
+customer-entered text and can contain details supplied by the customer.
+
+Subfeature 4 should replace the placeholder using
+`GET /api/provider/requests/:requestId`, retaining the guard and safe handling of
+invalid, unauthorized and unavailable requests. It should render the authorized
+details and supported media, handle null location, and account for requests that
+become unavailable after the feed was loaded. Bidding, acceptance, assignment and
+job progress remain outside this integration.
