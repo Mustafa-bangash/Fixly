@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { restoreSession, selectCurrentUser } from '../../store/authSlice.js';
-import { getMyRepairRequest } from '../../api/repairRequestApi.js';
-import { ACTIVE_REQUEST_STATUSES, CLOSED_REQUEST_STATUSES, loadAllMyRepairRequestOffers, offerPresentation, offersError, loadAllMyRepairRequests, requestError, requestPresentation, validRequest } from '../../utils/customerRequests.js';
+import { cancelRepairRequest, getMyRepairRequest } from '../../api/repairRequestApi.js';
+import { groupCustomerRequests, isUnbookedBiddingRequest, loadAllMyRepairRequestOffers, offerPresentation, offersError, loadAllMyRepairRequests, requestDate, requestError, requestPresentation, validRequest } from '../../utils/customerRequests.js';
 import { Link, useLocation } from 'react-router-dom';
 import { ROUTES } from '../../utils/routes.js';
 
@@ -50,15 +50,44 @@ export default function CustomerRequestsPage() {
   const detailMatches = detail.ownerId === user?.id && detail.id === selectedId && detail.attempt === detailAttempt;
   const detailError = detailMatches ? detail.error : '';
   const requests = !listLoading ? list.requests : [];
-  const activeRequests = requests.filter(request => ACTIVE_REQUEST_STATUSES.includes(request.status));
-  const closedRequests = requests.filter(request => CLOSED_REQUEST_STATUSES.includes(request.status));
+  const [deadlineTick, setDeadlineTick] = useState(0);
+  useEffect(() => {
+    if (listLoading) return;
+    const now = Date.now();
+    let nextDeadline = Infinity;
+    for (const request of list.requests) {
+      if (!isUnbookedBiddingRequest(request)) continue;
+      const deadline = Date.parse(request.biddingDeadline);
+      if (deadline > now && deadline < nextDeadline) nextDeadline = deadline;
+    }
+    if (!Number.isFinite(nextDeadline)) return;
+    const timer = window.setTimeout(() => setDeadlineTick(value => value + 1),
+      Math.min(nextDeadline - now, 2_147_483_647));
+    return () => window.clearTimeout(timer);
+  }, [listLoading, list.requests, deadlineTick]);
+  useEffect(() => {
+    const refresh = () => setDeadlineTick(value => value + 1);
+    const refreshVisible = () => { if (!document.hidden) refresh(); };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refreshVisible);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refreshVisible);
+    };
+  }, []);
+  const requestGroups = groupCustomerRequests(requests);
   const currentRequest = detailMatches ? requestPresentation(detail.request) : null;
   const unsupportedAction = () => window.alert('This action is not available yet. No changes have been made.');
 
   // Navigation / View states matching prototype: 'list' | 'offers' | 'offer_detail' | 'job_tracking' | 'payment' | 'rating' | 'thank_you'
   const [currentView, setCurrentView] = useState(initialRequestId ? 'offers' : 'list');
   const [activeTab, setActiveTab] = useState('active');
-  const visibleRequests = activeTab === 'active' ? activeRequests : closedRequests; // 'active' or 'completed'
+  const visibleRequests = requestGroups[activeTab];
+  const requestTabs = [
+    ['active', `Active Requests (${requestGroups.active.length})`, 'No active requests.'],
+    ['expired', `Expired Requests (${requestGroups.expired.length})`, 'No expired requests yet.'],
+    ['completed', 'Completed / Closed', 'No completed or closed requests.'],
+  ];
   
   // Selected request & provider state
   const [offersAttempt, setOffersAttempt] = useState(0);
@@ -84,7 +113,17 @@ export default function CustomerRequestsPage() {
   const selectedProvider = selectedOffer?.ownerId === user?.id && selectedOffer?.requestId === selectedId
     ? providers.find(provider => provider.id === selectedOffer.id) : null;
   const [showConfirmModal, setShowConfirmModal] = useState(false);
-  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [cancellation, setCancellation] = useState(null);
+  const cancellationInFlight = useRef(null);
+  useEffect(() => () => {
+    cancellationInFlight.current?.abort();
+    cancellationInFlight.current = null;
+  }, [user?.id]);
+  const showCancelModal = Boolean(cancelTarget && cancelTarget.ownerId === user?.id && currentView === 'list');
+  const cancelState = cancellation?.ownerId === user?.id ? cancellation : null;
+  const cancelling = cancelState?.pending === true;
+  const cancelled = currentRequest?.status === 'CANCELLED';
   const [showProblemModal, setShowProblemModal] = useState(false);
   const reportFlagged = false;
 
@@ -113,8 +152,52 @@ export default function CustomerRequestsPage() {
   const handlePaySubmit = (event) => { event.preventDefault(); unsupportedAction(); };
   const handleRatingSubmit = (event) => { event.preventDefault(); unsupportedAction(); };
 
+  async function confirmCancellation() {
+    if (!showCancelModal || cancellationInFlight.current) return;
+    const { id, ownerId } = cancelTarget;
+    const controller = new AbortController();
+    cancellationInFlight.current = controller;
+    setCancellation({ ...cancelTarget, pending: true });
+    try {
+      const { request } = await cancelRepairRequest(id, controller.signal);
+      if (controller.signal.aborted) return;
+      if (request?.id !== id || request.status !== 'CANCELLED' || request.canCancel !== false) {
+        throw new Error('Invalid cancellation response');
+      }
+      setDetail(previous => previous.ownerId === ownerId && previous.id === id && previous.request
+        ? { ...previous, request: { ...previous.request, status: request.status, canCancel: false } } : previous);
+      setListAttempt(value => value + 1);
+      setOffersAttempt(value => value + 1);
+      setCancelTarget(null);
+      setCancellation({ ...cancelTarget, success: true });
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      const status = error.response?.status;
+      let message = 'Unable to confirm cancellation. Please try again.';
+      if ([404, 409].includes(status)) {
+        message = status === 409 ? 'This request can no longer be cancelled.' : 'This request is no longer available.';
+        setCancelTarget(null);
+        setDetailAttempt(value => value + 1);
+        setListAttempt(value => value + 1);
+        setOffersAttempt(value => value + 1);
+      }
+      if (status === 401) {
+        message = 'Your session has expired. Please sign in again.';
+        dispatch(restoreSession());
+      }
+      setCancellation({ ...cancelTarget, error: message });
+    } finally {
+      if (cancellationInFlight.current === controller) cancellationInFlight.current = null;
+    }
+  }
+
   return (
     <div className="mx-auto max-w-[960px] space-y-6">
+      {!showCancelModal && currentView === 'list' && (cancelState?.success || cancelState?.error) && (
+        <p role={cancelState.error ? 'alert' : 'status'} className="rounded-lg border border-line bg-white px-4 py-3 text-sm text-navy">
+          {cancelState.error || 'Repair request cancelled.'}
+        </p>
+      )}
 
       {/* ========================================================================= */}
       {/* VIEW 1: REQUESTS LIST (DEFAULT)                                          */}
@@ -135,37 +218,27 @@ export default function CustomerRequestsPage() {
           </div>
 
           {/* Filter Tabs */}
-          <div className="flex border-b border-line gap-4">
-            <button
+          <div className="flex border-b border-line gap-4 flex-wrap">
+            {requestTabs.map(([tab, label]) => <button
+              key={tab}
               type="button"
-              onClick={() => setActiveTab('active')}
+              aria-pressed={activeTab === tab}
+              onClick={() => setActiveTab(tab)}
               className={`pb-3 text-sm font-bold transition-all cursor-pointer ${
-                activeTab === 'active'
+                activeTab === tab
                   ? 'border-b-2 border-brand text-brand'
                   : 'text-muted hover:text-navy'
               }`}
             >
-              Active Requests ({activeRequests.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('completed')}
-              className={`pb-3 text-sm font-bold transition-all cursor-pointer ${
-                activeTab === 'completed'
-                  ? 'border-b-2 border-brand text-brand'
-                  : 'text-muted hover:text-navy'
-              }`}
-            >
-              Completed / Closed
-            </button>
+              {label}
+            </button>)}
           </div>
 
           {/* List Content */}
           {!listLoading && !listError && visibleRequests.length > 0 ? (
             <div className="space-y-4">
-              {visibleRequests.map(request => {
-                const currentRequest = requestPresentation(request);
-                return <div key={request.id} className="rounded-xl border border-line bg-white p-5 sm:p-6 shadow-2xs hover:border-brand transition-all">
+              {visibleRequests.map(currentRequest => {
+                return <div key={currentRequest.id} className="rounded-xl border border-line bg-white p-5 sm:p-6 shadow-2xs hover:border-brand transition-all">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-line pb-3.5">
                   <div className="flex items-center gap-2">
                     <span className="font-bold text-navy text-sm"></span>
@@ -176,7 +249,7 @@ export default function CustomerRequestsPage() {
                     )}
                   </div>
                   <span className="rounded-full bg-brand-light px-3 py-1 text-xs font-semibold text-brand">
-                    {currentRequest.status} · {currentRequest.bidCount} Bids Received
+                    {currentRequest.statusLabel} · {currentRequest.bidCount} Bids Received
                   </span>
                 </div>
 
@@ -188,9 +261,23 @@ export default function CustomerRequestsPage() {
 
                 <div className="mt-4 pt-3.5 border-t border-line flex items-center justify-between flex-wrap gap-3">
                   <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-200">
-                    ⚡ {currentRequest.bidCount} bids · {currentRequest.biddingClosesIn}
+                    ⚡ {currentRequest.bidCount} bids{activeTab === 'expired'
+                      ? ` · Deadline: ${requestDate(currentRequest.biddingDeadline)}`
+                      : currentRequest.biddingClosesIn && ` · ${currentRequest.biddingClosesIn}`}
                   </span>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    {currentRequest.canCancel && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCancellation(null);
+                          setCancelTarget({ ownerId: user.id, id: currentRequest.id, service: currentRequest.service, description: currentRequest.problem });
+                        }}
+                        className="rounded-lg border border-line px-4 py-2 text-xs font-semibold text-danger hover:bg-red-50 cursor-pointer"
+                      >
+                        Cancel Request
+                      </button>
+                    )}
                     <Link
                       to={ROUTES.messages}
                       className="rounded-lg border border-line px-4 py-2 text-xs font-semibold text-navy hover:bg-slate-50 transition-colors"
@@ -199,10 +286,10 @@ export default function CustomerRequestsPage() {
                     </Link>
                     <button
                       type="button"
-                      onClick={() => { setSelectedId(request.id); setDetailAttempt(value => value + 1); setOffersAttempt(value => value + 1); setCurrentView('offers'); }}
+                      onClick={() => { setSelectedId(currentRequest.id); setDetailAttempt(value => value + 1); setOffersAttempt(value => value + 1); setCurrentView('offers'); }}
                       className="rounded-lg bg-brand px-5 py-2 text-xs font-bold text-white hover:bg-[#1648a0] transition-colors cursor-pointer shadow-2xs"
                     >
-                      Compare Offers ({currentRequest.bidCount}) →
+                      {currentRequest.status === 'CANCELLED' ? 'View Offers' : 'Compare Offers'} ({currentRequest.bidCount}) →
                     </button>
                   </div>
                 </div>
@@ -211,7 +298,7 @@ export default function CustomerRequestsPage() {
             </div>
           ) : (
             <div className="rounded-xl border border-line bg-white p-8 text-center text-sm text-muted" role={listError ? 'alert' : 'status'}>
-              <p>{listLoading ? 'Loading requests...' : listError || (activeTab === 'active' ? 'No active requests.' : 'No completed or closed requests.')}</p>
+              <p>{listLoading ? 'Loading requests...' : listError || requestTabs.find(([tab]) => tab === activeTab)[2]}</p>
               {listError && <button type="button" className="mt-2 inline-block font-semibold text-brand hover:underline" onClick={() => setListAttempt(value => value + 1)}>Try again</button>}
               <Link to={ROUTES.history} className="mt-2 inline-block font-semibold text-brand hover:underline">
                 View Past Completed Jobs in Repair History →
@@ -252,7 +339,7 @@ export default function CustomerRequestsPage() {
               </p>
             </div>
             <div className="text-xs font-bold text-brand bg-brand-light px-3.5 py-2 rounded-lg border border-brand/20">
-              ⏱ <span>{currentRequest.biddingClosesIn}</span>
+              {currentRequest.statusLabel}{currentRequest.biddingClosesIn && ` · ${currentRequest.biddingClosesIn}`}
             </div>
           </div>
 
@@ -327,7 +414,7 @@ export default function CustomerRequestsPage() {
                             <span className="font-bold text-amber-600">{typeof p.rating === 'number' ? `★ ${p.rating}` : p.rating}</span>
                             <span>({p.reviewsCount} reviews)</span>
                             <span>· {p.jobsCompleted} jobs completed</span>
-                            <span>{p.status}</span>
+                            <span>{cancelled && p.status === 'PENDING' ? 'Pending at cancellation' : p.status}</span>
                           </div>
 
                           {/* Comparison Badges */}
@@ -356,22 +443,12 @@ export default function CustomerRequestsPage() {
                           }}
                           className="rounded-xl bg-brand px-5 py-2 text-xs font-bold text-white hover:bg-[#1648a0] transition-colors cursor-pointer shadow-2xs"
                         >
-                          View Details & Hire →
+                          {cancelled ? 'View Offer Details →' : 'View Details & Hire →'}
                         </button>
                       </div>
                     </div>
                   );
                 })}
-              </div>
-
-              <div className="pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowCancelModal(true)}
-                  className="text-xs text-muted hover:text-danger underline cursor-pointer"
-                >
-                  Cancel this service request
-                </button>
               </div>
 
             </div>
@@ -451,7 +528,7 @@ export default function CustomerRequestsPage() {
                     </span>
                   </div>
                   <p className="text-xs text-muted mt-0.5">
-                    {selectedProvider.trade} · {selectedProvider.status} · {typeof selectedProvider.rating === 'number' ? `★ ${selectedProvider.rating}` : selectedProvider.rating} ({selectedProvider.reviewsCount} reviews) · {selectedProvider.jobsCompleted} jobs completed
+                    {selectedProvider.trade} · {cancelled && selectedProvider.status === 'PENDING' ? 'Pending at cancellation' : selectedProvider.status} · {typeof selectedProvider.rating === 'number' ? `★ ${selectedProvider.rating}` : selectedProvider.rating} ({selectedProvider.reviewsCount} reviews) · {selectedProvider.jobsCompleted} jobs completed
                   </p>
                 </div>
               </div>
@@ -564,14 +641,14 @@ export default function CustomerRequestsPage() {
               >
                 Back to Offers
               </button>
-              <button
+              {!cancelled && <button
                 type="button"
                 disabled
                   onClick={unsupportedAction}
                 className="rounded-xl bg-brand px-6 py-2.5 text-xs font-bold text-white hover:bg-[#1648a0] transition-colors cursor-pointer shadow-xs"
               >
                 Hire {selectedProvider.name} (PKR {selectedProvider.displayPrice})
-              </button>
+              </button>}
             </div>
 
           </div>
@@ -1235,29 +1312,34 @@ export default function CustomerRequestsPage() {
       {/* ========================================================================= */}
       {showCancelModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-[420px] rounded-2xl bg-white p-6 shadow-xl space-y-4">
-            <h2 className="text-lg font-bold text-navy border-b border-line pb-3">
-              Cancel Service Request
+          <div role="dialog" aria-modal="true" aria-labelledby="cancel-request-title" aria-describedby="cancel-request-description"
+            onKeyDown={event => { if (event.key === 'Escape' && !cancelling) setCancelTarget(null); }}
+            className="w-full max-w-[420px] rounded-2xl bg-white p-6 shadow-xl space-y-4">
+            <h2 id="cancel-request-title" className="text-lg font-bold text-navy border-b border-line pb-3">
+              Cancel Repair Request?
             </h2>
-            <p className="text-xs text-muted">
-              Are you sure you want to cancel this request? All received provider bids will be discarded.
+            <p className="text-sm font-semibold text-navy break-words">{cancelTarget.service} · {cancelTarget.description}</p>
+            <p id="cancel-request-description" className="text-sm text-muted">
+              Are you sure you want to cancel this repair request? Service providers will no longer be able to bid, and existing pre-booking conversations will become read-only.
             </p>
+            {cancelState?.error && <p role="alert" className="text-xs text-danger">{cancelState.error}</p>}
             <div className="flex gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setShowCancelModal(false)}
+                autoFocus
+                disabled={cancelling}
+                onClick={() => setCancelTarget(null)}
                 className="flex-1 rounded-xl border border-line py-2.5 text-xs font-semibold text-muted hover:bg-slate-50 cursor-pointer"
               >
                 Keep Request
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  unsupportedAction();
-                }}
+                disabled={cancelling}
+                onClick={confirmCancellation}
                 className="flex-1 rounded-xl bg-danger py-2.5 text-xs font-bold text-white hover:bg-red-700 cursor-pointer"
               >
-                Yes, Cancel Request
+                {cancelling ? 'Cancelling…' : 'Cancel Request'}
               </button>
             </div>
           </div>

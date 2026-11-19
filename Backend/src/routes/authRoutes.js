@@ -15,6 +15,7 @@ import { requireAuth } from "../middleware/authMiddleware.js";
 import {
   otpRequestLimiter,
   otpVerifyLimiter,
+  pendingRegistrationStatusLimiter,
     signupLimiter,
     loginLimiter,
 } from "../middleware/rateLimitMiddleware.js";
@@ -27,7 +28,7 @@ router.post("/customer/login", loginLimiter,loginController("CUSTOMER"));
 router.post("/customer/verify-email",otpVerifyLimiter,verifyEmailController("CUSTOMER"));
 router.post("/customer/resend-otp" ,otpRequestLimiter,resendOtpController("CUSTOMER"));
 
-router.get("/provider/pending-registration", otpVerifyLimiter, pendingProviderController("resume"));
+router.get("/provider/pending-registration", pendingRegistrationStatusLimiter, pendingProviderController("resume"));
 router.post("/provider/recover-registration", otpRequestLimiter, pendingProviderController("recover"));
 router.post("/provider/recover-registration/confirm", otpVerifyLimiter, pendingProviderController("redeem"));
 

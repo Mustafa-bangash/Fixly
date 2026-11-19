@@ -102,6 +102,11 @@ export async function getMyRepairRequest(requestId, signal) {
   return response.data;
 }
 
+export async function cancelRepairRequest(requestId, signal) {
+  const response = await api.post(`/repair-requests/${encodeURIComponent(requestId)}/cancel`, undefined, { signal });
+  return response.data;
+}
+
 /** Opt-in completed-work reads; ordinary request consumers remain unchanged. */
 export async function getCompletedRepairHistory({ page = 1, limit = 100, signal } = {}) {
   const response = await api.get('/repair-requests', {

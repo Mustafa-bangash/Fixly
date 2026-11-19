@@ -10,7 +10,7 @@ import * as auth from '../src/services/authService.js';
 import * as pendingService from '../src/services/pendingProviderService.js';
 import * as otpService from '../src/services/otpService.js';
 import { sendVerificationEmail, sendPasswordResetEmail } from '../src/services/emailService.js';
-import { signupLimiter, loginLimiter, otpRequestLimiter, otpVerifyLimiter } from '../src/middleware/rateLimitMiddleware.js';
+import { signupLimiter, loginLimiter, otpRequestLimiter, otpVerifyLimiter, pendingRegistrationStatusLimiter } from '../src/middleware/rateLimitMiddleware.js';
 
 // Real controllers, services, bcrypt, JWT, cookies and route middleware. Only
 // persistence and outgoing Brevo requests are replaced; no app startup jobs run.
@@ -156,7 +156,7 @@ before(async () => {
 beforeEach(() => {
   pending = []; users = []; profiles = []; codes = []; sent = []; nextId = 0;
   mailMode = 'ok'; conflict = databaseFailure = failUserUpdate = false;
-  for (const limiter of [signupLimiter, loginLimiter, otpRequestLimiter, otpVerifyLimiter]) limiter.resetKey('127.0.0.1');
+  for (const limiter of [signupLimiter, loginLimiter, otpRequestLimiter, otpVerifyLimiter, pendingRegistrationStatusLimiter]) limiter.resetKey('127.0.0.1');
 });
 after(async () => {
   if (server) await new Promise(resolve => server.close(resolve));
@@ -483,6 +483,62 @@ test('same browser resumes without signup details; email alone cannot read pendi
   const resumed = await request('/provider/pending-registration', undefined, { method: 'GET', cookie });
   assert.equal(resumed.status, 200); assert.deepEqual(Object.keys(resumed.body).sort(), ['expiresAt', 'pending']);
   assert.equal((await request('/provider/pending-registration?email=provider@example.com', undefined, { method: 'GET' })).status, 400);
+});
+test('provider registration status checks have a separate bounded budget from OTP verification', async () => {
+  const { cookie, otp } = await pendingSignup();
+  const status = () => request('/provider/pending-registration', undefined, { method: 'GET', cookie });
+  for (let i = 0; i < 30; i++) assert.equal((await status()).status, 200);
+  const limited = await status();
+  assert.equal(limited.status, 429);
+  assert.equal(limited.body.message, 'Too many registration status checks. Please try again later.');
+  assert.equal((await request('/provider/verify-email', { otp }, { cookie })).status, 200);
+});
+test('pending OTP attempts are isolated per registration and reset after a permitted resend', async () => {
+  const first = await pendingSignup();
+  const signupResponse = await request('/provider/signup', {
+    ...signup, email: 'second@example.com', phone: '03001234568',
+  });
+  assert.equal(signupResponse.status, 201);
+  const second = { cookie: pendingCookie(signupResponse), otp: mailedOtp() };
+  const verify = (cookie, otp) => request('/provider/verify-email', { otp }, { cookie });
+  for (let i = 0; i < 5; i++) {
+    const invalid = await verify(first.cookie, wrongCode(first.otp));
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.body.message, 'Invalid verification code');
+  }
+  const exhausted = await verify(first.cookie, first.otp);
+  assert.equal(exhausted.status, 429);
+  assert.equal(exhausted.body.message, 'Too many incorrect attempts. Request a new code.');
+  assert.equal(exhausted.headers.get('retry-after'), null);
+  assert.equal((await verify(second.cookie, second.otp)).status, 200);
+  pending[0].lastSentAt = new Date(Date.now() - 61000);
+  assert.equal((await request('/provider/resend-otp', {}, { cookie: first.cookie })).status, 200);
+  assert.equal(pending[0].attemptCount, 0);
+  assert.equal((await verify(first.cookie, mailedOtp())).status, 200);
+});
+test('verification IP limit remains shared and expires after its advertised window', async t => {
+  const { cookie, otp } = await pendingSignup();
+  const start = Date.now();
+  const clock = t.mock.method(Date, 'now', () => start);
+  const verify = otp => request('/provider/verify-email', { otp }, { cookie });
+  for (let i = 0; i < 10; i++) {
+    assert.equal((await request('/customer/verify-email', { otp: null })).status, 400);
+  }
+  const limited = await verify(otp);
+  assert.equal(limited.status, 429);
+  assert.equal(limited.body.message, 'Too many verification attempts. Please try again later.');
+  const delay = Number(limited.headers.get('retry-after'));
+  assert.equal(delay, 900);
+  clock.mock.mockImplementation(() => start + (delay - 1) * 1000);
+  assert.equal((await verify(otp)).status, 429);
+  clock.mock.mockImplementation(() => start + delay * 1000);
+  // Represent the passage of time for the service's Date constructor as well.
+  pending[0].otpExpiresAt = new Date(start - 1);
+  const expired = await verify(otp);
+  assert.equal(expired.status, 400);
+  assert.equal(expired.body.message, 'Verification code has expired');
+  assert.equal((await request('/provider/resend-otp', {}, { cookie })).status, 200);
+  assert.equal((await verify(mailedOtp())).status, 200);
 });
 test('cross-device recovery needs emailed secret and new password, rotates challenge and consumes secret once', async () => {
   const { cookie: oldCookie } = await pendingSignup();

@@ -54,21 +54,57 @@ export function requestError(error, detail = false) {
   return detail ? 'Unable to load request details. Please try again.' : 'Unable to load requests. Please try again.';
 }
 
-export function requestPresentation(request) {
+const requestStatusLabels = {
+  DRAFT: 'Draft',
+  OPEN: 'Open',
+  BIDDING_CLOSED: 'Bidding Closed',
+  CONFIRMED: 'Booked',
+  IN_PROGRESS: 'In Progress',
+  COMPLETED: 'Completed',
+  CANCELLED: 'Cancelled',
+  EXPIRED: 'Expired',
+};
+
+const deadlineHasPassed = (deadline, asOf) => Number.isFinite(deadline) && deadline <= asOf;
+
+export function isUnbookedBiddingRequest(request) {
+  return request.hasAcceptedBidOrBooking === false && ['OPEN', 'BIDDING_CLOSED'].includes(request.status);
+}
+
+function requestTab(request, asOf) {
+  if (isUnbookedBiddingRequest(request) && deadlineHasPassed(Date.parse(request.biddingDeadline), asOf)) return 'expired';
+  if (ACTIVE_REQUEST_STATUSES.includes(request.status)) return 'active';
+  if (CLOSED_REQUEST_STATUSES.includes(request.status)) return 'completed';
+  return null;
+}
+
+export function groupCustomerRequests(requests, asOf = Date.now()) {
+  const groups = { active: [], expired: [], completed: [] };
+  for (const request of requests) {
+    const tab = requestTab(request, asOf);
+    if (tab) groups[tab].push(requestPresentation(request, asOf));
+  }
+  return groups;
+}
+
+export function requestPresentation(request, asOf = Date.now()) {
   if (!request) return null;
+  const deadline = Date.parse(request.biddingDeadline);
+  const hasDeadline = Number.isFinite(deadline);
+  const biddingOpen = request.status === 'OPEN' && !deadlineHasPassed(deadline, asOf);
+  const displayStatus = request.status === 'OPEN' && !biddingOpen ? 'BIDDING_CLOSED' : request.status;
   return {
     ...request,
+    statusLabel: requestStatusLabels[displayStatus],
+    canCancel: request.canCancel === true && biddingOpen,
     service: request.category.name,
     problem: request.description,
     area: request.serviceArea || 'Not available',
     urgent: request.isEmergency,
     time: `Submitted: ${requestDate(request.submittedAt)}`,
-    // An elapsed deadline never changes the persisted status.
-    biddingClosesIn: request.biddingDeadline && Number.isFinite(Date.parse(request.biddingDeadline))
-      ? Date.parse(request.biddingDeadline) > Date.now()
-        ? `Deadline: ${requestDate(request.biddingDeadline)}`
-        : 'Deadline passed'
-      : 'No bidding deadline',
+    biddingClosesIn: biddingOpen
+      ? (hasDeadline ? `Deadline: ${requestDate(request.biddingDeadline)}` : 'No bidding deadline')
+      : null,
     preferredSchedule: 'Not available',
   };
 }
@@ -76,13 +112,13 @@ export function requestPresentation(request) {
 
 // Dashboard selection is based on submission time, independently of list creation order.
 // A missing/invalid timestamp sorts behind actual submission times, then by ID.
-export function latestActiveRequest(requests) {
+export function latestActiveRequest(requests, asOf = Date.now()) {
   const submittedTime = request => {
     const time = request.submittedAt ? Date.parse(request.submittedAt) : NaN;
     return Number.isFinite(time) ? time : -Infinity;
   };
   return requests.reduce((latest, request) => {
-    if (!ACTIVE_REQUEST_STATUSES.includes(request.status)) return latest;
+    if (requestTab(request, asOf) !== 'active') return latest;
     if (!latest || submittedTime(request) > submittedTime(latest) ||
         (submittedTime(request) === submittedTime(latest) && request.id > latest.id)) {
       return request;

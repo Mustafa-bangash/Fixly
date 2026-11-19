@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { restoreSession, selectCurrentUser, selectIsAuthenticated, selectAuthInitialized, selectSessionError } from '../store/authSlice.js';
-import { getConversations, getConversation, getConversationMessages } from '../api/messagingApi.js';
+import { getConversations, getConversation, getConversationMessages, isConversationId } from '../api/messagingApi.js';
 import useConversationChat, { mergeMessages } from './useConversationChat.js';
 import { getMyRepairRequest } from '../api/repairRequestApi.js';
 
@@ -23,6 +23,11 @@ function validMessage(message) {
   return message && typeof message.id === 'string' && typeof message.senderId === 'string' && typeof message.content === 'string';
 }
 
+function canRetryRead(error) {
+  const status = error.response?.status;
+  return status == null || status >= 500;
+}
+
 // Both portals use the same inbox, authorization reads and Socket.IO transport.
 export default function useCustomerMessages({ role = 'CUSTOMER', conversationId = null } = {}) {
   const provider = role === 'PROVIDER';
@@ -41,12 +46,11 @@ export default function useCustomerMessages({ role = 'CUSTOMER', conversationId 
   const [history, setHistory] = useState({ ownerId: null, id: null, messages: [], error: '', attempt: -1 });
   const categoryCache = useRef({ ownerId: null, categories: new Map() });
 
-  // Refresh on returning to the page without adding new controls to the original UI.
+  const reloadList = useCallback(() => setAttempt(value => value + 1), []);
   useEffect(() => {
-    const refresh = () => setAttempt(value => value + 1);
-    window.addEventListener('focus', refresh);
-    return () => window.removeEventListener('focus', refresh);
-  }, []);
+    window.addEventListener('focus', reloadList);
+    return () => window.removeEventListener('focus', reloadList);
+  }, [reloadList]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -93,7 +97,7 @@ export default function useCustomerMessages({ role = 'CUSTOMER', conversationId 
     }
     load().catch(error => {
       if (controller.signal.aborted) return;
-      setList({ ownerId: user.id, attempt, items: [], error: chatError(error) });
+      setList({ ownerId: user.id, attempt, items: [], error: chatError(error), retryable: canRetryRead(error) });
       if (error.response?.status === 401) dispatch(restoreSession());
     });
     return () => controller.abort();
@@ -101,15 +105,18 @@ export default function useCustomerMessages({ role = 'CUSTOMER', conversationId 
 
   const listMatches = list.ownerId === user?.id && list.attempt === attempt;
   const conversations = listMatches ? list.items : [];
-  const activeConvo = provider && conversationId !== null
-    ? conversations.find(conversation => conversation.id === conversationId) || null
+  const hasDeepLink = provider && conversationId !== null;
+  const activeConvo = hasDeepLink
+    ? (isConversationId(conversationId) && conversations.find(conversation => conversation.id === conversationId)) || null
     : conversations.find(conversation => selection.ownerId === user?.id && conversation.id === selection.id) || conversations[0] || null;
+  const unavailableDeepLink = enabled && hasDeepLink && listMatches && !list.error && !activeConvo;
   const selectedId = activeConvo?.id || null;
   const requestId = activeConvo?.requestId || null;
   const counterpartId = activeConvo?.[counterpartField];
 
   const historyKeyMatches = history.ownerId === user?.id && history.id === selectedId && history.attempt === attempt;
   const historyMatches = historyKeyMatches && history.revision === historyAttempt;
+  const historyAuthorized = Boolean(selectedId && historyKeyMatches && !history.error);
   const receiveMessage = useCallback(message => {
     setHistory(previous => previous.ownerId === user?.id && previous.id === message.conversationId
       ? { ...previous, messages: mergeMessages(previous.messages, [message]) } : previous);
@@ -125,7 +132,7 @@ export default function useCustomerMessages({ role = 'CUSTOMER', conversationId 
   const restoreAuthentication = useCallback(() => dispatch(restoreSession()), [dispatch]);
   const realtime = useConversationChat({
     enabled, userId: user?.id, conversationId: selectedId, counterpartId,
-    authorized: Boolean(selectedId && historyKeyMatches && !history.error),
+    authorized: historyAuthorized,
     permitted: Boolean(historyMatches && history.permitted && !history.error),
     messages: historyKeyMatches ? history.messages : [],
     onMessage: receiveMessage, onReconcile: reconcileHistory, onAuthError: restoreAuthentication,
@@ -135,9 +142,11 @@ export default function useCustomerMessages({ role = 'CUSTOMER', conversationId 
   useEffect(() => {
     const controller = new AbortController();
     if (!user?.id || !selectedId) return () => controller.abort();
+    const detailRequest = getConversation(selectedId, controller.signal);
+    const readMessages = () => getConversationMessages(selectedId, { limit: 100, signal: controller.signal });
     Promise.all([
-      getConversation(selectedId, controller.signal),
-      getConversationMessages(selectedId, { limit: 100, signal: controller.signal }),
+      detailRequest,
+      provider ? detailRequest.then(readMessages) : readMessages(),
     ]).then(([detail, result]) => {
       if (detail?.conversation?.id !== selectedId || detail.conversation[ownerField] !== user.id ||
           detail.conversation[counterpartField] !== counterpartId ||
@@ -149,10 +158,12 @@ export default function useCustomerMessages({ role = 'CUSTOMER', conversationId 
       if (!controller.signal.aborted) {
         const conversation = detail.conversation;
         const job = conversation.request?.job;
-        const permitted = conversation.status === 'OPEN' && (job === null ||
-          (job?.customerId === conversation.customerId && job?.providerId === conversation.providerId));
+        const { status, biddingDeadline } = conversation.request ?? {};
+        const requestOpen = status === 'OPEN' && (biddingDeadline == null || Date.parse(biddingDeadline) > Date.now());
+        const permitted = conversation.status === 'OPEN' && (job === null ? requestOpen :
+          job?.customerId === conversation.customerId && job?.providerId === conversation.providerId);
         reconcileMessages(result.messages);
-        setHistory(previous => ({ ownerId: user.id, id: selectedId, attempt, revision: historyAttempt, permitted, preBooking: job === null, completeWindow: result.messages.length < 100, error: '',
+        setHistory(previous => ({ ownerId: user.id, id: selectedId, attempt, revision: historyAttempt, permitted, preBooking: job === null, cancelled: status === 'CANCELLED' && job === null, completeWindow: result.messages.length < 100, error: '',
           messages: mergeMessages(result.messages, previous.ownerId === user.id && previous.id === selectedId && previous.attempt === attempt ? previous.messages : []),
         }));
         const latest = result.messages.at(-1);
@@ -160,12 +171,20 @@ export default function useCustomerMessages({ role = 'CUSTOMER', conversationId 
       }
     }).catch(error => {
       if (controller.signal.aborted) return;
-      setHistory({ ownerId: user.id, id: selectedId, attempt, revision: historyAttempt, permitted: false, messages: [], error: chatError(error, true) });
-      if (error.response?.status === 401) dispatch(restoreSession());
+      const status = error.response?.status;
+      setHistory({ ownerId: user.id, id: selectedId, attempt, revision: historyAttempt, permitted: false,
+        messages: [], error: chatError(error, true), retryable: canRetryRead(error) });
+      if (provider && [400, 403, 404].includes(status)) {
+        // The inbox may have changed since it was loaded. Drop the denied row
+        // and its preview before returning to the authorized inbox selection.
+        setList(previous => previous.ownerId === user.id && previous.attempt === attempt
+          ? { ...previous, items: previous.items.filter(row => row.id !== selectedId) } : previous);
+      }
+      if (status === 401) dispatch(restoreSession());
     });
     return () => controller.abort();
   }, [user?.id, selectedId, requestId, attempt, historyAttempt, dispatch, reconcileMessages, receiveMessage,
-    ownerField, counterpartField, counterpartId]);
+    ownerField, counterpartField, counterpartId, provider]);
 
   const awaitingFirstReply = provider && historyMatches && history.permitted && history.preBooking &&
     !history.messages.some(message => message.senderId === counterpartId);
@@ -173,16 +192,18 @@ export default function useCustomerMessages({ role = 'CUSTOMER', conversationId 
   const waitingForReply = awaitingFirstReply && history.completeWindow &&
     history.messages.some(message => message.senderId === user?.id);
   return {
-    conversations, activeConvo, awaitingFirstReply, waitingForReply,
+    conversations, activeConvo, awaitingFirstReply, waitingForReply, unavailableDeepLink,
     selectConversation: id => setSelection({ ownerId: user?.id, id }),
-    messages: historyKeyMatches ? history.messages : [],
+    messages: historyAuthorized ? history.messages : [],
     listLoading: !listMatches,
-    listError: listMatches
-      ? list.error || (provider && conversationId !== null && !activeConvo
-        ? 'This conversation is unavailable or you do not have access.' : '')
-      : '',
+    listError: listMatches ? list.error : '',
+    retryList: listMatches && list.retryable ? reloadList : null,
     historyLoading: Boolean(selectedId && !historyMatches),
     historyError: selectedId && historyMatches ? history.error : '',
+    retryHistory: historyMatches && history.retryable ? reconcileHistory : null,
+    historyAuthorized: historyAuthorized && enabled,
+    readOnly: historyAuthorized && !history.permitted,
+    cancelledConversation: enabled && historyAuthorized && history.cancelled,
     userId: user?.id,
     draft: realtime.draft, setDraft: realtime.setDraft, sendMessage: realtime.sendMessage,
     canSend: realtime.canSend && !waitingForReply, sending: realtime.pending, sendError: realtime.error,

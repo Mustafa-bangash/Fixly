@@ -10,7 +10,7 @@ const { default: api } = await import(apiUrl);
 const requestApiUrl = dataUrl((await read('../src/api/repairRequestApi.js')).replace('"./axiosInstance.js"', JSON.stringify(apiUrl)));
 const utilsUrl = dataUrl((await read('../src/utils/customerRequests.js')).replace("'../api/repairRequestApi.js'", JSON.stringify(requestApiUrl)));
 const { loadAllMyRepairRequests, requestPresentation, loadAllMyRepairRequestOffers } = await import(utilsUrl);
-const hooksUrl = dataUrl('export const useState=v=>globalThis.requestsUI.useState(v);export const useEffect=(fn,deps)=>globalThis.requestsUI.useEffect(fn,deps);');
+const hooksUrl = dataUrl('export const useState=v=>globalThis.requestsUI.useState(v);export const useRef=v=>globalThis.requestsUI.useRef(v);export const useEffect=(fn,deps)=>globalThis.requestsUI.useEffect(fn,deps);');
 const reduxUrl = dataUrl('export const useSelector=fn=>fn({auth:{user:globalThis.requestsUI.user}});export const useDispatch=()=>globalThis.requestsUI.dispatch;');
 const authUrl = dataUrl("export const selectCurrentUser=s=>s.auth.user;export const restoreSession=()=>({type:'restoreSession'});");
 const source = await read('../src/pages/customer/CustomerRequestsPage.jsx');
@@ -39,15 +39,25 @@ function harness(respond = async config => config.url === '/repair-requests' ? p
   let cursor = 0, tree, queue = [], answer = respond, offersAnswer = offersRespond;
   const slots = [], calls = [], actions = [], alerts = [];
   api.defaults.adapter = async config => { calls.push(config); return { data: await (config.url.endsWith('/offers') ? offersAnswer(config) : answer(config)), status: 200, statusText: 'OK', headers: {}, config }; };
-  globalThis.window = { alert: message => alerts.push(message) };
+  const timers = new Map(), listeners = new Map();
+  let timerId = 0;
+  globalThis.window = {
+    alert: message => alerts.push(message),
+    setTimeout(callback, delay) { timers.set(++timerId, { callback, delay }); return timerId; },
+    clearTimeout(id) { timers.delete(id); },
+    addEventListener(event, callback) { listeners.set(event, callback); },
+    removeEventListener(event) { listeners.delete(event); },
+  };
+  globalThis.document = { hidden: false, addEventListener: window.addEventListener, removeEventListener: window.removeEventListener };
   const ui = {
     location: { state: locationState }, user: { id: 'customer-1', role: 'CUSTOMER' }, dispatch: action => actions.push(action),
     useState(initial) { const index = cursor++; if (!(index in slots)) slots[index] = initial; return [slots[index], next => { slots[index] = typeof next === 'function' ? next(slots[index]) : next; }]; },
+    useRef(initial) { const index = cursor++; return slots[index] ||= { current: initial }; },
     useEffect(callback, deps) { const index = cursor++; const old = slots[index]; if (!old || deps.some((value, i) => value !== old.deps[i])) { old?.cleanup?.(); const effect = { deps }; slots[index] = effect; queue.push(() => { effect.cleanup = callback(); }); } },
   };
   function render() { cursor = 0; queue = []; globalThis.requestsUI = ui; tree = Page(); queue.forEach(run => run()); return tree; }
   render();
-  return { calls, actions, alerts, ui, render, get tree() { return tree; }, respond(fn) { answer = fn; }, respondOffers(fn) { offersAnswer = fn; },
+  return { calls, actions, alerts, timers, listeners, ui, render, get tree() { return tree; }, respond(fn) { answer = fn; }, respondOffers(fn) { offersAnswer = fn; },
     async settle() { await new Promise(resolve => setTimeout(resolve, 0)); render(); },
     click(label, index = 0) { const button = all(tree, node => node.type === 'button' && text(node).trim() === label)[index]; assert.ok(button, `Missing button ${label}`); button.props.onClick(); render(); },
     unmount() { slots.forEach(slot => slot?.cleanup?.()); },
@@ -58,13 +68,14 @@ test('populated list uses real fields, counts, dates and existing card layout', 
   const row = { ...request(), bidCount: 2, videoCount: 1, mediaCount: 2 };
   const h = harness(async () => pageResult([row]));
   assert.match(text(h.tree), /Loading requests/); await h.settle();
-  for (const value of ['Carpenter', 'Islamabad', 'OPEN', '2 Bids Received', 'Submitted:', 'Deadline passed']) assert.ok(text(h.tree).includes(value), value);
+  for (const value of ['Carpenter', 'Islamabad', 'Bidding Closed', '2 Bids Received', 'Submitted:']) assert.ok(text(h.tree).includes(value), value);
   assert.equal(h.calls[0].withCredentials, true); assert.deepEqual(h.calls[0].params, { page: 1, limit: 100 });
   assert.ok(all(h.tree, node => node.props?.className === 'rounded-xl border border-line bg-white p-5 sm:p-6 shadow-2xs hover:border-brand transition-all').length);
   h.unmount();
 });
 test('empty list retains tabs, existing empty container and history navigation', async () => {
   const h = harness(); await h.settle(); assert.match(text(h.tree), /No active requests/);
+  h.click('Expired Requests (0)'); assert.match(text(h.tree), /No expired requests yet/);
   h.click('Completed / Closed'); assert.match(text(h.tree), /No completed or closed requests/);
   assert.ok(all(h.tree, node => node.type === 'a' && node.props.to === '/history').length); h.unmount();
 });
@@ -118,18 +129,15 @@ test('missing optional fields and elapsed deadlines do not invent status or sche
   assert.equal(requestPresentation(request()).status, 'OPEN');
   const h = harness(async config => config.url === '/repair-requests' ? pageResult([row]) : { request: { ...row, media: [] } }); await h.settle(); h.click('Compare Offers (0) →'); await h.settle(); assert.match(text(h.tree), /Not available/); assert.equal(text(h.tree).includes('Invalid Date'), false); h.unmount();
 });
-test('unsupported cancellation is guarded and prototype workflows cannot report success', async () => {
-  const h = harness(async config => config.url === '/repair-requests' ? pageResult([request()]) : { request: { ...request(), media: [] } });
-  await h.settle(); h.click('Compare Offers (0) →'); await h.settle(); h.click('Cancel this service request'); h.click('Yes, Cancel Request');
-  assert.deepEqual(h.alerts, ['This action is not available yet. No changes have been made.']); assert.ok(h.calls.every(call => call.method === 'get')); assert.match(text(h.tree), /Cancel Service Request/);
+test('prototype workflows unrelated to cancellation cannot report success', () => {
   for (const view of ['job_tracking', 'payment', 'rating', 'thank_you']) assert.equal(source.includes(`setCurrentView('${view}')`), false);
-  for (const fake of ['INITIAL_PROVIDERS', 'FX-2188', '0300-1234567', 'Usman Tariq', 'Your complaint has been submitted']) assert.equal(source.includes(fake), false); h.unmount();
+  for (const fake of ['INITIAL_PROVIDERS', 'FX-2188', '0300-1234567', 'Usman Tariq', 'Your complaint has been submitted']) assert.equal(source.includes(fake), false);
 });
 test('existing class names, responsive layout and prototype sections are preserved', () => {
   const classes = [
     'mx-auto max-w-[960px] space-y-6',
     'flex flex-col sm:flex-row sm:items-center justify-between gap-4',
-    'flex border-b border-line gap-4',
+    'flex border-b border-line gap-4 flex-wrap',
     'rounded-xl border border-line bg-white p-5 sm:p-6 shadow-2xs hover:border-brand transition-all',
     'grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-6 items-start',
     'rounded-xl border border-line bg-white p-5 shadow-2xs space-y-4',
@@ -191,13 +199,13 @@ test('UUID stays internal for keys and detail API calls and is absent from custo
   assert.equal(reference.length, 1); assert.equal(text(reference[0]), '');
   assert.equal(text(h.tree).includes('FX-'), false);
   assert.match(text(h.tree), /Carpenter/); assert.match(text(h.tree), /Repair a wooden door/);
-  assert.match(text(h.tree), /Islamabad/); assert.match(text(h.tree), /OPEN/);
+  assert.match(text(h.tree), /Islamabad/); assert.match(text(h.tree), /Bidding Closed/);
   h.click('Compare Offers (0) →'); await h.settle();
   assert.ok(h.calls.some(call => call.url === `/repair-requests/${uuid}`));
   assert.equal(text(h.tree).includes(uuid), false);
   assert.match(text(h.tree), /Received Offers/);
   assert.match(text(h.tree), /1 photos/); assert.match(text(h.tree), /0 videos/);
-  assert.equal(/\{currentRequest\.id\}/.test(source), false);
+  assert.equal(/>\s*\{currentRequest\.id\}/.test(source), false);
   h.unmount();
 });
 
@@ -353,4 +361,244 @@ test('historical offers display recorded status without enabling booking', async
   const h = offersHarness(async () => result); await h.settle(); assert.match(text(h.tree), /ACCEPTED/); h.click('View Details & Hire →');
   assert.ok(all(h.tree, node => node.type === 'button' && text(node) === 'Choose This Provider')[0].props.disabled);
   assert.equal(text(h.tree).includes('Appointment'), false); h.unmount();
+});
+
+
+test('cancellation requires confirmation, deduplicates submissions and refreshes retained offers and requests', async () => {
+  let row = { ...request('request-2'), description: 'Repair the second door', biddingDeadline: '2099-01-01T00:00:00Z', canCancel: true, bidCount: 1, media: [] };
+  const other = { ...request(), biddingDeadline: null, canCancel: true };
+  const response = Promise.withResolvers();
+  const h = harness(config => {
+    if (config.method === 'post') return response.promise;
+    return config.url === '/repair-requests' ? pageResult([other, row]) : { request: row };
+  }, null, async () => offersResult([offer()], row.id));
+  try {
+    await h.settle();
+    assert.deepEqual(cardIds(h.tree), [other.id, row.id]);
+    h.click('Cancel Request', 1);
+    const dialog = () => all(h.tree, node => node.props?.role === 'dialog')[0];
+    assert.match(text(dialog()), /Repair the second door/);
+    assert.match(text(dialog()), /conversations will become read-only/);
+    assert.match(text(h.tree), /My Service Requests/);
+    assert.ok(h.calls.every(call => call.url === '/repair-requests'));
+    h.click('Keep Request');
+    assert.equal(dialog(), undefined);
+    assert.ok(h.calls.every(call => call.method === 'get'));
+
+    h.click('Cancel Request', 1);
+    const confirm = all(dialog(), node => node.type === 'button' && text(node) === 'Cancel Request')[0];
+    confirm.props.onClick();
+    confirm.props.onClick();
+    h.render();
+    assert.equal(all(dialog(), node => node.type === 'button' && text(node) === 'Cancelling…')[0].props.disabled, true);
+    await h.settle();
+    const posts = h.calls.filter(call => call.method === 'post');
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].url, '/repair-requests/request-2/cancel');
+    assert.equal(posts[0].withCredentials, true);
+    assert.doesNotMatch(text(h.tree), /Repair request cancelled\./);
+    row = { ...row, status: 'CANCELLED', canCancel: false };
+    response.resolve({ request: row, alreadyCancelled: false });
+    await h.settle();
+    assert.match(text(h.tree), /Repair request cancelled\./);
+    await h.settle();
+    assert.deepEqual(cardIds(h.tree), [other.id]);
+    assert.equal(all(h.tree, node => node.type === 'button' && text(node) === 'Cancel Request').length, 1);
+    assert.equal(h.calls.filter(call => call.url.endsWith('/offers')).length, 0);
+    h.click('Completed / Closed');
+    assert.deepEqual(cardIds(h.tree), [row.id]);
+    assert.equal(all(h.tree, node => node.type === 'button' && text(node) === 'Cancel Request').length, 0);
+    assert.match(text(h.tree), /Cancelled.*1 Bids Received/);
+    h.click('View Offers (1) →');
+    await h.settle();
+    h.click('View Offer Details →');
+    assert.equal(all(h.tree, node => node.type === 'button' && text(node).startsWith('Hire ')).length, 0);
+  } finally {
+    h.unmount();
+  }
+});
+
+test('cancellation visibility and failures follow server eligibility without reporting false success', async () => {
+  for (const status of ['CANCELLED', 'COMPLETED', 'CONFIRMED', 'EXPIRED', 'OPEN']) {
+    const row = { ...request('request-1', status), canCancel: false, media: [] };
+    const h = harness(config => config.url === '/repair-requests' ? pageResult([row]) : { request: row });
+    await h.settle();
+    if (['CANCELLED', 'COMPLETED', 'EXPIRED'].includes(status)) h.click('Completed / Closed');
+    assert.deepEqual(cardIds(h.tree), [row.id]);
+    assert.equal(all(h.tree, node => node.type === 'button' && text(node) === 'Cancel Request').length, 0);
+    h.unmount();
+  }
+  for (const status of [undefined, 401, 409, 500]) {
+    let row = { ...request(), biddingDeadline: null, canCancel: true, media: [] };
+    const h = harness(config => {
+      if (config.method === 'post') {
+        if (status === 409) row = { ...row, status: 'CONFIRMED', canCancel: false };
+        throw failure(status);
+      }
+      return config.url === '/repair-requests' ? pageResult([row]) : { request: row };
+    });
+    await h.settle();
+    h.click('Cancel Request');
+    h.click('Cancel Request', 1);
+    await h.settle();
+    assert.doesNotMatch(text(h.tree), /Repair request cancelled\./);
+    assert.match(text(h.tree), status === 401 ? /session has expired/ : status === 409 ? /can no longer be cancelled/ : /Unable to confirm cancellation/);
+    assert.equal(h.actions.length, status === 401 ? 1 : 0);
+    assert.equal(all(h.tree, node => node.props?.role === 'dialog').length, status === 409 ? 0 : 1);
+    h.unmount();
+  }
+});
+
+
+test('eligible request details retain Compare Offers behavior without a duplicate cancellation action', async () => {
+  const row = { ...request(), biddingDeadline: null, canCancel: true, media: [] };
+  const h = harness(config => config.url === '/repair-requests' ? pageResult([row]) : { request: row });
+  await h.settle();
+  h.click('Compare Offers (0) →');
+  await h.settle();
+  assert.match(text(h.tree), /Your Service Request/);
+  assert.equal(all(h.tree, node => node.type === 'button' && text(node) === 'Cancel Request').length, 0);
+  h.unmount();
+});
+
+
+test('effective bidding status uses the exact deadline boundary and preserves lifecycle status', () => {
+  const deadline = '2026-11-20T12:00:00+05:00';
+  const cutoff = Date.parse('2026-11-20T07:00:00Z');
+  const open = { ...request(), biddingDeadline: deadline, canCancel: true };
+  assert.equal(requestPresentation(open, cutoff - 1).statusLabel, 'Open');
+  for (const asOf of [cutoff, cutoff + 1]) {
+    const display = requestPresentation(open, asOf);
+    assert.equal(display.status, 'OPEN');
+    assert.equal(display.statusLabel, 'Bidding Closed');
+    assert.equal(display.canCancel, false);
+    assert.equal(display.biddingClosesIn, null);
+  }
+  assert.equal(requestPresentation(open, cutoff - 1).canCancel, true);
+  assert.equal(requestPresentation({ ...open, biddingDeadline: null }, cutoff).canCancel, true);
+  for (const [status, label] of [
+    ['BIDDING_CLOSED', 'Bidding Closed'], ['CANCELLED', 'Cancelled'],
+    ['CONFIRMED', 'Booked'], ['IN_PROGRESS', 'In Progress'],
+    ['COMPLETED', 'Completed'], ['EXPIRED', 'Expired'],
+  ]) {
+    assert.equal(requestPresentation({ ...open, status }, cutoff + 1).statusLabel, label);
+  }
+});
+
+test('request cards and details use the same bidding label and retain existing offers and cancellation eligibility', async () => {
+  for (const [status, deadline, label, canCancel] of [
+    ['OPEN', '2099-01-01T00:00:00Z', 'Open', true],
+    ['OPEN', '2020-01-01T00:00:00Z', 'Bidding Closed', false],
+    ['BIDDING_CLOSED', '2020-01-01T00:00:00Z', 'Bidding Closed', false],
+    ['CONFIRMED', '2020-01-01T00:00:00Z', 'Booked', false],
+    ['CANCELLED', '2020-01-01T00:00:00Z', 'Cancelled', false],
+    ['COMPLETED', '2020-01-01T00:00:00Z', 'Completed', false],
+  ]) {
+    const row = { ...request('request-1', status), biddingDeadline: deadline, canCancel, bidCount: 1, media: [] };
+    const h = harness(config => config.url === '/repair-requests' ? pageResult([row]) : { request: row },
+      null, async () => offersResult([offer()]));
+    try {
+      await h.settle();
+      if (['CANCELLED', 'COMPLETED'].includes(status)) h.click('Completed / Closed');
+      assert.ok(text(cards(h.tree)[0]).includes(`${label} · 1 Bids Received`));
+      assert.equal(all(h.tree, node => node.type === 'button' && text(node) === 'Cancel Request').length, Number(canCancel));
+      h.click(status === 'CANCELLED' ? 'View Offers (1) →' : 'Compare Offers (1) →');
+      await h.settle();
+      const [badge] = all(h.tree, node => node.props?.className?.includes('px-3.5 py-2 rounded-lg border border-brand/20'));
+      assert.equal(text(badge).split(' · ')[0], label);
+      assert.match(text(h.tree), /Actual Carpenter/);
+    } finally {
+      h.unmount();
+    }
+  }
+});
+
+
+test('an already-loaded card hides cancellation at its deadline without another request', async t => {
+  const cutoff = Date.parse('2026-11-20T07:00:00Z');
+  let now = cutoff - 1;
+  t.mock.method(Date, 'now', () => now);
+  const row = { ...request(), biddingDeadline: '2026-11-20T12:00:00+05:00', canCancel: true, hasAcceptedBidOrBooking: false };
+  const h = harness(async () => pageResult([row]));
+  try {
+    await h.settle();
+    assert.match(text(cards(h.tree)[0]), /Open.*Cancel Request/);
+    const [timer] = h.timers.values();
+    assert.equal(timer.delay, 1);
+    now = cutoff;
+    timer.callback();
+    h.render();
+    assert.deepEqual(cardIds(h.tree), []);
+    h.click('Expired Requests (1)');
+    assert.deepEqual(cardIds(h.tree), [row.id]);
+    assert.match(text(cards(h.tree)[0]), /Bidding Closed/);
+    assert.doesNotMatch(text(cards(h.tree)[0]), /Cancel Request/);
+    assert.equal(h.calls.length, 1);
+  } finally {
+    h.unmount();
+  }
+});
+
+
+test('expired tab uses the deadline and booking indicator with exclusive grouping and retained offers', async () => {
+  const future = '2099-01-01T00:00:00Z';
+  const fixture = (id, status, hasAcceptedBidOrBooking = false) =>
+    ({ ...request(id, status), hasAcceptedBidOrBooking, canCancel: false });
+  const rows = [
+    { ...fixture('future', 'OPEN'), biddingDeadline: future, canCancel: true },
+    fixture('elapsed', 'OPEN'),
+    fixture('closed-bidding', 'BIDDING_CLOSED'),
+    { ...fixture('no-deadline', 'OPEN'), biddingDeadline: null },
+    fixture('accepted', 'OPEN', true),
+    fixture('booking', 'BIDDING_CLOSED', true),
+    fixture('confirmed', 'CONFIRMED', true),
+    fixture('cancelled', 'CANCELLED'),
+    fixture('completed', 'COMPLETED', true),
+    fixture('finalized', 'EXPIRED'),
+  ];
+  const h = harness(config => config.url === '/repair-requests'
+    ? pageResult(rows) : { request: { ...rows[1], media: [] } },
+  null, async () => offersResult([offer()], 'elapsed'));
+  try {
+    await h.settle();
+    assert.deepEqual(cardIds(h.tree), ['future', 'no-deadline', 'accepted', 'booking', 'confirmed']);
+    assert.match(text(h.tree), /Active Requests \(5\)/);
+    h.click('Completed / Closed');
+    assert.deepEqual(cardIds(h.tree), ['cancelled', 'completed', 'finalized']);
+    h.click('Expired Requests (2)');
+    assert.deepEqual(cardIds(h.tree), ['elapsed', 'closed-bidding']);
+    for (const card of cards(h.tree)) {
+      assert.match(text(card), /Bidding Closed.*Deadline:/);
+      assert.doesNotMatch(text(card), /Cancel Request|Renew Request/);
+    }
+    h.click('Compare Offers (0) →');
+    await h.settle();
+    assert.match(text(h.tree), /Bidding Closed/);
+    assert.match(text(h.tree), /Actual Carpenter/);
+  } finally {
+    h.unmount();
+  }
+});
+
+test('visibility restoration catches up when a deadline timer was throttled', async t => {
+  let now = Date.parse('2026-11-20T07:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  const row = { ...request('closed', 'BIDDING_CLOSED'), biddingDeadline: new Date(now + 1000).toISOString(),
+    hasAcceptedBidOrBooking: false };
+  const h = harness(async () => pageResult([row]));
+  try {
+    await h.settle();
+    assert.deepEqual(cardIds(h.tree), [row.id]);
+    assert.equal(h.timers.size, 1);
+    now += 1000;
+    h.listeners.get('visibilitychange')();
+    h.render();
+    assert.deepEqual(cardIds(h.tree), []);
+    assert.equal(h.timers.size, 0);
+    h.click('Expired Requests (1)');
+    assert.deepEqual(cardIds(h.tree), [row.id]);
+    assert.equal(h.calls.length, 1);
+  } finally {
+    h.unmount();
+  }
 });

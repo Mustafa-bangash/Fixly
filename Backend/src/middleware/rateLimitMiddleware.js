@@ -11,7 +11,19 @@ export const otpRequestLimiter = rateLimit({
   },
 });
 
-// For endpoints that verify OTP codes
+// Read-only status checks run on page entry and refresh. Cap them separately
+// from credential guesses so navigation cannot consume the verification budget.
+export const pendingRegistrationStatusLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: {
+    message: "Too many registration status checks. Please try again later.",
+  },
+});
+
+// For endpoints that verify OTP codes or recovery secrets
 export const otpVerifyLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 10,

@@ -6,6 +6,7 @@ import {
   createRepairRequestDraft,
   getServiceCategories,
   submitRepairRequest,
+  cancelRepairRequest,
 } from "../services/repairRequestService.js";
 
 import { AppError } from "../utils/apperror.js";
@@ -136,6 +137,20 @@ export async function getMyRepairRequestOffersController(req, res) {
     return res.status(200).json(await getMyRepairRequestOffers({
       userId: req.user.id, requestId: req.params.requestId, query: req.query,
     }));
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+
+export async function cancelRepairRequestController(req, res) {
+  try {
+    const result = await cancelRepairRequest({
+      userId: req.user.id, requestId: req.params.requestId,
+    });
+    return res.status(200).json({
+      message: result.alreadyCancelled ? "Repair request was already cancelled" : "Repair request cancelled",
+      ...result,
+    });
   } catch (error) {
     return handleError(res, error);
   }

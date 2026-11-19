@@ -26,7 +26,7 @@ const routerUrl = url(`export const Link = 'a';
   export { generatePath } from ${JSON.stringify(import.meta.resolve('react-router-dom'))};
   export const useSearchParams = () => globalThis.chatUI.useSearchParams();`);
 const source = await read('../src/pages/customer/CustomerMessagesPage.jsx');
-const pageCode = source.replace("'../../hooks/useCustomerMessages.js'", JSON.stringify(hookUrl)).replace("'react-router-dom'", JSON.stringify(routerUrl)).replace("'../../api/providerRequestApi.js'", JSON.stringify(providerApiUrl)).replace("'../../utils/routes.js'", JSON.stringify(import.meta.resolve('../src/utils/routes.js')));
+const pageCode = source.replace("'react'", JSON.stringify(hooks)).replace("'../../hooks/useCustomerMessages.js'", JSON.stringify(hookUrl)).replace("'react-router-dom'", JSON.stringify(routerUrl)).replace("'../../api/providerRequestApi.js'", JSON.stringify(providerApiUrl)).replace("'../../utils/routes.js'", JSON.stringify(import.meta.resolve('../src/utils/routes.js')));
 const transformed = await transformWithOxc(pageCode, 'CustomerMessagesPage.jsx', { jsx: { runtime: 'automatic' } });
 const { default: Page } = await import(url(transformed.code.replace(/from (["'])react\/jsx-runtime\1/g, `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)));
 const rawText = node => typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(rawText).join(' ') : node?.props && !node.props.hidden ? rawText(node.props.children) : '';
@@ -64,7 +64,7 @@ function harness({ conversations = [conversation()], respond, authenticated = fa
   const ui = { socket, authenticated, user: { id: role === 'PROVIDER' ? 'provider-1' : 'customer-1', role }, dispatch: action => actions.push(action),
     useSearchParams() {
       return [new URLSearchParams(navigation.state.location.search),
-        params => navigation.navigate({ search: new URLSearchParams(params).toString() })];
+        (params, options) => navigation.navigate({ search: new URLSearchParams(params).toString() }, options)];
     },
     useState(initial) { const index = cursor++; if (!(index in slots)) slots[index] = initial; return [slots[index], next => { slots[index] = typeof next === 'function' ? next(slots[index]) : next; }]; },
     useCallback(fn, deps) { const index = cursor++; const old = slots[index]; if (!old || deps.some((value, i) => value !== old.deps[i])) slots[index] = { fn, deps }; return slots[index].fn; },
@@ -286,14 +286,25 @@ test('persisted events deduplicate, sort chronologically and update preview with
   assert.equal(text(h.tree).includes('Wrong conversation'), false); assert.equal(text(h.tree).includes('Wrong sender'), false);
   const sidebar = all(h.tree, node => node.type === 'button' && node.key === id1)[0]; assert.match(text(sidebar), /Latest preview/); assert.equal(all(h.tree, node => node.key === 'later').length, 1); h.unmount();
 });
-test('locked and other-provider booked conversations stay read-only despite successful room joins', async () => {
-  for (const mode of ['locked', 'other-booking']) {
+test('locked, closed, cancelled, expired and other-provider booked conversations stay read-only despite successful room joins', async () => {
+  for (const mode of ['locked', 'closed', 'cancelled', 'expired', 'other-booking']) {
     const h = harness({ authenticated: true, respond: (config, fallback) => {
       const result = fallback(config);
-      if (config.url === `/conversations/${id1}`) return { conversation: { ...result.conversation, status: mode === 'locked' ? 'LOCKED' : 'OPEN', request: { ...result.conversation.request, job: mode === 'other-booking' ? { customerId: 'customer-1', providerId: 'different-provider' } : null } } };
+      if (config.url === `/conversations/${id1}`) return { conversation: { ...result.conversation, status: mode === 'locked' ? 'LOCKED' : 'OPEN', request: { ...result.conversation.request, status: mode === 'closed' ? 'BIDDING_CLOSED' : mode === 'cancelled' ? 'CANCELLED' : 'OPEN', biddingDeadline: mode === 'expired' ? '2000-01-01T00:00:00Z' : null, job: mode === 'other-booking' ? { customerId: 'customer-1', providerId: 'different-provider' } : null } } };
       return result;
     } });
-    await connectChat(h); assert.equal(inputOf(h).props.disabled, true); assert.match(text(h.tree), /read-only/); assert.equal(sends(h).length, 0); h.unmount();
+    await connectChat(h);
+    assert.equal(inputOf(h), undefined);
+    assert.equal(all(h.tree, node => node.type === 'button' && text(node) === 'Send').length, 0);
+    assert.match(text(h.tree), /Actual saved message/);
+    if (mode === 'cancelled') {
+      assert.match(text(h.tree), /Actual saved message.*This repair request was cancelled.*This conversation is closed. Previous messages are still available/);
+    } else {
+      assert.match(text(h.tree), /read-only/);
+      assert.doesNotMatch(text(h.tree), /This repair request was cancelled/);
+    }
+    assert.equal(sends(h).length, 0);
+    h.unmount();
   }
 });
 test('cookie authentication rejection stops retries and invokes the existing session restoration', async () => {
@@ -373,6 +384,34 @@ const providerRow = (id, name) => ({
 });
 const providerUrl = id => `${ROUTES.providerMessages}?conversationId=${id}`;
 
+test('provider sees retained history and a read-only composer after cancellation', async () => {
+  let status = 'OPEN';
+  const h = harness({
+    role: 'PROVIDER', authenticated: true, conversations: [providerRow(id1, 'Customer')],
+    respond: (config, fallback) => {
+      if (config.url.endsWith('/messages')) return { messages: [message('customer-clarification', id1, 'customer-1')] };
+      const result = fallback(config);
+      if (config.url !== `/conversations/${id1}`) return result;
+      return { conversation: { ...result.conversation, request: { ...result.conversation.request, status } } };
+    },
+  });
+  try {
+    await connectChat(h);
+    assert.equal(inputOf(h).props.disabled, false);
+    assert.doesNotMatch(text(h.tree), /This repair request was cancelled/);
+    status = 'CANCELLED';
+    h.focus();
+    await h.ready();
+    assert.match(text(h.tree), /Actual saved message/);
+    assert.match(text(h.tree), /Actual saved message.*This repair request was cancelled.*This conversation is closed. Previous messages are still available/);
+    assert.equal(inputOf(h), undefined);
+    assert.equal(all(h.tree, node => node.type === 'button' && text(node) === 'Send').length, 0);
+    assert.equal(sends(h).length, 0);
+  } finally {
+    h.unmount();
+  }
+});
+
 test('provider deep links select the exact authorized conversation on fresh entry and through history', async () => {
   const app = await read('../src/App.jsx');
   assert.match(app, /element: <ProviderOnlyRoute \/>[\s\S]*?path: ROUTES\.providerMessages, element: <MessagesPage role="PROVIDER" \/>/);
@@ -406,22 +445,99 @@ test('provider deep links select the exact authorized conversation on fresh entr
   }
 });
 
-test('provider deep links outside the inbox and forbidden details expose no selected history or room', async () => {
-  for (const listed of [false, true]) {
+test('provider deep links outside the inbox replace the URL and keep the authorized inbox', async () => {
+  for (const id of [id2, 'invalid-id', '']) {
+    const h = harness({
+      role: 'PROVIDER', authenticated: true, initialEntries: [providerUrl(id)],
+      conversations: [providerRow(id1, 'Own Customer')],
+    });
+    try {
+      assert.equal(inputOf(h), undefined);
+      assert.equal(h.navigation.state.location.search, `?conversationId=${id}`);
+      await h.ready();
+      await h.settle();
+      assert.equal(h.navigation.state.location.pathname, ROUTES.providerMessages);
+      assert.equal(h.navigation.state.location.search, '');
+      assert.equal(h.navigation.state.historyAction, 'REPLACE');
+      assert.match(text(h.tree), /Own Customer/);
+      assert.equal(all(h.tree, node => node.props?.role === 'alert').length, 0);
+      assert.equal(h.calls.filter(call => call.url === '/conversations').length, 1);
+      assert.ok(h.calls.every(call => call.url === '/conversations' || call.url.startsWith(`/conversations/${id1}`)));
+    } finally {
+      h.unmount();
+    }
+  }
+});
+
+test('definitive provider detail denials clear previews and leave an empty inbox without a composer', async () => {
+  for (const status of [400, 403, 404]) {
+    const denied = { ...providerRow(id2, 'Stale Customer'), messages: [message('stale', id2)] };
     const h = harness({
       role: 'PROVIDER', authenticated: true, initialEntries: [providerUrl(id2)],
-      conversations: listed ? [providerRow(id2, 'Customer')] : [providerRow(id1, 'Customer')],
-      respond: (config, fallback) => config.url === `/conversations/${id2}` ? Promise.reject(failure(403)) : fallback(config),
+      conversations: [denied],
+      respond: (config, fallback) => config.url === `/conversations/${id2}` ? Promise.reject(failure(status)) : fallback(config),
     });
     try {
       await h.ready();
       h.socket.server('connect');
       h.render();
-      assert.match(text(h.tree), /conversation is unavailable/);
-      assert.doesNotMatch(text(h.tree), /Actual saved message/);
-      assert.equal(inputOf(h).props.disabled, true);
+      assert.equal(h.navigation.state.location.search, '');
+      assert.match(text(h.tree), /No conversations yet.*Ask Customer/);
+      assert.doesNotMatch(text(h.tree), /Stale Customer|Actual saved message|This repair request was cancelled/);
+      assert.equal(inputOf(h), undefined);
+      assert.equal(all(h.tree, node => node.props?.role === 'alert').length, 0);
       assert.ok(!h.socket.emissions.some(({ event }) => event === 'conversation:join'));
-      if (!listed) assert.ok(!h.calls.some(call => call.url.includes(id2) || call.url.includes(id1)));
+      assert.equal(h.calls.filter(call => call.url === '/conversations').length, 1);
+      assert.ok(!h.calls.some(call => call.url.endsWith('/messages')));
+    } finally {
+      h.unmount();
+    }
+  }
+});
+
+test('provider inbox and history failures retain the deep link and offer a scoped retry', async () => {
+  for (const [endpoint, label, transient] of [
+    ['/conversations', 'Retry inbox', new Error('Offline')],
+    [`/conversations/${id2}/messages`, 'Retry messages', failure(503)],
+  ]) {
+    const h = harness({
+      role: 'PROVIDER', authenticated: true, initialEntries: [providerUrl(id2)],
+      conversations: [providerRow(id2, 'Own Customer')],
+      respond: (config, fallback) => config.url === endpoint ? Promise.reject(transient) : fallback(config),
+    });
+    try {
+      await h.ready();
+      assert.equal(h.navigation.state.location.search, `?conversationId=${id2}`);
+      assert.equal(inputOf(h), undefined);
+      assert.equal(all(h.tree, node => node.props?.role === 'alert').length, 1);
+      const [retry] = all(h.tree, node => node.type === 'button' && text(node) === label);
+      h.respond(undefined);
+      retry.props.onClick();
+      h.render();
+      await h.ready();
+      assert.equal(h.navigation.state.location.search, `?conversationId=${id2}`);
+      assert.match(text(h.tree), /Actual saved message/);
+      assert.equal(h.calls.filter(call => call.url === '/conversations').length, endpoint === '/conversations' ? 2 : 1);
+    } finally {
+      h.unmount();
+    }
+  }
+});
+
+test('provider conversation authentication failures restore the session without discarding the deep link', async () => {
+  for (const endpoint of ['/conversations', `/conversations/${id2}`]) {
+    const h = harness({
+      role: 'PROVIDER', authenticated: true, initialEntries: [providerUrl(id2)],
+      conversations: [providerRow(id2, 'Own Customer')],
+      respond: (config, fallback) => config.url === endpoint ? Promise.reject(failure(401)) : fallback(config),
+    });
+    try {
+      await h.ready();
+      assert.equal(h.navigation.state.location.search, `?conversationId=${id2}`);
+      assert.deepEqual(h.actions, [{ type: 'restoreSession' }]);
+      assert.equal(inputOf(h), undefined);
+      assert.equal(all(h.tree, node => node.props?.role === 'alert').length, 1);
+      assert.match(text(h.tree), /sign in again/);
     } finally {
       h.unmount();
     }

@@ -45,11 +45,11 @@ function harness(answer = async () => page([])) {
   return { calls, actions, navigation, ui, render, get tree() { return tree; }, async settle() { await new Promise(resolve => setTimeout(resolve, 0)); render(); }, unmount() { slots.forEach(slot => slot?.cleanup?.()); } };
 }
 
-test('dashboard card displays real category, persisted status, zero bids and submission date without a UUID', async () => {
+test('dashboard card displays real category, effective status, zero bids and submission date without a UUID', async () => {
   const request = row(); const h = harness(async () => page([request]));
   assert.match(text(activeCard(h.tree)), /Loading requests/); await h.settle();
   const card = text(activeCard(h.tree));
-  for (const value of ['Carpenter', 'OPEN', '0 bids received', requestDate(request.submittedAt)]) assert.ok(card.includes(value), value);
+  for (const value of ['Carpenter', 'Bidding Closed', '0 bids received', requestDate(request.submittedAt)]) assert.ok(card.includes(value), value);
   for (const fake of [request.id, 'FX-', 'AC Cooling', '3 service providers']) assert.equal(card.includes(fake), false);
   const call = h.calls.find(call => call.url === '/repair-requests'); assert.equal(call.withCredentials, true); assert.deepEqual(call.params, { page: 1, limit: 100 });
   assert.equal(viewLink(h.tree).props.state.requestId, request.id); assert.equal(viewLink(h.tree).props.to, '/requests'); h.unmount();
@@ -77,7 +77,12 @@ test('missing or invalid submission timestamps do not invent dates or supersede 
   assert.equal(text(activeCard(h.tree)).includes('Submitted:'), false); assert.equal(text(activeCard(h.tree)).includes('Invalid Date'), false); h.unmount();
 });
 test('past bidding deadline does not change the persisted OPEN status', async () => {
-  const h = harness(async () => page([row()])); await h.settle(); assert.match(text(activeCard(h.tree)), /OPEN/); assert.equal(text(activeCard(h.tree)).includes('BIDDING_CLOSED'), false); h.unmount();
+  const request = row();
+  const h = harness(async () => page([request]));
+  await h.settle();
+  assert.match(text(activeCard(h.tree)), /Bidding Closed/);
+  assert.equal(request.status, 'OPEN');
+  h.unmount();
 });
 test('empty list and closed-only list keep the existing card and normal requests navigation', async () => {
   for (const requests of [[], [row('closed', 'COMPLETED')]]) {
@@ -135,4 +140,18 @@ test('original dashboard card hierarchy, icons, labels, styling and unrelated ac
   assert.match(text(h.tree), /Seasonal Maintenance Tip/); assert.match(text(h.tree), /Why Fixly/);
   const service = all(h.tree, node => node.type === 'button' && node.props.className?.includes('group flex flex-col'))[0]; service.props.onClick(); assert.deepEqual(h.navigation[0], ['/repair-requests/new?categoryId=category']);
   const chat = all(activeCard(h.tree), node => node.type === 'a' && text(node) === 'Chat')[0]; assert.equal(chat.props.to, '/messages'); h.unmount();
+});
+
+
+test('dashboard selects the latest active request after excluding elapsed unbooked bidding', async () => {
+  const expired = { ...row('expired', 'OPEN', '2026-10-28T00:00:00Z'), hasAcceptedBidOrBooking: false };
+  const booked = { ...row('booked', 'CONFIRMED'), hasAcceptedBidOrBooking: true };
+  const h = harness(async () => page([expired, booked]));
+  try {
+    await h.settle();
+    assert.equal(viewLink(h.tree).props.state.requestId, 'booked');
+    assert.match(text(activeCard(h.tree)), /Booked/);
+  } finally {
+    h.unmount();
+  }
 });

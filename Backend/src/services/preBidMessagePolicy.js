@@ -5,6 +5,8 @@ const contactMessage = "Contact details and off-platform arrangements cannot be 
 const email = /(?<![\p{L}\d.!#$%&'*+/=?^_`{|}~-])[\p{L}\d.!#$%&'*+/=?^_`{|}~-]{1,64}\s*@\s*(?:[\p{L}\d-]+\s*\.\s*)+[\p{L}]{2,}/iu;
 const writtenEmail = /[\w.+-]+\s*(?:\[at\]|\(at\)|\s+at\s+)\s*[a-z\d-]+\s*(?:\[dot\]|\(dot\)|\s+dot\s+)\s*[a-z]{2,}\b/i;
 const contactDomain = /(?<![\w.-])(?:www\.)?(?:wa\.me|(?:[\w-]+\.)*whatsapp\.com|t\.me|telegram\.(?:me|org)|signal\.me|m\.me|messenger\.com|discord\.(?:gg|com)|(?:[\w-]+\.)*(?:instagram\.com|facebook\.com|snapchat\.com|tiktok\.com|wechat\.com|skype\.com)|x\.com|twitter\.com|(?:[\w-]+\.)*linkedin\.com)(?![\w.-])/i;
+const mapLocationLink = /(?<![\w.-])(?:maps\.app\.goo\.gl\/[\w-]+|goo\.gl\/maps\/[\w-]+|(?:www\.)?google\.com\/maps\/(?:place\/|@)\S+|maps\.apple\.com\/\?(?:[^\s#&]+&)*(?:ll|address|sll)=[^\s&#]+)/i;
+const directContactRequest = /\b(?:please\s+)?(?:call|phone|ring|email|e-mail|text)\s+me(?=\s*(?:[.!?]|$)|\s+(?:instead|directly|privately|later|back|at\s|on\s+(?:my|your)\b))|\b(?:send|share|give)\s+(?:me\s+)?(?:your|my)\s+(?:(?:personal|mobile)\s+)?(?:phone number|mobile number|email address)\b/i;
 const platforms = "whats\\s*app|telegram|signal|messenger|discord|instagram|facebook|snapchat|tiktok|wechat|skype";
 const moveChat = new RegExp(`\\b(?:contact|call|text|message|dm|ping|reach|follow|add|find|chat|talk|continue|switch|connect)\\b[^.!?\\n]{0,45}\\b(?:on|via|through|to|using)\\s+(?:${platforms})\\b|\\b(?:${platforms})\\s+me\\b|\\b(?:call|text|message|email|contact|reach)\\s+me\\s+(?:on|at|via)\\s+(?:https?://|www\\.)`, "i");
 const contactHandle = new RegExp(`\\b(?:${platforms})\\b\\s*(?:username|handle|id|profile|is|:)?\\s*[:=]?\\s*@[\\w.]{2,}|\\b(?:dm|message|contact|reach|add|find|follow)\\s+(?:me\\s+(?:at\\s+)?)?@[\\w.]{2,}|\\b(?:my\\s+)?(?:${platforms})\\s+(?:username|handle|id)\\s*(?:is\\s+|[:=]\\s*)[\\w.]{2,}`, "i");
@@ -31,6 +33,8 @@ function containsCoordinates(text) {
 }
 
 function containsPhone(text) {
+  const separatedPakistanMobile = /(?<![\w-])(?:0|(?:\+|00)?92)?3\d{2} *[/|] *\d{3} *[/|] *\d{4}(?![\w-])/;
+  if (separatedPakistanMobile.test(text)) return true;
   const candidates = text.matchAll(/(?<![\w-])(?:\+\s*)?(?:\(\s*\d{2,4}\s*\)|\d)[\d .()\-]{6,}\d(?![\w-])/g);
   for (const { 0: candidate, index } of candidates) {
     const digits = candidate.replace(/\D/g, "");
@@ -50,6 +54,36 @@ function containsPhone(text) {
   return false;
 }
 
+const digitWord = "zero|oh|one|two|three|four|five|six|seven|eight|nine";
+const digitSeparator = /[\s.,:;()/|\[\]-]+/;
+const spokenToken = String.raw`(?:(?:double|triple)${digitSeparator.source}(?:${digitWord}|\d)|${digitWord}|\d+)`;
+const spokenSequence = new RegExp(
+  String.raw`(?<![\p{L}\p{N}_])${spokenToken}(?:${digitSeparator.source}${spokenToken})*(?![\p{L}\p{N}_])`,
+  "giu",
+);
+const identifierContext = /\b(?:model|part|serial|sku)(?:\s+(?:number|no\.?|code|id))?\s*(?:[:#=]\s*|is\s+)?$/i;
+
+function containsSpokenPhone(text) {
+  for (const { 0: sequence, index } of text.matchAll(spokenSequence)) {
+    // The existing phone rules handle sequences made entirely of numeric digits.
+    if (!/[a-z]/i.test(sequence)) continue;
+    if (identifierContext.test(text.slice(Math.max(0, index - 45), index))) continue;
+
+    let digitCount = 0;
+    let repeat = 1;
+    for (const token of sequence.toLowerCase().split(digitSeparator)) {
+      if (token === "double" || token === "triple") {
+        repeat = token === "double" ? 2 : 3;
+      } else {
+        digitCount += repeat * (/^\d+$/.test(token) ? token.length : 1);
+        repeat = 1;
+      }
+    }
+    if (digitCount >= 10 && digitCount <= 15) return true;
+  }
+  return false;
+}
+
 export function assertPreBidMessagePrivacy(content) {
   const normalized = content.normalize("NFKC")
     .replace(/\p{Cf}/gu, "")
@@ -60,7 +94,8 @@ export function assertPreBidMessagePrivacy(content) {
   if (email.test(normalized) || writtenEmail.test(normalized) ||
       contactDomain.test(normalized) || /\b(?:mailto|tel|sms|whatsapp|tg|skype):/i.test(normalized) ||
       moveChat.test(normalized) || contactHandle.test(normalized) ||
-      containsPhone(normalized) || containsCoordinates(normalized) ||
+      directContactRequest.test(normalized) || mapLocationLink.test(normalized) ||
+      containsPhone(normalized) || containsSpokenPhone(normalized) || containsCoordinates(normalized) ||
       exactAddressPatterns.some(pattern => pattern.test(normalized)) ||
       offPlatformDealPatterns.some(pattern => pattern.test(normalized))) {
     throw new AppError(contactMessage, 400);

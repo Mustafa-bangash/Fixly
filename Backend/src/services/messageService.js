@@ -38,7 +38,14 @@ export async function sendMessage({
   for (let attempt = 1; ; attempt++) {
     try {
       return await prisma.$transaction(async (tx) => {
-        const conversation = await getAccessibleConversation({ conversationId, userId, role }, tx);
+        const access = { conversationId, userId, role };
+        const { requestId } = await getAccessibleConversation(access, tx);
+        // A Job insert takes a foreign-key lock on its RepairRequest. FOR UPDATE
+        // conflicts with that lock and with request status updates. Read again
+        // after acquiring both locks so a waiting send sees committed changes.
+        await tx.$queryRaw`SELECT id FROM "RepairRequest" WHERE id = ${requestId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM "Conversation" WHERE id = ${conversationId} FOR UPDATE`;
+        const conversation = await getAccessibleConversation(access, tx);
         const booked = assertCanSendMessage(conversation);
 
         if (!booked) {
@@ -59,8 +66,7 @@ export async function sendMessage({
           }
         }
 
-        // Every successful send writes the same conversation row. Concurrent
-        // writers at Serializable isolation retry with a fresh history snapshot.
+        // Keep the inbox timestamp and the message in the same transaction.
         await tx.conversation.update({
           where: { id: conversationId },
           data: { updatedAt: new Date() },
@@ -74,7 +80,7 @@ export async function sendMessage({
             },
           },
         });
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "ReadCommitted" });
     } catch (error) {
       if (error?.code !== "P2034") throw error;
       if (attempt === 3) throw new AppError("Unable to send the message right now. Please try again.", 503);

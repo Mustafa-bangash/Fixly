@@ -179,6 +179,9 @@ export async function getAccessibleConversation({
   if (!conversationId) {
     throw new AppError("Conversation ID is required", 400);
   }
+  if (!isRepairRequestId(conversationId)) {
+    throw new AppError("Invalid conversation ID", 400);
+  }
 
   const conversation = await db.conversation.findUnique({
     where: {
@@ -189,6 +192,7 @@ export async function getAccessibleConversation({
         select: {
           id: true,
           status: true,
+          biddingDeadline: true,
           job: {
             select: {
               providerId: true,
@@ -211,10 +215,7 @@ export async function getAccessibleConversation({
     role === "PROVIDER" && conversation.providerId === userId;
 
   if (!isCustomer && !isProvider) {
-    throw new AppError(
-      "You do not have access to this conversation",
-      403,
-    );
+    throw new AppError("Conversation not found", 404);
   }
 
   return conversation;
@@ -229,8 +230,13 @@ export function assertCanSendMessage(conversation) {
     throw new AppError("This conversation is locked", 403);
   }
 
-  const { job } = conversation.request;
-  if (!job) return false;
+  const { job, status, biddingDeadline } = conversation.request;
+  if (!job) {
+    if (status !== "OPEN" || (biddingDeadline && biddingDeadline <= new Date())) {
+      throw new AppError("This request is closed for messaging.", 403);
+    }
+    return false;
+  }
 
   if (conversation.customerId !== job.customerId || conversation.providerId !== job.providerId) {
     throw new AppError(

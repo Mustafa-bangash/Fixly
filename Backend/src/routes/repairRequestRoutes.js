@@ -13,6 +13,7 @@ import {
   createRepairRequestDraftController,
   getServiceCategoriesController,
   submitRepairRequestController,
+  cancelRepairRequestController,
 } from "../controllers/repairRequestController.js";
 
 const router = Router();
@@ -30,6 +31,8 @@ router.post(
   requireRole("CUSTOMER"),
   submitRepairRequestController,
 );
+
+router.post("/:requestId/cancel", requireAuth, requireRole("CUSTOMER"), cancelRepairRequestController);
 
 router.get(
   "/categories",

@@ -1,6 +1,7 @@
 
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
+import { isRepairRequestId } from "./providerRequestEligibility.js";
 
 const ALLOWED_SERVICE_AREAS = ["Islamabad", "Rawalpindi"];
 
@@ -548,6 +549,53 @@ const publicRequestSelect = {
   _count: { select: { bids: { where: { status: { not: "WITHDRAWN" } } } } },
 };
 const availableMediaWhere = { cleanupStatus: "NOT_REQUIRED" };
+const requestDetailSelect = {
+  ...publicRequestSelect,
+  media: {
+    where: availableMediaWhere,
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { id: true, mediaType: true, fileUrl: true, stage: true, createdAt: true },
+  },
+};
+const cancellationSelect = {
+  job: { select: { id: true } },
+  bids: { where: { status: "ACCEPTED" }, select: { id: true }, take: 1 },
+};
+
+function hasAcceptedBidOrBooking(row) {
+  return Boolean(row.job || row.bids.length);
+}
+
+function canCancelRequest(row, asOf = Date.now()) {
+  return row.status === "OPEN" && !hasAcceptedBidOrBooking(row) &&
+    (row.biddingDeadline === null || row.biddingDeadline.getTime() > asOf);
+}
+
+export async function cancelRepairRequest({ userId, requestId }) {
+  if (!userId) throw new AppError("Authentication required", 401);
+  if (!isRepairRequestId(requestId)) throw new AppError("Invalid repair request ID", 400);
+
+  return prisma.$transaction(async tx => {
+    // The request is the first lock for cancellation, messaging and booking guards.
+    const [owned] = await tx.$queryRaw`SELECT id FROM "RepairRequest"
+      WHERE id = ${requestId} AND "customerId" = ${userId} FOR UPDATE`;
+    if (!owned) throw new AppError("Repair request not found", 404);
+    const row = await tx.repairRequest.findUnique({
+      where: { id: requestId },
+      select: { ...requestDetailSelect, ...cancellationSelect },
+    });
+    const alreadyCancelled = row.status === "CANCELLED" && !row.job && !row.bids.length;
+    if (!alreadyCancelled) {
+      // A cancellation waiting for the request lock can cross the deadline.
+      if (!canCancelRequest(row)) throw new AppError("This request can no longer be cancelled.", 409);
+      await tx.repairRequest.update({ where: { id: requestId }, data: { status: "CANCELLED" }, select: { id: true } });
+    }
+    return {
+      alreadyCancelled,
+      request: { ...publicRequest({ ...row, status: "CANCELLED" }, true), canCancel: false },
+    };
+  }, { isolationLevel: "ReadCommitted" });
+}
 
 function publicRequest(row, includeMedia = false, ratingAggregates) {
   const { _count, media, job, bids, ...request } = row;
@@ -671,13 +719,17 @@ export async function listMyRepairRequests({ userId, query = {} }) {
       take: limit,
       select: {
         ...publicRequestSelect,
-        ...(history ? historyProjection : {}),
+        ...(history ? historyProjection : cancellationSelect),
         media: { where: availableMediaWhere, select: { mediaType: true } },
       },
     });
     const ratings = history ? { aggregates: await providerRatingAggregates(tx, rows.map(row => row.job.provider.userId)), userId } : undefined;
+    const asOf = Date.now();
     return {
-      requests: rows.map(row => publicRequest(row, false, ratings)),
+      requests: rows.map(row => ({
+        ...publicRequest(row, false, ratings),
+        ...(!history && { canCancel: canCancelRequest(row, asOf), hasAcceptedBidOrBooking: hasAcceptedBidOrBooking(row) }),
+      })),
       pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     };
   }, { isolationLevel: "RepeatableRead" });
@@ -694,18 +746,16 @@ export async function getMyRepairRequest({ userId, requestId, query = {} }) {
     const row = await client.repairRequest.findFirst({
       where: { id: requestId, customerId: userId, ...(history ? historyEligibility(userId) : {}) },
       select: {
-        ...publicRequestSelect,
-        ...(history ? historyProjection : {}),
-        media: {
-          where: availableMediaWhere,
-          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-          select: { id: true, mediaType: true, fileUrl: true, stage: true, createdAt: true },
-        },
+        ...requestDetailSelect,
+        ...(history ? historyProjection : cancellationSelect),
       },
     });
     if (!row) throw new AppError("Repair request not found", 404);
     const ratings = history ? { aggregates: await providerRatingAggregates(client, [row.job.provider.userId]), userId } : undefined;
-    return { request: publicRequest(row, true, ratings) };
+    return { request: {
+      ...publicRequest(row, true, ratings),
+      ...(!history && { canCancel: canCancelRequest(row) }),
+    } };
   };
   return history ? prisma.$transaction(read, { isolationLevel: "RepeatableRead" }) : read(prisma);
 }

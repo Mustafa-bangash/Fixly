@@ -92,7 +92,7 @@ export function registerChatSocket(io) {
 
     // Leave a conversation when it is no longer open in the UI.
     socket.on("conversation:leave", (payload = {}) => {
-      const { conversationId } = payload;
+      const conversationId = payload?.conversationId;
 
       if (typeof conversationId === "string" && conversationId.trim()) {
         socket.leave(`conversation:${conversationId}`);

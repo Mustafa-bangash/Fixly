@@ -4,7 +4,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { restoreSession, selectCurrentUser } from '../../store/authSlice.js';
 import { getServiceCategories } from '../../api/repairRequestApi.js';
 import { approvedServiceCategories } from '../../utils/serviceCategories.js';
-import { latestActiveRequest, loadAllMyRepairRequests, requestDate, requestError } from '../../utils/customerRequests.js';
+import { latestActiveRequest, loadAllMyRepairRequests, requestDate, requestError, requestPresentation } from '../../utils/customerRequests.js';
 import { ROUTES } from '../../utils/routes.js';
 
 export default function CustomerDashboardPage() {
@@ -170,7 +170,7 @@ export default function CustomerDashboardPage() {
             <div className="flex items-center justify-between border-b border-line pb-3">
               <h3 className="text-base font-bold text-navy">Active Request</h3>
               <span className="rounded-full bg-brand-light px-2.5 py-0.5 text-xs font-semibold text-brand">
-                {activeRequest?.status || (loadingRequest ? 'Loading...' : '')}
+                {requestPresentation(activeRequest)?.statusLabel || (loadingRequest ? 'Loading...' : '')}
               </span>
             </div>
             

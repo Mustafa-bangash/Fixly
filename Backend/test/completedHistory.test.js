@@ -160,7 +160,9 @@ test('ordinary completed status filtering retains inconsistent records without n
 });
 test('ordinary details remain readable without a job; opt-in detail requires eligible work', async () => {
   const ordinary = await get(`/${first}`); const enriched = await get(`/${first}?history=completed`); assert.equal(enriched.status, 200);
-  const { completedJob, ...base } = enriched.body.request; assert.deepEqual(base, ordinary.body.request); assert.ok(completedJob);
+  const { completedJob, ...base } = enriched.body.request;
+  const { canCancel, ...ordinaryDetails } = ordinary.body.request;
+  assert.equal(canCancel, false); assert.deepEqual(base, ordinaryDetails); assert.ok(completedJob);
   rows[0].job = null; assert.equal((await get(`/${first}`)).status, 200); assert.equal((await get(`/${first}?history=completed`)).status, 404);
 });
 test('history query validation rejects ambiguous selectors, incompatible statuses and client ownership filters', async () => {
