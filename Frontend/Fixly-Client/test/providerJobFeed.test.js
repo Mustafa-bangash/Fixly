@@ -37,6 +37,9 @@ const messagingApi = url((await read('../src/api/messagingApi.js'))
   .replace("'./axiosInstance.js'", JSON.stringify(apiUrl)));
 const providerApi = url((await read('../src/api/providerRequestApi.js'))
   .replace("'./axiosInstance.js'", JSON.stringify(apiUrl)));
+const bidApi = url((await read('../src/api/providerBidApi.js'))
+  .replace("'./axiosInstance.js'", JSON.stringify(apiUrl))
+  .replace("'./providerRequestApi.js'", JSON.stringify(providerApi)));
 const repairApi = url((await read('../src/api/repairRequestApi.js'))
   .replace('"./axiosInstance.js"', JSON.stringify(apiUrl)));
 const dates = url((await read('../src/utils/customerRequests.js'))
@@ -49,6 +52,7 @@ async function loadPage(name) {
     'react-redux': redux,
     'react-router-dom': router,
     '../../api/providerRequestApi.js': providerApi,
+    '../../api/providerBidApi.js': bidApi,
     '../../api/messagingApi.js': messagingApi,
     '../../store/authSlice.js': auth,
     '../../utils/customerRequests.js': dates,
@@ -64,6 +68,7 @@ async function loadPage(name) {
 
 const FeedPage = await loadPage('ProviderRequestsPage');
 const DetailsPage = await loadPage('ProviderJobDetailPage');
+const BidsPage = await loadPage('ProviderBidsPage');
 const Dashboard = await loadPage('ProviderDashboardPage');
 const { requestDate } = await import(dates);
 const { ROUTES } = await import(routes);
@@ -104,7 +109,7 @@ function harness(answer, navigation) {
   const actions = [];
   api.defaults.adapter = async config => {
     calls.push(config);
-    return { data: await answer(config), status: 200, headers: {}, config };
+    return { data: await answer(config), status: config.url.endsWith('/bids') ? 201 : 200, headers: {}, config };
   };
   const ui = {
     user: { id: 'provider-one', city: 'Rawalpindi', role: 'PROVIDER' },
@@ -123,7 +128,7 @@ function harness(answer, navigation) {
       const index = cursor++;
       const previous = slots[index];
       if (!previous || deps.some((dependency, i) => dependency !== previous.deps[i])) {
-        previous?.cleanup();
+        previous?.cleanup?.();
         const effect = { deps };
         slots[index] = effect;
         effects.push(() => { effect.cleanup = callback(); });
@@ -138,9 +143,10 @@ function harness(answer, navigation) {
   function render() {
     globalThis.feedUI = ui;
     ui.params = navigation?.state.matches.at(-1)?.params ?? {};
-    const details = navigation && navigation.state.location.pathname !== ROUTES.providerRequests;
+    const bids = navigation?.state.location.pathname.startsWith(ROUTES.providerBids);
+    const details = navigation && !bids && navigation.state.location.pathname !== ROUTES.providerRequests;
     const wrapper = details ? DetailsPage() : null;
-    const child = wrapper ? wrapper.props.children[1] : FeedPage();
+    const child = wrapper ? wrapper.props.children[1] : bids ? BidsPage() : FeedPage();
     if (key !== child?.key) unmount();
     key = child?.key;
     cursor = 0;
@@ -336,7 +342,7 @@ test('discarded effects and old account requests cannot populate the feed', asyn
 test('provider navigation preserves the dashboard links and guarded routes', async () => {
   globalThis.feedUI = { user: { id: 'provider-one', fullName: 'Test Provider' } };
   const dashboard = Dashboard();
-  for (const route of [ROUTES.providerRequests, ROUTES.providerEarnings, ROUTES.providerReviews, ROUTES.providerOnboarding]) {
+  for (const route of [ROUTES.providerRequests, ROUTES.providerBids, ROUTES.providerEarnings, ROUTES.providerReviews, ROUTES.providerOnboarding]) {
     assert.ok(links(dashboard).some(link => link.props.to === route));
   }
   assert.doesNotMatch(text(dashboard), /Verification Pending|Bid Placed|Track/);
@@ -349,7 +355,7 @@ const photoUrl = 'https://res.cloudinary.com/fixly/image/upload/pipe.jpg';
 const videoUrl = 'https://res.cloudinary.com/fixly/video/upload/pipe.mp4';
 const detailPath = id => ROUTES.providerJobDetail.replace(':id', id);
 const detail = (id = requestId, fields = {}) => ({
-  request: { ...row(id, 'F-10, Islamabad'), media: [], ...fields },
+  request: { ...row(id, 'F-10, Islamabad'), media: [], myBid: null, hasAcceptedBid: false, ...fields },
 });
 const attachment = (id, mediaType, fileUrl) => ({
   id, mediaType, fileUrl, stage: 'BEFORE', createdAt: '2026-11-17T10:00:00Z',
@@ -647,4 +653,291 @@ test('changing request IDs aborts an in-flight Ask Customer action', async t => 
   finish(conversationResponse());
   await pending;
   assert.equal(h.navigation.state.location.pathname, detailPath(secondRequestId));
+});
+
+const bidDetail = fields => detail(requestId, { biddingDeadline: new Date(Date.now() + 60000).toISOString(), ...fields });
+const bidRow = { id: secondRequestId, requestId, providerId: 'provider-one', status: 'PENDING' };
+const bidForm = h => elements(h.readTree(), 'form')[0];
+function openBidForm(h) {
+  button(h.readTree(), 'Submit Bid').props.onClick();
+  h.render();
+}
+function fillBidForm(h, price = '2500.00', proposal = '  I can replace the valve.  ') {
+  elements(h.readTree(), 'input')[0].props.onChange({ target: { value: price } });
+  elements(h.readTree(), 'textarea')[0].props.onChange({ target: { value: proposal } });
+  h.render();
+}
+const sendBid = h => bidForm(h).props.onSubmit({ preventDefault() {} });
+
+test('bid form validates exact decimal strings and trimmed proposals and can be cancelled', async t => {
+  const h = detailsHarness(t, async () => bidDetail());
+  await h.settle();
+  assert.ok(button(h.readTree(), 'Ask Customer'));
+  openBidForm(h);
+  for (const price of ['', '0.00', '-1', '1e3', '12.345', '9'.repeat(36)]) {
+    fillBidForm(h, price, ' ');
+    await sendBid(h);
+    h.render();
+    assert.match(text(h.readTree()), /Enter a positive PKR amount/);
+    assert.match(text(h.readTree()), /Enter a proposal/);
+  }
+  fillBidForm(h, '1', 'x'.repeat(1001));
+  await sendBid(h);
+  h.render();
+  assert.match(text(h.readTree()), /up to 1,000 characters/);
+  button(h.readTree(), 'Cancel').props.onClick();
+  h.render();
+  assert.equal(bidForm(h), undefined);
+  assert.equal(h.calls.length, 1);
+});
+
+test('submission uses the shared client once and displays the confirmed pending bid', async t => {
+  let finish;
+  const h = detailsHarness(t, async config => config.method === 'post'
+    ? new Promise(resolve => { finish = resolve; })
+    : bidDetail());
+  await h.settle();
+  openBidForm(h);
+  fillBidForm(h);
+  const sending = sendBid(h);
+  await sendBid(h);
+  h.render();
+  assert.equal(button(h.readTree(), 'Submitting bid…').props.disabled, true);
+  assert.equal(elements(h.readTree(), 'input')[0].props.value, '2500.00');
+  const posts = h.calls.filter(call => call.method === 'post');
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].url, `/provider/requests/${requestId}/bids`);
+  assert.equal(posts[0].withCredentials, true);
+  assert.deepEqual(JSON.parse(posts[0].data), { price: '2500.00', note: 'I can replace the valve.' });
+  finish({ bid: bidRow });
+  await sending;
+  h.render();
+  assert.match(text(h.readTree()), /Your bid has been submitted successfully/);
+  assert.match(text(h.readTree()), /Bid Submitted/);
+  assert.equal(links(h.readTree()).find(link => text(link) === 'View My Bid').props.to,
+    ROUTES.providerBidDetail.replace(':bidId', bidRow.id));
+  assert.equal(button(h.readTree(), 'Submit Bid'), undefined);
+});
+
+test('reopened details read persisted pending bids and block missing deadlines or accepted requests', async t => {
+  for (const fields of [
+    { myBid: bidRow }, { biddingDeadline: null }, { biddingDeadline: new Date(0).toISOString() },
+    { hasAcceptedBid: true }, { status: 'CANCELLED' }, { status: 'CONFIRMED' },
+  ]) {
+    const h = detailsHarness(t, async () => bidDetail(fields));
+    await h.settle();
+    assert.equal(button(h.readTree(), 'Submit Bid'), undefined);
+    if (fields.myBid) assert.match(text(h.readTree()), /Bid Submitted/);
+    h.unmount();
+  }
+});
+
+test('the deadline blocks submission while the form remains open', async t => {
+  const deadline = Date.now() + 60000;
+  const h = detailsHarness(t, async () => bidDetail({ biddingDeadline: new Date(deadline).toISOString() }));
+  await h.settle();
+  openBidForm(h);
+  fillBidForm(h);
+  t.mock.method(Date, 'now', () => deadline);
+  h.render();
+  assert.equal(button(h.readTree(), 'Submit Bid').props.disabled, true);
+  await sendBid(h);
+  assert.equal(h.calls.length, 1);
+});
+
+test('bid errors are safe and conflicts or uncertain submissions reconcile through details', async t => {
+  const privacy = 'Contact details and off-platform arrangements cannot be shared before booking. Keep the conversation on Fixly.';
+  for (const [status, message, pattern, next] of [
+    [400, privacy, /Contact details and off-platform/, 'unchanged'],
+    [401, 'PRIVATE', /Your session could not be confirmed/, 'unchanged'],
+    [403, 'PRIVATE', /not currently eligible/, 'unchanged'],
+    [404, 'PRIVATE', /no longer available/, 'unavailable'],
+    [409, 'This request is no longer open for bidding.', /no longer available/, 'unavailable'],
+    [409, 'You already have an active bid for this request.', /already have an active bid/, 'pending'],
+    [409, 'PRIVATE', /could not accept your bid/, 'unchanged'],
+    [undefined, 'PRIVATE', /could not confirm whether your bid was submitted/, 'pending'],
+  ]) {
+    let posted = false;
+    const h = detailsHarness(t, async config => {
+      if (config.method === 'post') {
+        posted = true;
+        const error = new Error(message);
+        if (status) error.response = { status, data: { message } };
+        throw error;
+      }
+      if (posted && next === 'unavailable') throw httpError(404);
+      return bidDetail({ myBid: posted && next === 'pending' ? bidRow : null });
+    });
+    await h.settle();
+    openBidForm(h);
+    fillBidForm(h);
+    await sendBid(h);
+    h.render();
+    await h.settle();
+    assert.match(text(h.readTree()), pattern);
+    assert.doesNotMatch(text(h.readTree()), /PRIVATE|submitted successfully/);
+    if (next === 'pending') {
+      assert.match(text(h.readTree()), /Bid Submitted/);
+      assert.equal(button(h.readTree(), 'Submit Bid'), undefined);
+    }
+    if (status === 401) assert.deepEqual(h.actions, [{ type: 'restoreSession' }]);
+    if (!status || status >= 404) assert.equal(h.calls.filter(call => call.method === 'get').length, 2);
+    h.unmount();
+  }
+});
+
+test('changing requests aborts an in-flight bid and ignores its late response', async t => {
+  let finish;
+  const h = detailsHarness(t, async config => config.method === 'post'
+    ? new Promise(resolve => { finish = resolve; })
+    : detail(config.url.split('/').at(-1), {
+      biddingDeadline: new Date(Date.now() + 60000).toISOString(),
+    }));
+  await h.settle();
+  openBidForm(h);
+  fillBidForm(h);
+  const sending = sendBid(h);
+  const post = h.calls.find(call => call.method === 'post');
+  await h.navigation.navigate(detailPath(secondRequestId));
+  h.render();
+  assert.equal(post.signal.aborted, true);
+  finish({ bid: bidRow });
+  await sending;
+  await h.settle();
+  assert.doesNotMatch(text(h.readTree()), /submitted successfully|Bid Submitted/);
+  assert.ok(button(h.readTree(), 'Submit Bid'));
+});
+
+function myBidsHarness(t, answer, entry = ROUTES.providerBids) {
+  const navigation = createMemoryRouter([
+    { path: ROUTES.providerBids }, { path: ROUTES.providerBidDetail },
+  ], { initialEntries: [entry] });
+  const h = harness(answer, navigation);
+  t.after(() => { h.unmount(); navigation.dispose(); });
+  return { ...h, navigation, readTree: () => h.tree };
+}
+
+const trackedBid = (id = secondRequestId, fields = {}) => ({
+  id, requestId, price: '12345678901234567890.123456789', status: 'PENDING',
+  createdAt: '2026-11-20T19:10:00.000Z',
+  request: { category: { id: 'category', name: 'Plumbing' }, status: 'CANCELLED', biddingDeadline: null },
+  ...fields,
+});
+const bidsPage = (bids, page = 1, total = bids.length) => ({
+  bids, pagination: { page, limit: 20, total, totalPages: Math.ceil(total / 20) },
+});
+const bidPath = id => ROUTES.providerBidDetail.replace(':bidId', id);
+const extraBidId = '00f02ecb-17bf-454d-8d4e-4c2561bf9a45';
+
+test('My Bids fetches persisted statuses in server order, paginates and refreshes', async t => {
+  let status = 'PENDING';
+  const h = myBidsHarness(t, async config => config.params.page === 1
+    ? bidsPage(Array.from({ length: 20 }, (_, i) => trackedBid(
+      `00000000-0000-4000-8000-${String(i + 10).padStart(12, '0')}`, { status },
+    )), 1, 21)
+    : bidsPage([trackedBid(extraBidId, { status: 'WITHDRAWN' })], 2, 21));
+  assert.match(text(h.readTree()), /Loading your bids/);
+  await h.settle();
+  assert.equal(h.calls[0].url, '/provider/bids');
+  assert.equal(h.calls[0].withCredentials, true);
+  assert.match(text(h.readTree()), /PKR 12,345,678,901,234,567,890\.123456789Bid StatusPendingRequest StatusCancelled/);
+  assert.equal(button(h.readTree(), 'Previous').props.disabled, true);
+  const details = links(h.readTree()).filter(link => text(link) === 'View Details');
+  assert.equal(details.length, 20);
+  assert.match(details[0].props.to, /000000000010$/);
+  status = 'ACCEPTED';
+  button(h.readTree(), 'Refresh').props.onClick();
+  h.render();
+  await h.settle();
+  assert.match(text(h.readTree()), /Bid StatusAccepted/);
+  button(h.readTree(), 'Next').props.onClick();
+  h.render();
+  await h.settle();
+  assert.match(text(h.readTree()), /Bid StatusWithdrawn/);
+  assert.match(text(h.readTree()), /Page 2 of 2/);
+  assert.equal(button(h.readTree(), 'Next').props.disabled, true);
+  assert.equal(links(h.readTree()).find(link => text(link) === 'View Details').props.to, bidPath(extraBidId));
+  button(h.readTree(), 'Previous').props.onClick();
+  h.render();
+  await h.settle();
+  assert.equal(h.calls.at(-1).params.page, 1);
+});
+
+test('My Bids distinguishes retryable errors from an empty account', async t => {
+  let shouldFail = true;
+  const h = myBidsHarness(t, async () => {
+    if (shouldFail) throw httpError(500);
+    return bidsPage([]);
+  });
+  await h.settle();
+  assert.match(text(h.readTree()), /Unable to load bids/);
+  assert.doesNotMatch(text(h.readTree()), /haven't submitted/);
+  shouldFail = false;
+  button(h.readTree(), 'Retry').props.onClick();
+  h.render();
+  await h.settle();
+  assert.match(text(h.readTree()), /You haven't submitted any bids yet/);
+  assert.equal(links(h.readTree())[0].props.to, ROUTES.providerRequests);
+});
+
+test('Bid Details supports direct URLs, refresh, plain proposal text and conditional Job Details', async t => {
+  let canViewRequest = false;
+  let etaMinutes = null;
+  const h = myBidsHarness(t, async config => config.params ? bidsPage([]) : ({
+    bid: trackedBid(secondRequestId, { note: '<b>Original quote</b>\nSecond line', etaMinutes, canViewRequest }),
+  }), bidPath(secondRequestId));
+  await h.settle();
+  assert.equal(h.calls[0].url, `/provider/bids/${secondRequestId}`);
+  assert.match(text(h.readTree()), /Plumbing.*Bid StatusPending.*Request StatusCancelled.*Submitted/);
+  assert.match(renderToStaticMarkup(h.readTree()), /&lt;b&gt;Original quote&lt;\/b&gt;/);
+  assert.doesNotMatch(text(h.readTree()), /Quoted ETA|View Job Details/);
+  canViewRequest = true;
+  etaMinutes = 25;
+  button(h.readTree(), 'Refresh').props.onClick();
+  h.render();
+  await h.settle();
+  assert.match(text(h.readTree()), /Quoted ETA 25 minutes/);
+  assert.equal(links(h.readTree()).find(link => text(link) === 'View Job Details').props.to, detailPath(requestId));
+  const back = links(h.readTree()).find(link => text(link).includes('Back to My Bids'));
+  await h.navigation.navigate(back.props.to);
+  h.render();
+  await h.settle();
+  assert.match(text(h.readTree()), /You haven't submitted any bids yet/);
+});
+
+test('missing bid details and expired sessions have safe errors', async t => {
+  for (const status of [404, 403, 401]) {
+    const h = myBidsHarness(t, async () => { throw httpError(status); }, bidPath(secondRequestId));
+    await h.settle();
+    assert.match(text(h.readTree()), status === 404 ? /could not be found or accessed/ : /session could not be confirmed/);
+    assert.doesNotMatch(text(h.readTree()), /private server detail/);
+    assert.deepEqual(h.actions, status === 401 ? [{ type: 'restoreSession' }] : []);
+    h.unmount();
+  }
+});
+
+test('switching provider accounts discards stale bid responses and state', async t => {
+  let finish;
+  const h = myBidsHarness(t, async () => h.calls.length === 1
+    ? new Promise(resolve => { finish = resolve; }) : bidsPage([]));
+  await h.settle();
+  h.ui.user = { id: 'provider-two', role: 'PROVIDER' };
+  h.render();
+  assert.equal(h.calls[0].signal.aborted, true);
+  await h.settle();
+  finish(bidsPage([trackedBid()]));
+  await h.settle();
+  assert.match(text(h.readTree()), /You haven't submitted any bids yet/);
+  assert.doesNotMatch(text(h.readTree()), /Plumbing|123456789/);
+});
+
+test('My Bids routes stay in the provider guard with desktop and mobile navigation', async () => {
+  const app = await read('../src/App.jsx');
+  assert.match(app, /element: <ProviderOnlyRoute \/>,\s*children: \[[^\]]*path: ROUTES\.providerBids, element: <ProviderBidsPage \/>[^\]]*path: ROUTES\.providerBidDetail/);
+  const header = await read('../src/layouts/Header.jsx');
+  assert.equal([...header.matchAll(/to=\{ROUTES\.providerBids\}/g)].length, 2);
+  const authNav = await read('../src/utils/authNavigation.js');
+  const { providerLoginDestination } = await import(url(authNav.replace("'./routes.js'", JSON.stringify(routes))));
+  assert.equal(providerLoginDestination({ pathname: bidPath(secondRequestId) }), bidPath(secondRequestId));
+  assert.equal(providerLoginDestination({ pathname: ROUTES.providerBids }), ROUTES.providerBids);
 });

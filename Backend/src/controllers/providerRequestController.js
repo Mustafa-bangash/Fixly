@@ -1,6 +1,7 @@
 import { listProviderRepairRequests, getProviderRepairRequest } from "../services/providerRequestService.js";
 import { AppError } from "../utils/apperror.js";
 import { submitProviderBid } from "../services/providerBidService.js";
+import { listProviderBids, getProviderBid } from "../services/providerBidReadService.js";
 
 export async function listProviderRepairRequestsController(req, res) {
   try {
@@ -31,6 +32,26 @@ export async function submitProviderBidController(req, res) {
       input: req.body,
     });
     return res.status(201).json({ bid });
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+
+export async function listProviderBidsController(req, res) {
+  res.set("Cache-Control", "private, no-store");
+  try {
+    return res.status(200).json(await listProviderBids({ userId: req.user.id, query: req.query }));
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+
+export async function getProviderBidController(req, res) {
+  res.set("Cache-Control", "private, no-store");
+  try {
+    return res.status(200).json(await getProviderBid({
+      userId: req.user.id, bidId: req.params.bidId, query: req.query,
+    }));
   } catch (error) {
     return handleError(res, error);
   }

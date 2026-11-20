@@ -178,6 +178,11 @@ export async function loadAllMyRepairRequestOffers(requestId, signal) {
   return [...offers.values()];
 }
 
+export function formatDecimalPrice(price) {
+  return price.replace(/^(\d+)(.*)$/, (_, integer, fraction) =>
+    integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + fraction);
+}
+
 export function offerPresentation(offer) {
   const provider = offer.provider;
   return {
@@ -186,7 +191,7 @@ export function offerPresentation(offer) {
     profilePhotoUrl: /^https:\/\//i.test(provider.profilePhotoUrl || '') ? provider.profilePhotoUrl : null,
     isVerified: provider.isVerified, rating: provider.rating.average ?? 'Not rated', reviewsCount: provider.rating.count,
     jobsCompleted: provider.completedJobsCount, price: offer.price,
-    displayPrice: offer.price.replace(/^(\d+)(.*)$/, (_, integer, fraction) => integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + fraction),
+    displayPrice: formatDecimalPrice(offer.price),
     timeSlot: offer.etaMinutes === null ? 'Not provided' : `Quoted ETA: ${offer.etaMinutes} minutes`, message: offer.note,
     trade: provider.verifiedSkills.join(', ') || 'No approved skills available',
     skills: provider.verifiedSkills, reliability: 'Not available', workHistory: ['Not available'], reviews: [],

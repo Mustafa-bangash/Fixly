@@ -77,6 +77,70 @@ test("bid submission against disposable PostgreSQL", {
   } });
   const count = request => prisma.bid.count({ where: { requestId: request.id } });
 
+  await t.test("My Bids reads only owned records, including historical bids, with stable pagination", async () => {
+    const [actor, empty] = await Promise.all([user("PROVIDER", false), user("PROVIDER")]);
+    await prisma.providerSkill.create({ data: {
+      providerId: actor.id, categoryId: category.id, verificationStatus: "PENDING",
+    } });
+    const [open, closed, expired, booked] = await Promise.all([
+      newRequest(), newRequest(), newRequest({ biddingDeadline: new Date(0) }), newRequest(),
+    ]);
+    const stamp = new Date("2026-11-20T12:00:00Z");
+    const exact = "123456789012345678901234567890.123456789";
+    const note = "First line\nSecond line";
+    const [pending, historical, rejected, accepted] = await Promise.all([
+      [open, "PENDING"], [closed, "WITHDRAWN"], [expired, "REJECTED"], [booked, "ACCEPTED"],
+    ].map(([request, status], index) => prisma.bid.create({ data: {
+      requestId: request.id, providerId: actor.id, status, price: exact, note,
+      createdAt: index === 3 ? new Date(stamp.getTime() - 1000) : stamp,
+      etaMinutes: index === 3 ? 25 : null,
+    } })));
+    await cancelRepairRequest({ requestId: closed.id, userId: owner.id });
+    await prisma.job.create({ data: {
+      requestId: booked.id, acceptedBidId: accepted.id, customerId: owner.id, providerId: actor.id,
+    } });
+    const competitor = await directBid(open, "PENDING");
+    const list = "/api/provider/bids";
+    assert.equal((await fetchAs(list)).status, 401);
+    assert.equal((await fetchAs(list, owner)).status, 403);
+    assert.equal((await fetchAs(`${list}/${pending.id}`, owner)).status, 403);
+    assert.equal((await fetchAs(`${list}/${pending.id}`)).status, 401);
+    assert.deepEqual((await fetchAs(list, empty)).body, {
+      bids: [], pagination: { page: 1, limit: 20, total: 0, totalPages: 0 },
+    });
+    for (const query of ["limit=101", "page=0", "page=1000001", "page=1&page=2", "providerId=other", "limit=1.2"]) {
+      assert.equal((await fetchAs(`${list}?${query}`, actor)).status, 400);
+    }
+    assert.equal((await fetchAs(`${list}?limit=100`, actor)).body.pagination.limit, 100);
+    const expected = [pending, historical, rejected].sort((a, b) => b.id.localeCompare(a.id)).concat(accepted);
+    const pages = await Promise.all([1, 2].map(page => fetchAs(`${list}?page=${page}&limit=2`, actor)));
+    const listed = pages.flatMap(page => page.body.bids);
+    assert.deepEqual(listed.map(bid => bid.id), expected.map(bid => bid.id));
+    assert.deepEqual(pages[1].body.pagination, { page: 2, limit: 2, total: 4, totalPages: 2 });
+    assert.ok(listed.every(bid => bid.price === exact && !Object.hasOwn(bid, "note") && !Object.hasOwn(bid, "providerId")));
+    const ownedDetail = async bid => (await fetchAs(`${list}/${bid.id}`, actor)).body.bid;
+    const own = await ownedDetail(pending);
+    assert.equal(own.note, note);
+    assert.equal(own.canViewRequest, true);
+    assert.equal(own.price, exact);
+    const cancelled = await ownedDetail(historical);
+    assert.equal(cancelled.status, "WITHDRAWN");
+    assert.equal(cancelled.request.status, "CANCELLED");
+    assert.equal(cancelled.canViewRequest, false);
+    assert.equal((await ownedDetail(rejected)).canViewRequest, false);
+    const assigned = await ownedDetail(accepted);
+    assert.equal(assigned.canViewRequest, false);
+    assert.equal(assigned.etaMinutes, 25);
+    const missing = await fetchAs(`${list}/${randomUUID()}`, actor);
+    assert.equal(missing.status, 404);
+    assert.deepEqual(await fetchAs(`${list}/${competitor.id}`, actor), missing);
+    assert.equal((await fetchAs(`${list}/bad-id`, actor)).status, 400);
+    assert.equal((await fetchAs(`${list}/${pending.id}?providerId=other`, actor)).status, 400);
+    assert.deepEqual(await prisma.bid.findMany({
+      where: { providerId: actor.id }, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    }), expected);
+  });
+
   await t.test("persists the bid and updates owner-scoped offers and counts", async () => {
     const request = await newRequest();
     const { status, body } = await post(request);
@@ -91,6 +155,10 @@ test("bid submission against disposable PostgreSQL", {
     assert.equal(stored.providerId, first.id);
     assert.equal(stored.status, "PENDING");
     assert.equal(stored.price.toFixed(), quote.price);
+    const providerDetailPath = `/api/provider/requests/${request.id}`;
+    assert.deepEqual((await fetchAs(providerDetailPath, first)).body.request.myBid, { id: bid.id, status: "PENDING" });
+    assert.equal((await fetchAs(providerDetailPath, second)).body.request.myBid, null);
+    assert.equal((await fetchAs(providerDetailPath, owner)).status, 403);
     const offersPath = `/api/repair-requests/${request.id}/offers`;
     const owned = await fetchAs(offersPath, owner);
     assert.equal(owned.status, 200);

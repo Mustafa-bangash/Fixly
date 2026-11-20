@@ -1,3 +1,4 @@
+import { positiveInteger } from "../utils/pagination.js";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
 import { eligibleCategoryIds, isRepairRequestId, providerRequestEligibility } from "./providerRequestEligibility.js";
@@ -18,18 +19,6 @@ const providerRequestSelect = {
   biddingDeadline: true,
   category: { select: { id: true, name: true, description: true } },
 };
-
-function positiveInteger(value, fallback, maximum, name) {
-  if (value === undefined) return fallback;
-  if (typeof value !== "string" || !/^[1-9]\d*$/.test(value)) {
-    throw new AppError(`${name} must be a positive integer`, 400);
-  }
-  const number = Number(value);
-  if (!Number.isSafeInteger(number) || number > maximum) {
-    throw new AppError(`${name} must not exceed ${maximum}`, 400);
-  }
-  return number;
-}
 
 export async function listProviderRepairRequests({ userId, query = {} }) {
   if (!userId) throw new AppError("Authentication required", 401);
@@ -74,6 +63,12 @@ export async function getProviderRepairRequest({ userId, requestId, query = {} }
       where: { id: requestId, ...providerRequestEligibility(categoryIds) },
       select: {
         ...providerRequestSelect,
+        bids: {
+          where: { providerId: userId, status: "PENDING" },
+          take: 1,
+          select: { id: true, status: true },
+        },
+        _count: { select: { bids: { where: { status: "ACCEPTED" } } } },
         media: {
           where: { cleanupStatus: "NOT_REQUIRED" },
           orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -82,6 +77,7 @@ export async function getProviderRepairRequest({ userId, requestId, query = {} }
       },
     });
     if (!request) throw new AppError("Repair request not found", 404);
-    return { request };
+    const { bids, _count, ...details } = request;
+    return { request: { ...details, myBid: bids[0] ?? null, hasAcceptedBid: _count.bids > 0 } };
   }, { isolationLevel: "RepeatableRead" });
 }
