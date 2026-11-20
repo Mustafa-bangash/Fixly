@@ -133,7 +133,7 @@ export function validOffer(offer) {
   const provider = offer?.provider;
   return offer && typeof offer.id === 'string' && offer.id.length > 0 &&
     offerStatuses.includes(offer.status) && typeof offer.price === 'string' && /^\d+(?:\.\d+)?$/.test(offer.price) &&
-    Number.isSafeInteger(offer.etaMinutes) && offer.etaMinutes >= 0 &&
+    (offer.etaMinutes === null || (Number.isSafeInteger(offer.etaMinutes) && offer.etaMinutes >= 0)) &&
     (offer.note === null || typeof offer.note === 'string') &&
     Number.isFinite(Date.parse(offer.createdAt)) && typeof provider?.id === 'string' &&
     (provider.fullName === null || typeof provider.fullName === 'string') &&
@@ -187,7 +187,7 @@ export function offerPresentation(offer) {
     isVerified: provider.isVerified, rating: provider.rating.average ?? 'Not rated', reviewsCount: provider.rating.count,
     jobsCompleted: provider.completedJobsCount, price: offer.price,
     displayPrice: offer.price.replace(/^(\d+)(.*)$/, (_, integer, fraction) => integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + fraction),
-    timeSlot: `Quoted ETA: ${offer.etaMinutes} minutes`, message: offer.note,
+    timeSlot: offer.etaMinutes === null ? 'Not provided' : `Quoted ETA: ${offer.etaMinutes} minutes`, message: offer.note,
     trade: provider.verifiedSkills.join(', ') || 'No approved skills available',
     skills: provider.verifiedSkills, reliability: 'Not available', workHistory: ['Not available'], reviews: [],
     hasSiteVisit: false,

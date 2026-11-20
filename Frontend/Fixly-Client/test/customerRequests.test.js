@@ -35,6 +35,17 @@ const offersResult = (offers = [], id = 'request-1', page = 1, total = offers.le
   request: { id, status: 'OPEN', biddingDeadline: null, biddingDeadlinePassed: null, hasJob: false },
   offers, pagination: { page, limit: 100, total, totalPages: Math.ceil(total / 100) }, asOf: '2026-10-29T12:00:00Z',
 });
+
+test('an offer with no quoted ETA renders without dropping the comparison', async () => {
+  const row = { ...offer(), etaMinutes: null };
+  const h = offersHarness(async () => offersResult([row]));
+  await h.settle();
+  assert.match(text(h.tree), /Actual Carpenter/);
+  h.click('View Details & Hire →');
+  assert.match(text(h.tree), /Quoted ETA Not provided/);
+  h.unmount();
+});
+
 function harness(respond = async config => config.url === '/repair-requests' ? pageResult([]) : { request: { ...request(config.url.split('/').at(-1)), media: [] } }, locationState = null, offersRespond = async config => offersResult([], config.url.split('/').at(-2))) {
   let cursor = 0, tree, queue = [], answer = respond, offersAnswer = offersRespond;
   const slots = [], calls = [], actions = [], alerts = [];

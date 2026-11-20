@@ -254,13 +254,14 @@ model Bid {
   providerId String
   provider   ProviderProfile @relation(fields: [providerId], references: [userId])
   price      Decimal
-  etaMinutes Int
+  etaMinutes Int?
   note       String?
   status     BidStatus       @default(PENDING)
   createdAt  DateTime        @default(now())
 
   job Job?
 
+  // The SQL migration enforces a unique request/provider pair for PENDING bids.
   @@index([requestId])
   @@index([providerId])
 }

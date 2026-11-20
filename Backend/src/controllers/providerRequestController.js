@@ -1,5 +1,6 @@
 import { listProviderRepairRequests, getProviderRepairRequest } from "../services/providerRequestService.js";
 import { AppError } from "../utils/apperror.js";
+import { submitProviderBid } from "../services/providerBidService.js";
 
 export async function listProviderRepairRequestsController(req, res) {
   try {
@@ -17,6 +18,19 @@ export async function getProviderRepairRequestController(req, res) {
     return res.status(200).json(await getProviderRepairRequest({
       userId: req.user.id, requestId: req.params.requestId, query: req.query,
     }));
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+
+export async function submitProviderBidController(req, res) {
+  try {
+    const bid = await submitProviderBid({
+      userId: req.user.id,
+      requestId: req.params.requestId,
+      input: req.body,
+    });
+    return res.status(201).json({ bid });
   } catch (error) {
     return handleError(res, error);
   }

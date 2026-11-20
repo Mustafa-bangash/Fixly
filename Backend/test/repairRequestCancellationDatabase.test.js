@@ -19,8 +19,8 @@ test('cancellation serializes with bid, booking and messaging writes in PostgreS
     fullName: 'Cancellation fixture', email: `${randomUUID()}@example.invalid`, phone: randomUUID(),
     role, passwordHash: 'fixture', ...(role === 'PROVIDER' && { providerProfile: { create: {} } }),
   } });
-  const [customer, provider, category] = await Promise.all([
-    user('CUSTOMER'), user('PROVIDER'), prisma.serviceCategory.create({ data: { name: randomUUID() } }),
+  const [customer, provider, secondProvider, category] = await Promise.all([
+    user('CUSTOMER'), user('PROVIDER'), user('PROVIDER'), prisma.serviceCategory.create({ data: { name: randomUUID() } }),
   ]);
   await prisma.providerSkill.create({ data: { providerId: provider.id, categoryId: category.id } });
   const newRequest = () => prisma.repairRequest.create({ data: {
@@ -73,7 +73,9 @@ test('cancellation serializes with bid, booking and messaging writes in PostgreS
   });
 
   const writers = [
-    ['bid creation', '%INSERT INTO%"Bid"%', (tx, request) => tx.bid.create({ data: bidData(request) })],
+    ['bid creation', '%INSERT INTO%"Bid"%', (tx, request) => tx.bid.create({
+      data: { ...bidData(request), providerId: secondProvider.id },
+    })],
     ['bid acceptance', '%UPDATE%"Bid"%', (tx, _request, bid) => tx.bid.update({ where: { id: bid.id }, data: { status: 'ACCEPTED' } })],
     ['booking creation', '%INSERT INTO%"Job"%', (tx, request, bid) => tx.job.create({ data: bookingData(request, bid) })],
     ['messaging', '%SELECT id FROM "RepairRequest" WHERE id = %FOR UPDATE%', (_tx, _request, _bid, conversation) => send(conversation)],

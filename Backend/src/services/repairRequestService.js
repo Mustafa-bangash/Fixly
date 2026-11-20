@@ -828,7 +828,7 @@ export async function getMyRepairRequestOffers({ userId, requestId, query = {} }
     }
     const ratings = await providerRatingAggregates(tx, rows.map(row => row.provider.userId));
     const offers = rows.map(row => ({
-      id: row.id, status: row.status, price: row.price.toString(), etaMinutes: row.etaMinutes,
+      id: row.id, status: row.status, price: row.price.toFixed(), etaMinutes: row.etaMinutes,
       note: row.note, createdAt: row.createdAt,
       provider: {
         id: row.provider.userId,
