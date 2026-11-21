@@ -1,0 +1,118 @@
+@import "tailwindcss";
+
+:root {
+  --pri: #1D5DC8;
+  --pri2: #174BA3;
+  --onpri: #ffffff;
+  --ind: #7FB0FF;
+  --focus: #1D5DC8;
+  --head: #0B2A4A;
+  --bg: #F4F7FB;
+  --bg2: #F8FAFD;
+  --card: #ffffff;
+  --line: #DAE2EE;
+  --tx: #1B2A3F;
+  --mut: #4F5F76;
+  --sb: #0B2A4A;
+  --sbt: #D5E0EE;
+  --sbh: rgba(255, 255, 255, 0.09);
+  --sba: rgba(255, 255, 255, 0.17);
+  --cnt: #F6BE3A;
+  --oncnt: #2D2000;
+  --ok: #0B6B45;
+  --okb: #DDF3E7;
+  --wn: #7A4F00;
+  --wnb: #FCEFCF;
+  --er: #A61F1F;
+  --erb: #FCE4E4;
+  --nb: #E6ECF4;
+  --selb: #E7F0FD;
+  --sh: 0 1px 2px rgba(11, 42, 74, 0.05), 0 3px 12px rgba(11, 42, 74, 0.05);
+  --c1: #0E8F7A;
+  --c2: #C27C0E;
+  --c3: #1D5DC8;
+  --c4: #7D8A9E;
+  --c5: #7B4FC4;
+  --t1: #DDF3EE;
+  --t2: #E3ECFB;
+  --t3: #FCEFCF;
+  --t4: #FCE4E4;
+  --t5: #EDE6FA;
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --pri: #6FA3F5;
+  --pri2: #8DB6F8;
+  --onpri: #0A1A33;
+  --ind: #6FA3F5;
+  --focus: #9CC1FA;
+  --head: #F2F4F8;
+  --bg: #1A1C21;
+  --bg2: #2B2F36;
+  --card: #24272D;
+  --line: #3C424C;
+  --tx: #ECEEF2;
+  --mut: #B3BAC6;
+  --sb: #1F2227;
+  --sbt: #C9CFDA;
+  --sbh: rgba(255, 255, 255, 0.07);
+  --sba: rgba(111, 163, 245, 0.2);
+  --cnt: #F0B84E;
+  --oncnt: #2A1D00;
+  --ok: #8FE0B0;
+  --okb: #1F3A2C;
+  --wn: #F2C866;
+  --wnb: #443719;
+  --er: #FFABAB;
+  --erb: #4B2628;
+  --nb: #31353D;
+  --selb: #2B3B55;
+  --sh: none;
+  --c1: #4FCFB4;
+  --c2: #F0B84E;
+  --c3: #6EA8FE;
+  --c4: #AAB3C2;
+  --c5: #B69BFF;
+  --t1: #1F3A36;
+  --t2: #243752;
+  --t3: #443719;
+  --t4: #4B2628;
+  --t5: #3A3160;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: Inter, system-ui, Segoe UI, Arial, sans-serif;
+  background-color: var(--bg);
+  color: var(--tx);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Custom scrollbars matching prototype */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--mut);
+}
