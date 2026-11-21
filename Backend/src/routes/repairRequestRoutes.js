@@ -14,6 +14,7 @@ import {
   getServiceCategoriesController,
   submitRepairRequestController,
   cancelRepairRequestController,
+  acceptCustomerBidController,
 } from "../controllers/repairRequestController.js";
 
 const router = Router();
@@ -41,6 +42,7 @@ router.get(
 
 router.get("/", requireAuth, requireRole("CUSTOMER"), listMyRepairRequestsController);
 router.get("/:requestId/offers", requireAuth, requireRole("CUSTOMER"), getMyRepairRequestOffersController);
+router.post("/:requestId/offers/:bidId/accept", requireAuth, requireRole("CUSTOMER"), acceptCustomerBidController);
 router.get("/:requestId", requireAuth, requireRole("CUSTOMER"), getMyRepairRequestController);
 
 export default router;

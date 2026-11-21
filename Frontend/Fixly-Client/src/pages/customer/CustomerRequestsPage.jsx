@@ -1,15 +1,30 @@
 import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { restoreSession, selectCurrentUser } from '../../store/authSlice.js';
-import { cancelRepairRequest, getMyRepairRequest } from '../../api/repairRequestApi.js';
+import { acceptRepairRequestOffer, cancelRepairRequest, getMyRepairRequest } from '../../api/repairRequestApi.js';
 import { groupCustomerRequests, isUnbookedBiddingRequest, loadAllMyRepairRequestOffers, offerPresentation, offersError, loadAllMyRepairRequests, requestDate, requestError, requestPresentation, validRequest } from '../../utils/customerRequests.js';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ROUTES } from '../../utils/routes.js';
+
+const offerStatusLabels = { PENDING: 'Pending', ACCEPTED: 'Accepted', REJECTED: 'Not selected' };
+
+function SelectedProviderBadge() {
+  return (
+    <span className="inline-flex w-fit items-center gap-2 rounded-lg bg-emerald-100 px-3 py-1.5 text-sm font-bold text-emerald-900">
+      <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2">
+        <circle cx="12" cy="12" r="9" />
+        <path d="m8 12 2.5 2.5L16 9" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+      Selected Provider
+    </span>
+  );
+}
 
 export default function CustomerRequestsPage() {
   const location = useLocation();
-  const initialRequestId = typeof location.state?.requestId === 'string' && location.state.requestId
-    ? location.state.requestId : null;
+  const navigate = useNavigate();
+  const initialRequestId = new URLSearchParams(location.search).get('request') ||
+    (typeof location.state?.requestId === 'string' && location.state.requestId ? location.state.requestId : null);
   const user = useSelector(selectCurrentUser);
   const dispatch = useDispatch();
   const [list, setList] = useState({ ownerId: null, requests: [], loading: true, error: '' });
@@ -97,8 +112,8 @@ export default function CustomerRequestsPage() {
   useEffect(() => {
     const controller = new AbortController();
     if (!offersOpen || !selectedId || !user?.id) return () => controller.abort();
-    loadAllMyRepairRequestOffers(selectedId, controller.signal).then(offers => {
-      if (!controller.signal.aborted) setOffersState({ ownerId: user.id, requestId: selectedId, attempt: offersAttempt, offers, error: '' });
+    loadAllMyRepairRequestOffers(selectedId, controller.signal).then(result => {
+      if (!controller.signal.aborted) setOffersState({ ownerId: user.id, requestId: selectedId, attempt: offersAttempt, ...result, error: '' });
     }).catch(error => {
       if (controller.signal.aborted) return;
       setOffersState({ ownerId: user.id, requestId: selectedId, attempt: offersAttempt, offers: [], error: offersError(error) });
@@ -112,6 +127,35 @@ export default function CustomerRequestsPage() {
   const providers = offersMatch ? offersState.offers.map(offerPresentation) : [];
   const selectedProvider = selectedOffer?.ownerId === user?.id && selectedOffer?.requestId === selectedId
     ? providers.find(provider => provider.id === selectedOffer.id) : null;
+  const [selectionTarget, setSelectionTarget] = useState(null);
+  const [selection, setSelection] = useState(null);
+  const selectionInFlight = useRef(null);
+  const selectionDialog = useRef(null);
+  useEffect(() => () => {
+    selectionInFlight.current?.abort();
+    selectionInFlight.current = null;
+  }, [user?.id, selectedId, offersOpen]);
+
+  const selectionState = selection?.ownerId === user?.id && selection?.requestId === selectedId ? selection : null;
+  const context = offersMatch && !offersFailure ? offersState.request : null;
+  const winningBidId = context ? context.selectedBidId : selectionState?.confirmed?.acceptedBid?.id;
+  const winningOffer = providers.find(offer => offer.id === winningBidId && offer.status === 'ACCEPTED');
+  const confirmedName = winningOffer?.name || (!context ? selectionState?.confirmed?.name : null);
+  const isSelectedOffer = Boolean(winningOffer && selectedProvider?.id === winningOffer.id);
+  const selecting = selectionState?.pending === true;
+  const canChooseProvider = Boolean(currentView === 'offer_detail' && currentRequest &&
+    ['OPEN', 'BIDDING_CLOSED'].includes(currentRequest.status) &&
+    context?.status === currentRequest.status && context.biddingDeadline && !context.hasJob &&
+    !providers.some(provider => provider.status === 'ACCEPTED') &&
+    selectedProvider?.status === 'PENDING' && !selectionState?.confirmed && !selecting);
+  const showSelectionDialog = Boolean(offersOpen && selectionTarget && selectionTarget.ownerId === user?.id &&
+    selectionTarget.requestId === selectedId && selectionTarget.bidId === selectedProvider?.id);
+  useEffect(() => {
+    const dialog = selectionDialog.current;
+    if (!showSelectionDialog || !dialog) return;
+    dialog.showModal();
+    return () => { if (dialog.open) dialog.close(); };
+  }, [showSelectionDialog]);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [cancelTarget, setCancelTarget] = useState(null);
   const [cancellation, setCancellation] = useState(null);
@@ -151,6 +195,64 @@ export default function CustomerRequestsPage() {
   const handleConfirmProvider = unsupportedAction;
   const handlePaySubmit = (event) => { event.preventDefault(); unsupportedAction(); };
   const handleRatingSubmit = (event) => { event.preventDefault(); unsupportedAction(); };
+
+  function openOffers(requestId) {
+    setSelectedId(requestId);
+    setDetailAttempt(value => value + 1);
+    setOffersAttempt(value => value + 1);
+    setCurrentView('offers');
+    navigate({ pathname: ROUTES.requests, search: `?${new URLSearchParams({ request: requestId })}` }, { replace: true });
+  }
+
+  function backToRequests() {
+    setCurrentView('list');
+    setSelectionTarget(null);
+    navigate(ROUTES.requests, { replace: true });
+  }
+
+  function refreshSelectionReads() {
+    setCurrentView('offers');
+    setDetailAttempt(value => value + 1);
+    setListAttempt(value => value + 1);
+    setOffersAttempt(value => value + 1);
+  }
+
+  async function confirmSelection() {
+    if (!showSelectionDialog || !canChooseProvider || selectionInFlight.current) return;
+    const { ownerId, requestId, bidId, name } = selectionTarget;
+    const scope = { ownerId, requestId };
+    const controller = new AbortController();
+    selectionInFlight.current = controller;
+    setSelection({ ...scope, pending: true });
+    try {
+      const confirmed = await acceptRepairRequestOffer(requestId, bidId, controller.signal);
+      if (controller.signal.aborted) return;
+      setSelection({ ...scope, confirmed: { ...confirmed, name } });
+      setSelectionTarget(null);
+      refreshSelectionReads();
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      const { status, data } = error.response ?? {};
+      let message = "We couldn't confirm the result. Check the refreshed request before trying again.";
+      if (status === 400) message = 'This selection could not be submitted. Please review the offer and try again.';
+      if (status === 401) {
+        message = 'Your session has expired. Please sign in again.';
+        dispatch(restoreSession());
+      }
+      if (status === 403) message = 'You do not have permission to select a provider for this request.';
+      if (status === 404) message = 'This request or offer is no longer available.';
+      if (status === 409) {
+        message = data?.message === 'This provider is no longer eligible for this request.'
+          ? 'This provider is no longer available for selection. Please choose another offer.'
+          : 'This repair request is no longer available for that selection. Check the refreshed offers.';
+      }
+      setSelection({ ...scope, error: message });
+      setSelectionTarget(null);
+      if (status === 404 || status === 409 || !status || status >= 500) refreshSelectionReads();
+    } finally {
+      if (selectionInFlight.current === controller) selectionInFlight.current = null;
+    }
+  }
 
   async function confirmCancellation() {
     if (!showCancelModal || cancellationInFlight.current) return;
@@ -193,6 +295,17 @@ export default function CustomerRequestsPage() {
 
   return (
     <div className="mx-auto max-w-[960px] space-y-6">
+      {offersOpen && confirmedName && (
+        <section role="status" className="space-y-1 rounded-xl border-2 border-emerald-700 bg-emerald-50 p-4 text-sm text-navy">
+          {!winningOffer && <SelectedProviderBadge />}
+          <h2 className="text-base font-bold">Your Provider Is Confirmed!</h2>
+          <p className="font-semibold text-emerald-900">Job Confirmed</p>
+          <p>You have selected <strong>{confirmedName}</strong> for your job.</p>
+        </section>
+      )}
+      {offersOpen && selectionState?.error && (
+        <p role="alert" className="rounded-xl border border-line bg-white p-4 text-sm text-danger">{selectionState.error}</p>
+      )}
       {!showCancelModal && currentView === 'list' && (cancelState?.success || cancelState?.error) && (
         <p role={cancelState.error ? 'alert' : 'status'} className="rounded-lg border border-line bg-white px-4 py-3 text-sm text-navy">
           {cancelState.error || 'Repair request cancelled.'}
@@ -286,7 +399,7 @@ export default function CustomerRequestsPage() {
                     </Link>
                     <button
                       type="button"
-                      onClick={() => { setSelectedId(currentRequest.id); setDetailAttempt(value => value + 1); setOffersAttempt(value => value + 1); setCurrentView('offers'); }}
+                      onClick={() => openOffers(currentRequest.id)}
                       className="rounded-lg bg-brand px-5 py-2 text-xs font-bold text-white hover:bg-[#1648a0] transition-colors cursor-pointer shadow-2xs"
                     >
                       {currentRequest.status === 'CANCELLED' ? 'View Offers' : 'Compare Offers'} ({currentRequest.bidCount}) →
@@ -312,7 +425,7 @@ export default function CustomerRequestsPage() {
         <div className="rounded-xl border border-line bg-white p-8 text-center text-sm text-muted" role={detailError ? 'alert' : 'status'}>
           <p>{detailError || 'Loading request details...'}</p>
           {detailError && <button type="button" className="mt-2 inline-block font-semibold text-brand hover:underline" onClick={() => setDetailAttempt(value => value + 1)}>Try again</button>}
-          <button type="button" className="mt-2 inline-block font-semibold text-brand hover:underline" onClick={() => setCurrentView('list')}>← Back to My Requests</button>
+          <button type="button" className="mt-2 inline-block font-semibold text-brand hover:underline" onClick={backToRequests}>← Back to My Requests</button>
         </div>
       )}
 
@@ -324,7 +437,7 @@ export default function CustomerRequestsPage() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setCurrentView('list')}
+              onClick={backToRequests}
               className="text-xs font-semibold text-brand hover:underline flex items-center gap-1 cursor-pointer"
             >
               ← Back to My Requests
@@ -392,10 +505,11 @@ export default function CustomerRequestsPage() {
                 ) : providers.length === 0 ? <p className="text-sm text-muted">No offers are available for this request.</p> : null}
                 {providers.map((p) => {
                   const badges = getProviderBadges(p);
+                  const isWinner = p.id === winningOffer?.id;
                   return (
                     <div
                       key={p.id}
-                      className="rounded-xl border border-line bg-white p-5 shadow-2xs hover:border-brand transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                      className={`rounded-xl border bg-white p-5 shadow-2xs transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${isWinner ? 'border-emerald-700 ring-2 ring-emerald-700' : 'border-line hover:border-brand'}`}
                     >
                       <div className="flex items-start gap-4">
                         <div className="flex h-13 w-13 shrink-0 items-center justify-center rounded-full bg-navy text-base font-bold text-white shadow-2xs">
@@ -414,8 +528,10 @@ export default function CustomerRequestsPage() {
                             <span className="font-bold text-amber-600">{typeof p.rating === 'number' ? `★ ${p.rating}` : p.rating}</span>
                             <span>({p.reviewsCount} reviews)</span>
                             <span>· {p.jobsCompleted} jobs completed</span>
-                            <span>{cancelled && p.status === 'PENDING' ? 'Pending at cancellation' : p.status}</span>
+                            {!isWinner && <span>{cancelled && p.status === 'PENDING' ? 'Pending at cancellation' : offerStatusLabels[p.status]}</span>}
                           </div>
+
+                          {isWinner && <div className="mt-3"><SelectedProviderBadge /></div>}
 
                           {/* Comparison Badges */}
                           {badges.length > 0 && (
@@ -443,7 +559,7 @@ export default function CustomerRequestsPage() {
                           }}
                           className="rounded-xl bg-brand px-5 py-2 text-xs font-bold text-white hover:bg-[#1648a0] transition-colors cursor-pointer shadow-2xs"
                         >
-                          {cancelled ? 'View Offer Details →' : 'View Details & Hire →'}
+                          View Offer Details →
                         </button>
                       </div>
                     </div>
@@ -514,7 +630,7 @@ export default function CustomerRequestsPage() {
           </div>
 
           {/* Provider Profile Header */}
-          <div className="rounded-xl border border-line bg-white p-6 shadow-2xs space-y-6">
+          <div className={`rounded-xl border bg-white p-6 shadow-2xs space-y-6 ${isSelectedOffer ? 'border-emerald-700 ring-2 ring-emerald-700' : 'border-line'}`}>
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-line pb-6">
               <div className="flex items-center gap-4">
                 <div className="flex h-16 w-16 items-center justify-center rounded-full bg-navy text-2xl font-bold text-white shadow-xs">
@@ -528,7 +644,7 @@ export default function CustomerRequestsPage() {
                     </span>
                   </div>
                   <p className="text-xs text-muted mt-0.5">
-                    {selectedProvider.trade} · {cancelled && selectedProvider.status === 'PENDING' ? 'Pending at cancellation' : selectedProvider.status} · {typeof selectedProvider.rating === 'number' ? `★ ${selectedProvider.rating}` : selectedProvider.rating} ({selectedProvider.reviewsCount} reviews) · {selectedProvider.jobsCompleted} jobs completed
+                    {selectedProvider.trade} · {isSelectedOffer ? 'Job Confirmed' : cancelled && selectedProvider.status === 'PENDING' ? 'Pending at cancellation' : offerStatusLabels[selectedProvider.status]} · {typeof selectedProvider.rating === 'number' ? `★ ${selectedProvider.rating}` : selectedProvider.rating} ({selectedProvider.reviewsCount} reviews) · {selectedProvider.jobsCompleted} jobs completed
                   </p>
                 </div>
               </div>
@@ -540,16 +656,10 @@ export default function CustomerRequestsPage() {
                 >
                   💬 Chat
                 </Link>
-                <button
-                  type="button"
-                  disabled
-                  onClick={unsupportedAction}
-                  className="flex-1 sm:flex-none rounded-xl bg-brand px-6 py-2.5 text-center text-xs font-bold text-white hover:bg-[#1648a0] transition-colors cursor-pointer shadow-xs"
-                >
-                  Choose This Provider
-                </button>
               </div>
             </div>
+
+            {isSelectedOffer && <SelectedProviderBadge />}
 
             {/* Offer Key Metrics Pills */}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -632,23 +742,36 @@ export default function CustomerRequestsPage() {
               </div>
             </div>
 
-            {/* Bottom Hire Bar */}
-            <div className="pt-4 border-t border-line flex justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => setCurrentView('offers')}
-                className="rounded-xl border border-line px-5 py-2.5 text-xs font-bold text-muted hover:bg-slate-50 cursor-pointer"
-              >
-                Back to Offers
-              </button>
-              {!cancelled && <button
-                type="button"
-                disabled
-                  onClick={unsupportedAction}
-                className="rounded-xl bg-brand px-6 py-2.5 text-xs font-bold text-white hover:bg-[#1648a0] transition-colors cursor-pointer shadow-xs"
-              >
-                Hire {selectedProvider.name} (PKR {selectedProvider.displayPrice})
-              </button>}
+            <div className="flex flex-col gap-3 border-t border-line pt-4 sm:items-end">
+              {winningBidId && !isSelectedOffer && (
+                <p className="text-sm font-medium text-navy">This job has already been assigned to another provider.</p>
+              )}
+              <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  onClick={() => setCurrentView('offers')}
+                  className="min-h-12 rounded-xl border border-line px-5 py-3 text-sm font-bold text-navy hover:bg-slate-50"
+                >
+                  Back to Offers
+                </button>
+                {!winningBidId && !cancelled && (canChooseProvider || selecting) && (
+                  <button
+                    type="button"
+                    disabled={!canChooseProvider}
+                    onClick={() => {
+                      if (!canChooseProvider || selectionInFlight.current) return;
+                      setSelection(null);
+                      setSelectionTarget({
+                        ownerId: user.id, requestId: selectedId, bidId: selectedProvider.id,
+                        name: selectedProvider.name, price: selectedProvider.displayPrice, service: currentRequest.service,
+                      });
+                    }}
+                    className="min-h-12 w-full rounded-xl bg-brand px-6 py-3 text-base font-bold text-white hover:bg-[#1648a0] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50 sm:w-auto"
+                  >
+                    Choose This Provider
+                  </button>
+                )}
+              </div>
             </div>
 
           </div>
@@ -1344,6 +1467,28 @@ export default function CustomerRequestsPage() {
             </div>
           </div>
         </div>
+      )}
+      {showSelectionDialog && (
+        <dialog ref={selectionDialog} aria-labelledby="provider-selection-title" aria-describedby="provider-selection-description"
+          onCancel={event => {
+            event.preventDefault();
+            if (!selecting) setSelectionTarget(null);
+          }}
+          className="fixed inset-0 m-auto w-[calc(100%_-_2rem)] max-w-[420px] rounded-2xl bg-white p-6 shadow-xl backdrop:bg-black/50">
+          <div className="space-y-4">
+            <h2 id="provider-selection-title" className="text-lg font-bold text-navy">Confirm Provider Selection</h2>
+            <p className="break-words text-sm font-semibold text-navy">{selectionTarget.name} · PKR {selectionTarget.price} · {selectionTarget.service}</p>
+            <p id="provider-selection-description" className="text-sm text-muted">Confirming will assign this repair request to the selected provider.</p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" autoFocus disabled={selecting} onClick={() => setSelectionTarget(null)}
+                className="flex-1 rounded-xl border border-line px-4 py-2.5 text-sm font-semibold text-navy">Cancel</button>
+              <button type="button" disabled={!canChooseProvider} onClick={confirmSelection}
+                className="flex-1 rounded-xl bg-brand px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">
+                {selecting ? 'Confirming…' : 'Confirm Selection'}
+              </button>
+            </div>
+          </div>
+        </dialog>
       )}
 
     </div>

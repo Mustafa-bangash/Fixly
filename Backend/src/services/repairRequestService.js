@@ -802,13 +802,24 @@ export async function getMyRepairRequestOffers({ userId, requestId, query = {} }
     const asOf = new Date();
     const request = await tx.repairRequest.findFirst({
       where: { id: requestId, customerId: userId },
-      select: { id: true, status: true, biddingDeadline: true, job: { select: { id: true } } },
+      select: {
+        id: true, status: true, biddingDeadline: true, customerId: true,
+        job: { select: {
+          customerId: true, providerId: true,
+          acceptedBid: { select: { id: true, requestId: true, providerId: true, status: true } },
+        } },
+      },
     });
     if (!request) throw new AppError("Repair request not found", 404);
+    const winner = request.job?.acceptedBid;
+    const selectedBidId = winner?.requestId === request.id && winner.status === "ACCEPTED" &&
+      winner.providerId === request.job.providerId && request.job.customerId === request.customerId
+      ? winner.id : null;
     const context = {
       id: request.id, status: request.status, biddingDeadline: request.biddingDeadline,
       biddingDeadlinePassed: request.biddingDeadline === null ? null : request.biddingDeadline.getTime() <= asOf.getTime(),
       hasJob: request.job !== null,
+      selectedBidId,
     };
     if (request.status === "DRAFT") {
       return { request: context, offers: [], pagination: { page, limit, total: 0, totalPages: 0 }, asOf };

@@ -15,7 +15,13 @@ function BidSummary({ bid }) {
   return (
     <dl className="grid gap-3 text-sm sm:grid-cols-2">
       <div><dt className="font-semibold text-navy">Bid Amount</dt><dd className="wrap-break-word">PKR {formatDecimalPrice(bid.price)}</dd></div>
-      <div><dt className="font-semibold text-navy">Bid Status</dt><dd>{bidStatuses[bid.status]}</dd></div>
+      <div>
+        <dt className="font-semibold text-navy">Bid Status</dt>
+        <dd>
+          {bid.statusLabel || bidStatuses[bid.status]}
+          {bid.statusMessage && <p className="mt-1 text-muted">{bid.statusMessage}</p>}
+        </dd>
+      </div>
       <div><dt className="font-semibold text-navy">Request Status</dt><dd>{bidRequestStatus(bid.request)}</dd></div>
       <div><dt className="font-semibold text-navy">Submitted</dt><dd>{requestDate(bid.createdAt)}</dd></div>
     </dl>

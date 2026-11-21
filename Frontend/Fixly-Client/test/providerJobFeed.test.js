@@ -941,3 +941,31 @@ test('My Bids routes stay in the provider guard with desktop and mobile navigati
   assert.equal(providerLoginDestination({ pathname: bidPath(secondRequestId) }), bidPath(secondRequestId));
   assert.equal(providerLoginDestination({ pathname: ROUTES.providerBids }), ROUTES.providerBids);
 });
+
+test('My Bids and bid details display only the server-projected selection outcomes', async t => {
+  const outcomes = [
+    trackedBid(secondRequestId, { status: 'ACCEPTED', statusLabel: 'Job Won',
+      statusMessage: 'Congratulations! The customer selected your offer.' }),
+    trackedBid(extraBidId, { status: 'REJECTED', statusLabel: 'Job Awarded to Another Provider',
+      statusMessage: 'The customer selected another provider for this job. Better luck next time! Explore more available jobs.' }),
+    trackedBid(requestId, { status: 'REJECTED', statusLabel: 'Rejected', statusMessage: null }),
+  ];
+  const h = myBidsHarness(t, async config => config.params ? bidsPage(outcomes) : ({
+    bid: { ...outcomes.find(bid => config.url.endsWith(bid.id)), note: null, etaMinutes: null, canViewRequest: false },
+  }));
+  await h.settle();
+  assert.match(text(h.readTree()), /Job WonCongratulations/);
+  assert.match(text(h.readTree()), /Job Awarded to Another ProviderThe customer selected another provider/);
+  assert.match(text(h.readTree()), /Bid StatusRejected/);
+  for (const [id, pattern, absent] of [
+    [secondRequestId, /Job WonCongratulations/, /Job Awarded/],
+    [extraBidId, /Job Awarded to Another ProviderThe customer selected another provider/, /Congratulations/],
+    [requestId, /Bid StatusRejected/, /Job Awarded|Congratulations/],
+  ]) {
+    await h.navigation.navigate(bidPath(id));
+    h.render();
+    await h.settle();
+    assert.match(text(h.readTree()), pattern);
+    assert.doesNotMatch(text(h.readTree()), absent);
+  }
+});

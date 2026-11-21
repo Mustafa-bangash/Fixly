@@ -10,6 +10,7 @@ import {
 } from "../services/repairRequestService.js";
 
 import { AppError } from "../utils/apperror.js";
+import { acceptCustomerBid } from "../services/customerBidAcceptanceService.js";
 
 function handleError(res, error) {
   if (error instanceof AppError) {
@@ -149,6 +150,21 @@ export async function cancelRepairRequestController(req, res) {
     });
     return res.status(200).json({
       message: result.alreadyCancelled ? "Repair request was already cancelled" : "Repair request cancelled",
+      ...result,
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+
+export async function acceptCustomerBidController(req, res) {
+  try {
+    const { replayed, ...result } = await acceptCustomerBid({
+      userId: req.user.id, requestId: req.params.requestId, bidId: req.params.bidId,
+      input: req.body, query: req.query,
+    });
+    return res.status(replayed ? 200 : 201).json({
+      message: "Provider selected successfully.",
       ...result,
     });
   } catch (error) {

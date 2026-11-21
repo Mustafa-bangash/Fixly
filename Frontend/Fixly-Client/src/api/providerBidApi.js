@@ -30,6 +30,8 @@ function validBid(bid) {
   return isProviderRequestId(bid?.id) && isProviderRequestId(bid.requestId) &&
     typeof bid.price === 'string' && /^-?\d+(\.\d+)?$/.test(bid.price) &&
     Object.hasOwn(bidStatuses, bid.status) && Number.isFinite(Date.parse(bid.createdAt)) &&
+    (bid.statusLabel === undefined || typeof bid.statusLabel === 'string') &&
+    (bid.statusMessage == null || typeof bid.statusMessage === 'string') &&
     typeof request?.category?.name === 'string' && Object.hasOwn(requestStatuses, request.status) &&
     (request.biddingDeadline === null || Number.isFinite(Date.parse(request.biddingDeadline)));
 }

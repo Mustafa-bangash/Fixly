@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
 import { assertPreBidMessagePrivacy } from "./preBidMessagePolicy.js";
-import { isRepairRequestId } from "./providerRequestEligibility.js";
+import { isRepairRequestId, lockEligibleBidProvider } from "./providerRequestEligibility.js";
 
 const MAX_PROPOSAL_LENGTH = 1000;
 const MAX_ETA_MINUTES = 2147483647;
@@ -38,7 +38,6 @@ export async function submitProviderBid({ userId, requestId, input }) {
   if (!userId) throw new AppError("Authentication required", 401);
   if (!isRepairRequestId(requestId)) throw new AppError("Invalid repair request ID", 400);
   const { price, note, etaMinutes } = validateBid(input);
-  const relaxedVerification = process.env.PROVIDER_BID_VERIFICATION_REQUIRED === "false";
 
   return prisma.$transaction(async tx => {
     // Cancellation, booking guards and messaging take the request lock first.
@@ -53,19 +52,7 @@ export async function submitProviderBid({ userId, requestId, input }) {
       },
     });
 
-    // Hold shared locks on eligibility records through commit so revocation
-    // either takes effect before this check or waits until the bid is recorded.
-    const [eligible] = await tx.$queryRaw`
-      SELECT profile."userId" FROM "User" AS account
-      JOIN "ProviderProfile" AS profile ON profile."userId" = account.id
-      JOIN "ProviderSkill" AS skill ON skill."providerId" = profile."userId"
-      WHERE account.id = ${userId} AND account.role = 'PROVIDER' AND account."isVerified"
-        AND skill."categoryId" = ${request.categoryId}
-        AND (profile."isVerified" OR ${relaxedVerification})
-        AND (skill."verificationStatus" = 'APPROVED'
-          OR (${relaxedVerification} AND skill."verificationStatus" = 'PENDING'))
-      FOR SHARE OF account, profile, skill
-    `;
+    const eligible = await lockEligibleBidProvider(tx, { providerId: userId, categoryId: request.categoryId });
     if (!eligible) throw new AppError("You are not eligible to bid on this request.", 403);
 
     const unavailable = "This request is no longer open for bidding.";

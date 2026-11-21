@@ -6,13 +6,31 @@ import { eligibleCategoryIds, isRepairRequestId, providerRequestEligibility } fr
 const bidSelect = {
   id: true, requestId: true, price: true, status: true, createdAt: true,
   request: { select: {
-    status: true, biddingDeadline: true,
+    status: true, biddingDeadline: true, customerId: true,
     category: { select: { id: true, name: true } },
+    job: { select: {
+      status: true, customerId: true, providerId: true,
+      acceptedBid: { select: { id: true, requestId: true, providerId: true, status: true } },
+    } },
   } },
 };
 
-function serializeBid(bid) {
-  return { ...bid, price: bid.price.toFixed() };
+function serializeBid(bid, providerId) {
+  const { job, customerId, ...request } = bid.request;
+  const winner = job?.acceptedBid;
+  const confirmed = job?.status === "CONFIRMED" && request.status === "CONFIRMED" &&
+    job.customerId === customerId && winner?.requestId === bid.requestId &&
+    winner.status === "ACCEPTED" && winner.providerId === job.providerId;
+  let statusLabel = { PENDING: "Pending", ACCEPTED: "Accepted", REJECTED: "Rejected", WITHDRAWN: "Withdrawn" }[bid.status];
+  let statusMessage = null;
+  if (confirmed && winner.id === bid.id && bid.status === "ACCEPTED") {
+    statusLabel = "Job Won";
+    statusMessage = "Congratulations! The customer selected your offer.";
+  } else if (confirmed && winner.providerId !== providerId && bid.status === "REJECTED") {
+    statusLabel = "Job Awarded to Another Provider";
+    statusMessage = "The customer selected another provider for this job. Better luck next time! Explore more available jobs.";
+  }
+  return { ...bid, request, price: bid.price.toFixed(), statusLabel, statusMessage };
 }
 
 export async function listProviderBids({ userId, query = {} }) {
@@ -32,7 +50,7 @@ export async function listProviderBids({ userId, query = {} }) {
       skip: (page - 1) * limit, take: limit,
     });
     return {
-      bids: bids.map(serializeBid),
+      bids: bids.map(bid => serializeBid(bid, userId)),
       pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     };
   }, { isolationLevel: "RepeatableRead" });
@@ -55,6 +73,6 @@ export async function getProviderBid({ userId, bidId, query = {} }) {
       where: { id: bid.requestId, ...providerRequestEligibility(categoryIds) },
       select: { id: true },
     });
-    return { bid: { ...serializeBid(bid), canViewRequest: Boolean(visibleRequest) } };
+    return { bid: { ...serializeBid(bid, userId), canViewRequest: Boolean(visibleRequest) } };
   }, { isolationLevel: "RepeatableRead" });
 }

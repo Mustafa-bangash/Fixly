@@ -155,6 +155,7 @@ export async function loadAllMyRepairRequestOffers(requestId, signal) {
     const pagination = result?.pagination;
     const request = result?.request;
     if (request?.id !== requestId || !statuses.includes(request.status) || typeof request.hasJob !== 'boolean' ||
+        !(request.selectedBidId === null || (request.hasJob && typeof request.selectedBidId === 'string' && request.selectedBidId.length > 0)) ||
         !(request.biddingDeadline === null || Number.isFinite(Date.parse(request.biddingDeadline))) ||
         !(request.biddingDeadlinePassed === null || typeof request.biddingDeadlinePassed === 'boolean') ||
         !Number.isFinite(Date.parse(result.asOf)) ||
@@ -175,7 +176,7 @@ export async function loadAllMyRepairRequestOffers(requestId, signal) {
     page += 1;
   } while (page <= totalPages);
   if (offers.size !== total) throw new Error('Incomplete offers');
-  return [...offers.values()];
+  return { request: context, offers: [...offers.values()] };
 }
 
 export function formatDecimalPrice(price) {
