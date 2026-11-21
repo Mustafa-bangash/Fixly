@@ -1,36 +1,12 @@
-import express from "express";
 import http from "http";
-import cors from "cors";
-import cookieParser from "cookie-parser";
 import { Server } from "socket.io";
-import uploadRoutes from "./routes/uploadRoutes.js";
-import authRoutes from "./routes/authRoutes.js";
-import profileRoutes from "./routes/profileRoutes.js";
+import { createApp } from "./createApp.js";
+import { startCustomerModerationNotifications } from "./admin/customers/notifications.js";
+import { initializeAdmin } from "./admin/index.js";
 import { registerChatSocket } from "./services/chatSocket.js";
-import conversationRoutes from "./routes/conversationRoutes.js";
-import technicianRoutes from "./routes/technicianRoutes.js";
-import repairRequestRoutes from "./routes/repairRequestRoutes.js";
-import providerRequestRoutes from "./routes/providerRequestRoutes.js";
 import { runDraftCleanup } from "./services/draftCleanupService.js";
 
-const app = express();
-
-app.use(cors({
-  origin: process.env.CLIENT_URL,
-  credentials: true,
-  exposedHeaders: ["Retry-After"],
-}));
-app.use(express.json());
-app.use(cookieParser());
-
-app.use("/api/upload", uploadRoutes);
-app.use("/api/auth", authRoutes);
-app.use("/api/profile", profileRoutes);
-app.use("/api/technician", technicianRoutes);
-app.use("/api/conversations", conversationRoutes);
-app.use("/api/repair-requests", repairRequestRoutes);
-app.use("/api/provider", providerRequestRoutes);
-
+const app = createApp({ admin: await initializeAdmin() });
 
 const PORT = process.env.PORT || 5000;
 
@@ -44,6 +20,7 @@ const io = new Server(server, {
   },
 });
 registerChatSocket(io);
+startCustomerModerationNotifications();
 
 let cleanupRunning = false;
 

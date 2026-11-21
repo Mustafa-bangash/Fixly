@@ -11,6 +11,7 @@ datasource db {
 }
 
 model User {
+  adminStaff      AdminStaff?
   id              String   @id @default(uuid())
   role            Role
   fullName        String
@@ -19,6 +20,8 @@ model User {
   passwordHash    String
   tokenVersion    Int      @default(0)
   isVerified      Boolean  @default(false)
+  customerRestricted Boolean @default(false)
+  customerSuspended Boolean @default(false)
   profilePhotoUrl String?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
@@ -497,6 +500,7 @@ model Commission {
 }
 
 model Notification {
+  moderationDelivery CustomerModerationDelivery?
   id        String           @id @default(uuid())
   userId    String
   user      User             @relation(fields: [userId], references: [id])
@@ -592,4 +596,68 @@ model PendingProviderRegistration {
   createdAt         DateTime   @default(now())
 
   @@index([expiresAt])
+}
+
+model AdminStaff {
+  userId              String    @id
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  email               String    @unique
+  passwordHash        String
+  enabled             Boolean   @default(false)
+  permissions         String[]  @default([])
+  createdAt           DateTime  @default(now()) @db.Timestamptz(6)
+  sessions            AdminSession[]
+}
+
+model AdminSession {
+  digest        String     @id
+  staffId       String
+  staff         AdminStaff @relation(fields: [staffId], references: [userId], onDelete: Cascade)
+  createdAt     DateTime   @default(now()) @db.Timestamptz(6)
+  idleExpiresAt DateTime   @db.Timestamptz(6)
+  expiresAt     DateTime   @db.Timestamptz(6)
+
+  @@index([staffId])
+  @@index([idleExpiresAt])
+}
+
+model AdminAuthEvent {
+  id        String   @id
+  staffId   String?
+  event     String
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([createdAt])
+}
+
+model AdminAuthThrottle {
+  digest    String   @id
+  attempts  Int
+  expiresAt DateTime @db.Timestamptz(6)
+
+  @@index([expiresAt])
+}
+
+model CustomerModerationEvent {
+  id         String   @id
+  staffId    String
+  customerId String
+  action     String
+  before     Json
+  after      Json
+  reason     String
+  createdAt  DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([customerId, createdAt])
+}
+
+model CustomerModerationDelivery {
+  notificationId String       @id
+  notification   Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  attempts       Int          @default(0)
+  nextAttemptAt  DateTime     @default(now()) @db.Timestamptz(6)
+  claimToken     String?
+  deliveredAt    DateTime?    @db.Timestamptz(6)
+
+  @@index([deliveredAt, nextAttemptAt])
 }

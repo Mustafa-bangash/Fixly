@@ -12,6 +12,10 @@ import {
 import { AppError } from "../utils/apperror.js";
 
 function handleError(res, error) {
+  const databaseMessage = error?.meta?.driverAdapterError?.cause?.originalMessage ?? error?.message;
+  if (typeof databaseMessage === "string" && databaseMessage.includes("FIXLY_CUSTOMER_REQUEST_BLOCKED")) {
+    return res.status(403).json({ message: "This account cannot open new service requests." });
+  }
   if (error instanceof AppError) {
     return res.status(error.status).json({
       message: error.message,

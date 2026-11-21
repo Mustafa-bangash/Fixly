@@ -102,13 +102,14 @@ export async function loginUser({ identifier, password, expectedRole } = {}) {
 
   const user = await prisma.user.findFirst({
     where: { OR: [{ email: value.toLowerCase() }, { phone: value }] },
-    select: { ...publicUserFields, passwordHash: true, tokenVersion: true },
+    select: { ...publicUserFields, passwordHash: true, tokenVersion: true, customerSuspended: true },
   });
 
   const passwordOk = user ? await bcrypt.compare(password, user.passwordHash) : false;
 
   // One generic message for every failure, so attackers can't tell which part was wrong
-  if (!user || !passwordOk || user.role !== expectedRole) {
+  if (!user || !passwordOk || user.role !== expectedRole ||
+      (user.role === "CUSTOMER" && user.customerSuspended)) {
     throw new AppError("Invalid credentials", 401);
   }
 

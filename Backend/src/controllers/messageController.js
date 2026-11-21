@@ -5,6 +5,10 @@ import {
 import { AppError } from "../utils/apperror.js";
 
 function handleError(res, error) {
+  const databaseMessage = error?.meta?.driverAdapterError?.cause?.originalMessage ?? error?.message;
+  if (typeof databaseMessage === "string" && databaseMessage.includes("FIXLY_CUSTOMER_SESSION_BLOCKED")) {
+    return res.status(401).json({ message: "Invalid authentication token" });
+  }
   if (error instanceof AppError) {
     return res.status(error.status).json({
       message: error.message,

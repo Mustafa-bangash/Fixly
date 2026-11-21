@@ -6,6 +6,7 @@ import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../src/config/prisma.js';
 import routes from '../src/routes/authRoutes.js';
+import repairRequestRoutes from '../src/routes/repairRequestRoutes.js';
 import * as auth from '../src/services/authService.js';
 import * as pendingService from '../src/services/pendingProviderService.js';
 import * as otpService from '../src/services/otpService.js';
@@ -149,6 +150,7 @@ before(async () => {
   const app = express();
   app.use(express.json(), cookieParser());
   app.use('/api/auth', routes);
+  app.use('/api/repair-requests', repairRequestRoutes);
   server = app.listen(0, '127.0.0.1');
   await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
   base = `http://127.0.0.1:${server.address().port}/api/auth`;
@@ -167,6 +169,37 @@ after(async () => {
     if (previousEnv[key] === undefined) delete process.env[key]; else process.env[key] = previousEnv[key];
   }
   await prisma.$disconnect();
+});
+
+test('restricting a customer preserves login and profile access but blocks creating and submitting requests', async () => {
+  const customer = await fixture('CUSTOMER');
+  customer.customerRestricted = true;
+  const login = await request('/customer/login', { identifier: customer.email, password: signup.password });
+  assert.equal(login.status, 200);
+  const cookie = login.cookie.split(';')[0];
+  assert.equal((await request('/me', undefined, { method: 'GET', cookie })).status, 200);
+  for (const path of ['/drafts', '/existing-draft/submit']) {
+    const blocked = await request('/../repair-requests' + path, {}, { cookie });
+    assert.equal(blocked.status, 403);
+    assert.match(blocked.body.message, /cannot open new service requests/);
+  }
+});
+
+test('suspension blocks customer login and existing sessions while provider login is unaffected', async () => {
+  const customer = await fixture('CUSTOMER');
+  const provider = await fixture('PROVIDER');
+  const oldToken = jwt.sign({ id: customer.id, role: customer.role, tokenVersion: 0 }, process.env.JWT_SECRET);
+  customer.customerSuspended = true;
+  const signIn = (role, email) => request('/' + role + '/login', { identifier: email, password: signup.password });
+  assert.equal((await signIn('customer', customer.email)).status, 401);
+  assert.equal((await request('/me', undefined, { method: 'GET', token: oldToken })).status, 401);
+  assert.equal((await signIn('provider', provider.email)).status, 200);
+  customer.customerSuspended = false;
+  customer.tokenVersion = 1;
+  assert.equal((await request('/me', undefined, { method: 'GET', token: oldToken })).status, 401);
+  const restored = await signIn('customer', customer.email);
+  assert.equal(restored.status, 200);
+  assert.equal((await request('/me', undefined, { method: 'GET', cookie: restored.cookie.split(';')[0] })).status, 200);
 });
 
 for (const role of ['customer']) {

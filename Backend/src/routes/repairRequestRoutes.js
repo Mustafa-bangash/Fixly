@@ -4,6 +4,7 @@ import { Router } from "express";
 import {
   requireAuth,
   requireRole,
+  requireCustomerRequestAccess,
 } from "../middleware/authMiddleware.js";
 
 import {
@@ -22,6 +23,7 @@ router.post(
   "/drafts",
   requireAuth,
   requireRole("CUSTOMER"),
+  requireCustomerRequestAccess,
   createRepairRequestDraftController,
 );
 
@@ -29,6 +31,7 @@ router.post(
   "/:requestId/submit",
   requireAuth,
   requireRole("CUSTOMER"),
+  requireCustomerRequestAccess,
   submitRepairRequestController,
 );
 

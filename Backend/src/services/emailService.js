@@ -3,6 +3,19 @@ import "dotenv/config";
 
 const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
 
+export function postBrevoEmail(emailData, apiKey) {
+  return fetch(BREVO_API_URL, {
+    method: "POST",
+    headers: {
+      "accept": "application/json",
+      "api-key": apiKey,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(emailData),
+    signal: AbortSignal.timeout(10000),
+  });
+}
+
 /**
  * Sends a customer email verification OTP using Brevo.
  *
@@ -52,16 +65,7 @@ export async function sendVerificationEmail(recipientEmail, otp, recoveryToken =
     textContent: `Your Fixly verification code is ${otp}. It expires in 5 minutes.${recoveryToken ? ` To resume on another device, enter this recovery secret: ${recoveryToken}. It expires in 5 minutes. Set a new password before verifying.` : ""}`,
   };
 
-  const response = await fetch(BREVO_API_URL, {
-    method: "POST",
-    headers: {
-      "accept": "application/json",
-      "api-key": apiKey,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify(emailData),
-    signal: AbortSignal.timeout(10000),
-  });
+  const response = await postBrevoEmail(emailData, apiKey);
 
   if (!response.ok) {
     console.error("Brevo email delivery failed:", response.status);
@@ -112,19 +116,7 @@ export async function sendPasswordResetEmail(recipientEmail, otp) {
     textContent: `Your Fixly password reset code is ${otp}. It expires in 5 minutes.`,
   };
 
-  const response = await fetch(
-    "https://api.brevo.com/v3/smtp/email",
-    {
-      method: "POST",
-      headers: {
-        accept: "application/json",
-        "api-key": apiKey,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(emailData),
-      signal: AbortSignal.timeout(10000),
-    }
-  );
+  const response = await postBrevoEmail(emailData, apiKey);
 
   if (!response.ok) {
     console.error(

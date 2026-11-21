@@ -1,0 +1,33 @@
+import express from "express";
+import cors from "cors";
+import cookieParser from "cookie-parser";
+import { createAdminApp } from "./admin/app.js";
+import uploadRoutes from "./routes/uploadRoutes.js";
+import authRoutes from "./routes/authRoutes.js";
+import profileRoutes from "./routes/profileRoutes.js";
+import conversationRoutes from "./routes/conversationRoutes.js";
+import technicianRoutes from "./routes/technicianRoutes.js";
+import repairRequestRoutes from "./routes/repairRequestRoutes.js";
+import providerRequestRoutes from "./routes/providerRequestRoutes.js";
+
+export function createApp({ clientOrigin = process.env.CLIENT_URL, admin } = {}) {
+  const app = express();
+  app.use(cookieParser());
+  app.use("/api/admin", createAdminApp(admin));
+
+  app.use(cors({
+    origin: clientOrigin,
+    credentials: true,
+    exposedHeaders: ["Retry-After"],
+  }));
+  app.use(express.json());
+
+  app.use("/api/upload", uploadRoutes);
+  app.use("/api/auth", authRoutes);
+  app.use("/api/profile", profileRoutes);
+  app.use("/api/technician", technicianRoutes);
+  app.use("/api/conversations", conversationRoutes);
+  app.use("/api/repair-requests", repairRequestRoutes);
+  app.use("/api/provider", providerRequestRoutes);
+  return app;
+}
