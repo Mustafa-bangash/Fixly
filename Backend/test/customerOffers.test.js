@@ -123,7 +123,30 @@ test('every historical request status remains readable', async () => {
   for (const status of ['OPEN', 'BIDDING_CLOSED', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'EXPIRED']) { requests[0].status = status; const result = await get(); assert.equal(result.status, 200); assert.equal(result.body.offers.length, 1); assert.equal(result.body.request.status, status); }
 });
 test('hasJob derives from a real related job, not ACCEPTED status', async () => {
-  bids[0].status = 'ACCEPTED'; assert.equal((await get()).body.request.hasJob, false); requests[0].job = { id: 'real-related-job' }; assert.equal((await get()).body.request.hasJob, true);
+  bids[0].status = 'ACCEPTED';
+  const unbooked = (await get()).body.request;
+  assert.equal(unbooked.hasJob, false);
+  assert.equal(unbooked.selectedBidId, null);
+  requests[0].job = { id: 'real-related-job', acceptedBid: null };
+  assert.equal((await get()).body.request.hasJob, true);
+  assert.equal((await get()).body.request.selectedBidId, null);
+});
+test('only an aligned Job identifies the owner-selected offer', async () => {
+  const request = requests[0];
+  request.status = 'CONFIRMED';
+  const accepted = bids[0];
+  accepted.status = 'ACCEPTED';
+  request.job = { id: 'PRIVATE job ID', providerId: accepted.providerId, customerId: request.customerId, acceptedBid: { ...accepted } };
+  const selected = await get();
+  assert.equal(selected.body.request.selectedBidId, accepted.id);
+  assert.doesNotMatch(JSON.stringify(selected.body), /PRIVATE job ID|customerId|acceptedBid/);
+  for (const change of [{ requestId: 'other' }, { providerId: 'other' }, { status: 'PENDING' }]) {
+    request.job.acceptedBid = { ...accepted, ...change };
+    assert.equal((await get()).body.request.selectedBidId, null);
+  }
+  request.job.acceptedBid = { ...accepted };
+  request.job.customerId = 'foreign';
+  assert.equal((await get()).body.request.selectedBidId, null);
 });
 test('multiple bids from one provider remain distinct and receive one batched rating lookup', async () => {
   bids = [bid('one'), bid('two')]; const result = await get(); assert.deepEqual(new Set(result.body.offers.map(offer => offer.id)), new Set(['one', 'two'])); assert.equal(result.body.offers.length, 2);

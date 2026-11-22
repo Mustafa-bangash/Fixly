@@ -1,14 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { generatePath, Link, useNavigate, useParams } from 'react-router-dom';
 import { isConversationId, openProviderConversation } from '../../api/messagingApi.js';
-import { getProviderRequest, isProviderRequestId } from '../../api/providerRequestApi.js';
+import { getProviderRequest, isProviderRequestId, submitProviderBid } from '../../api/providerRequestApi.js';
 import { restoreSession, selectCurrentUser } from '../../store/authSlice.js';
 import { requestDate } from '../../utils/customerRequests.js';
 import { ROUTES } from '../../utils/routes.js';
 
 const panel = 'min-w-0 rounded-xl border border-line bg-white p-5 shadow-2xs sm:p-6';
 const unavailable = 'This repair request is no longer available or cannot be accessed.';
+const action = 'rounded-xl bg-brand px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#1648a0] disabled:opacity-50';
+const field = 'mt-1 w-full rounded-xl border border-line bg-white px-3 py-2 text-sm text-ink focus-visible:outline-brand';
+const bidValidationMessages = new Set([
+  'Price must be a positive PKR decimal string with up to two fractional digits.',
+  'A proposal of 1 to 1000 characters is required.',
+  'Contact details and off-platform arrangements cannot be shared before booking. Keep the conversation on Fixly.',
+]);
+
+function canSubmitBid(request, now = Date.now()) {
+  return request?.status === 'OPEN' && request.hasAcceptedBid === false && request.myBid === null &&
+    Date.parse(request.biddingDeadline) > now;
+}
 
 function mediaUrl(value) {
   if (typeof value !== 'string') return null;
@@ -116,6 +128,108 @@ function RequestDetails({ id, providerId }) {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState(null);
   const [failedMedia, setFailedMedia] = useState(new Set());
+  const submission = useRef(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [price, setPrice] = useState('');
+  const [proposal, setProposal] = useState('');
+  const [errors, setErrors] = useState({});
+  const [bidError, setBidError] = useState('');
+  const [bidSuccess, setBidSuccess] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [blockedAttempt, setBlockedAttempt] = useState(null);
+  const [deadlinePassed, setDeadlinePassed] = useState(false);
+  const refresh = () => setAttempt(value => value + 1);
+  const deadline = result?.request?.biddingDeadline ?? null;
+
+  useEffect(() => () => submission.current?.abort(), []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    function reloadOnFocus() {
+      if (!submission.current) setAttempt(value => value + 1);
+    }
+    window.addEventListener('focus', reloadOnFocus);
+    return () => window.removeEventListener('focus', reloadOnFocus);
+  }, []);
+
+  useEffect(() => {
+    const cutoff = Date.parse(deadline);
+    if (!Number.isFinite(cutoff)) return;
+    let timer;
+    function checkDeadline() {
+      const remaining = cutoff - Date.now();
+      setDeadlinePassed(remaining <= 0);
+      if (remaining > 0) timer = setTimeout(checkDeadline, Math.min(remaining, 2147483647));
+    }
+    checkDeadline();
+    return () => clearTimeout(timer);
+  }, [deadline]);
+
+  function closeForm() {
+    setFormOpen(false);
+    setPrice('');
+    setProposal('');
+    setErrors({});
+    setBidError('');
+  }
+
+  async function submitBid(event) {
+    event.preventDefault();
+    if (submission.current || blockedAttempt === attempt || result?.attempt !== attempt || !canSubmitBid(result.request)) return;
+    const note = proposal.trim();
+    const validation = {};
+    if (!/^(?:0|[1-9]\d{0,34})(?:\.\d{1,2})?$/.test(price) || !/[1-9]/.test(price) || /\s/.test(price)) {
+      validation.price = 'Enter a positive PKR amount with up to 35 whole digits and two decimal places.';
+    }
+    if (!note) validation.proposal = 'Enter a proposal.';
+    else if (note.length > 1000 || note.includes('\u0000')) validation.proposal = 'Enter a valid proposal of up to 1,000 characters.';
+    setErrors(validation);
+    setBidError('');
+    if (Object.keys(validation).length) return;
+
+    const controller = new AbortController();
+    submission.current = controller;
+    setSubmitting(true);
+    try {
+      const bid = await submitProviderBid(result.request.id, { price, note }, controller.signal);
+      if (controller.signal.aborted) return;
+      if (bid.providerId !== providerId) throw new Error('Invalid bid provider');
+      setResult(previous => ({ ...previous, request: { ...previous.request, myBid: { id: bid.id, status: bid.status } } }));
+      closeForm();
+      setBidSuccess(true);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      const { status, data } = error?.response ?? {};
+      if (status === 400) {
+        setBidError(bidValidationMessages.has(data?.message) ? data.message : 'Check your bid amount and proposal and try again.');
+      } else if (status === 401) {
+        setBlockedAttempt(attempt);
+        setBidError('Your session could not be confirmed. Please sign in again.');
+        setFormOpen(false);
+        dispatch(restoreSession());
+      } else if (status === 403) {
+        setBlockedAttempt(attempt);
+        setBidError('You are not currently eligible to submit a bid for this request.');
+        setFormOpen(false);
+      } else {
+        if (status === 404) setBidError(unavailable);
+        else if (status === 409) {
+          const message = data?.message;
+          setBidError(message === 'You already have an active bid for this request.' ||
+            message === 'This request is no longer open for bidding.'
+            ? message : 'This request could not accept your bid. Check the refreshed request details.');
+        } else {
+          setBidError('We could not confirm whether your bid was submitted. Check the refreshed bid status before trying again.');
+        }
+        refresh();
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        submission.current = null;
+        setSubmitting(false);
+      }
+    }
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -153,6 +267,8 @@ function RequestDetails({ id, providerId }) {
   }
 
   const { request } = result;
+  const canBid = blockedAttempt !== attempt && !deadlinePassed && canSubmitBid(request);
+  const hasBid = request.myBid?.status === 'PENDING';
   return (
     <>
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -160,11 +276,44 @@ function RequestDetails({ id, providerId }) {
         {request.status && <span className="rounded-full bg-brand-light px-3 py-1 text-xs font-semibold text-brand">{request.status}</span>}
         {request.isEmergency && <span className="rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-danger">Emergency</span>}
         <button type="button" disabled={openingConversation} onClick={() => askCustomer(request.id)}
-          className="rounded-xl bg-brand px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#1648a0] disabled:opacity-50 sm:ml-auto">
+          className={`${action} sm:ml-auto`}>
           {openingConversation ? 'Opening conversation…' : 'Ask Customer'}
         </button>
+        {hasBid && <span role="status" className="rounded-full bg-brand-light px-3 py-1 text-sm font-semibold text-brand">Bid Submitted</span>}
+        {hasBid && isProviderRequestId(request.myBid.id) && (
+          <Link to={generatePath(ROUTES.providerBidDetail, { bidId: request.myBid.id })} className="text-sm font-semibold text-brand hover:underline">View My Bid</Link>
+        )}
+        {canBid && !formOpen && <button type="button" className={action} onClick={() => { setBidError(''); setFormOpen(true); }}>Submit Bid</button>}
       </header>
       {conversationError && <p role="alert" className="text-sm text-danger">{conversationError}</p>}
+      {bidSuccess && <p role="status" className="text-sm text-brand">Your bid has been submitted successfully.</p>}
+      {bidError && <p role="alert" className="text-sm text-danger">{bidError}</p>}
+      {formOpen && !hasBid && (
+        <form className={`${panel} space-y-4`} aria-labelledby="bid-form-title" onSubmit={submitBid} noValidate>
+          <h2 id="bid-form-title" className="text-lg font-bold text-navy">Submit a bid</h2>
+          {!canBid && <p role="status" className="text-sm text-muted">This request is no longer open for bidding.</p>}
+          <div>
+            <label htmlFor="bid-price" className="text-sm font-semibold text-navy">Your Bid Amount (PKR)</label>
+            <input id="bid-price" type="text" inputMode="decimal" required className={field} value={price}
+              onChange={event => setPrice(event.target.value)} disabled={submitting}
+              aria-invalid={Boolean(errors.price)} aria-describedby={errors.price ? 'bid-price-error' : undefined} />
+            {errors.price && <p id="bid-price-error" className="mt-1 text-sm text-danger">{errors.price}</p>}
+          </div>
+          <div>
+            <label htmlFor="bid-proposal" className="text-sm font-semibold text-navy">Proposal</label>
+            <textarea id="bid-proposal" required rows={4} className={field} value={proposal}
+              placeholder="Briefly explain how you plan to complete this repair."
+              onChange={event => setProposal(event.target.value)} disabled={submitting}
+              aria-invalid={Boolean(errors.proposal)} aria-describedby={errors.proposal ? 'bid-privacy bid-proposal-error' : 'bid-privacy'} />
+            <p id="bid-privacy" className="mt-1 text-sm text-muted">Keep your proposal within 1,000 characters. Sharing phone numbers, emails, or external contact details before booking is prohibited.</p>
+            {errors.proposal && <p id="bid-proposal-error" className="mt-1 text-sm text-danger">{errors.proposal}</p>}
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <button type="button" disabled={submitting} onClick={closeForm} className="rounded-xl border border-line px-5 py-2.5 text-sm font-semibold text-navy disabled:opacity-50">Cancel</button>
+            <button type="submit" className={action} disabled={!canBid || submitting}>{submitting ? 'Submitting bid…' : 'Submit Bid'}</button>
+          </div>
+        </form>
+      )}
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
         <div className="min-w-0 space-y-6">

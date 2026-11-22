@@ -133,7 +133,7 @@ export function validOffer(offer) {
   const provider = offer?.provider;
   return offer && typeof offer.id === 'string' && offer.id.length > 0 &&
     offerStatuses.includes(offer.status) && typeof offer.price === 'string' && /^\d+(?:\.\d+)?$/.test(offer.price) &&
-    Number.isSafeInteger(offer.etaMinutes) && offer.etaMinutes >= 0 &&
+    (offer.etaMinutes === null || (Number.isSafeInteger(offer.etaMinutes) && offer.etaMinutes >= 0)) &&
     (offer.note === null || typeof offer.note === 'string') &&
     Number.isFinite(Date.parse(offer.createdAt)) && typeof provider?.id === 'string' &&
     (provider.fullName === null || typeof provider.fullName === 'string') &&
@@ -155,6 +155,7 @@ export async function loadAllMyRepairRequestOffers(requestId, signal) {
     const pagination = result?.pagination;
     const request = result?.request;
     if (request?.id !== requestId || !statuses.includes(request.status) || typeof request.hasJob !== 'boolean' ||
+        !(request.selectedBidId === null || (request.hasJob && typeof request.selectedBidId === 'string' && request.selectedBidId.length > 0)) ||
         !(request.biddingDeadline === null || Number.isFinite(Date.parse(request.biddingDeadline))) ||
         !(request.biddingDeadlinePassed === null || typeof request.biddingDeadlinePassed === 'boolean') ||
         !Number.isFinite(Date.parse(result.asOf)) ||
@@ -175,7 +176,12 @@ export async function loadAllMyRepairRequestOffers(requestId, signal) {
     page += 1;
   } while (page <= totalPages);
   if (offers.size !== total) throw new Error('Incomplete offers');
-  return [...offers.values()];
+  return { request: context, offers: [...offers.values()] };
+}
+
+export function formatDecimalPrice(price) {
+  return price.replace(/^(\d+)(.*)$/, (_, integer, fraction) =>
+    integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + fraction);
 }
 
 export function offerPresentation(offer) {
@@ -186,8 +192,8 @@ export function offerPresentation(offer) {
     profilePhotoUrl: /^https:\/\//i.test(provider.profilePhotoUrl || '') ? provider.profilePhotoUrl : null,
     isVerified: provider.isVerified, rating: provider.rating.average ?? 'Not rated', reviewsCount: provider.rating.count,
     jobsCompleted: provider.completedJobsCount, price: offer.price,
-    displayPrice: offer.price.replace(/^(\d+)(.*)$/, (_, integer, fraction) => integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + fraction),
-    timeSlot: `Quoted ETA: ${offer.etaMinutes} minutes`, message: offer.note,
+    displayPrice: formatDecimalPrice(offer.price),
+    timeSlot: offer.etaMinutes === null ? 'Not provided' : `Quoted ETA: ${offer.etaMinutes} minutes`, message: offer.note,
     trade: provider.verifiedSkills.join(', ') || 'No approved skills available',
     skills: provider.verifiedSkills, reliability: 'Not available', workHistory: ['Not available'], reviews: [],
     hasSiteVisit: false,

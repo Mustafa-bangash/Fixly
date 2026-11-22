@@ -43,3 +43,12 @@ export async function getProviderRequest(id, signal) {
   }
   return request;
 }
+
+export async function submitProviderBid(id, { price, note }, signal) {
+  const { data, status } = await api.post(`/provider/requests/${encodeURIComponent(id)}/bids`, { price, note }, { signal });
+  if (status !== 201 || !isProviderRequestId(data?.bid?.id) || data.bid.status !== 'PENDING' ||
+      data.bid.requestId !== id) {
+    throw new Error('Invalid bid submission response');
+  }
+  return data.bid;
+}

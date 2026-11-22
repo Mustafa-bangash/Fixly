@@ -23,6 +23,8 @@ export const ROUTES = {
   providerOnboarding: '/provider/onboarding',
   providerDashboard: '/provider/dashboard',
   providerRequests: '/provider/requests',
+  providerBids: '/provider/bids',
+  providerBidDetail: '/provider/bids/:bidId',
   providerMessages: '/provider/messages',
   providerJobDetail: '/provider/job/:id',
   providerEarnings: '/provider/earnings',

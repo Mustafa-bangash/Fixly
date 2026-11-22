@@ -14,12 +14,12 @@ export function providerLoginDestination(from) {
   if (!from || typeof from.pathname !== 'string') return ROUTES.providerDashboard;
   const { pathname, search = '', hash = '' } = from;
   const fixedRoutes = [ROUTES.providerDashboard, ROUTES.providerOnboarding,
-    ROUTES.providerRequests, ROUTES.providerMessages, ROUTES.providerEarnings, ROUTES.providerReviews];
+    ROUTES.providerRequests, ROUTES.providerMessages, ROUTES.providerEarnings, ROUTES.providerReviews, ROUTES.providerBids];
   // Match only routes currently protected by ProviderOnlyRoute in App.jsx.
-  const jobPrefix = ROUTES.providerJobDetail.replace(':id', '');
-  const jobId = pathname.startsWith(jobPrefix) ? pathname.slice(jobPrefix.length) : '';
-  const safeJob = /^[A-Za-z0-9_-]+$/.test(jobId);
-  if (!fixedRoutes.includes(pathname) && !safeJob) return ROUTES.providerDashboard;
+  const detailPrefixes = [ROUTES.providerJobDetail.replace(':id', ''), ROUTES.providerBidDetail.replace(':bidId', '')];
+  const safeDetail = detailPrefixes.some(prefix =>
+    pathname.startsWith(prefix) && /^[A-Za-z0-9_-]+$/.test(pathname.slice(prefix.length)));
+  if (!fixedRoutes.includes(pathname) && !safeDetail) return ROUTES.providerDashboard;
   if (typeof search !== 'string' || typeof hash !== 'string' ||
       (search && !search.startsWith('?')) || (hash && !hash.startsWith('#')) ||
       /[\\\r\n]/.test(`${pathname}${search}${hash}`)) return ROUTES.providerDashboard;

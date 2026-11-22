@@ -24,6 +24,15 @@ const fixture = (id, categoryId = 'plumbing', extra = {}) => ({
 });
 function project(row, select) {
   return Object.fromEntries(Object.entries(select).map(([key, spec]) => {
+    if (key === 'bids') {
+      assert.deepEqual(spec, { where: { providerId: 'provider', status: 'PENDING' }, take: 1, select: { id: true, status: true } });
+      return [key, (row.bids ?? []).filter(bid => bid.providerId === spec.where.providerId && bid.status === spec.where.status)
+        .slice(0, spec.take).map(bid => project(bid, spec.select))];
+    }
+    if (key === '_count') {
+      assert.deepEqual(spec, { select: { bids: { where: { status: 'ACCEPTED' } } } });
+      return [key, { bids: (row.bids ?? []).filter(bid => bid.status === 'ACCEPTED').length }];
+    }
     if (key === 'media') {
       assert.deepEqual(spec.where, { cleanupStatus: 'NOT_REQUIRED' });
       assert.deepEqual(spec.orderBy, [{ createdAt: 'asc' }, { id: 'asc' }]);
@@ -203,9 +212,11 @@ test('details accept pending and approved categories, multiple skills and cookie
     const result = await get(`/${requestId}`, 'provider', { cookie: true });
     assert.equal(result.status, 200); assert.equal(result.body.request.id, requestId);
     assert.equal(result.body.request.status, 'OPEN'); assert.deepEqual(result.body.request.media, []);
-    const { media, ...detail } = result.body.request;
+    const { media, myBid, hasAcceptedBid, ...detail } = result.body.request;
     assert.deepEqual(detail, (await get()).body.requests[0]);
     assert.deepEqual(media, []);
+    assert.equal(myBid, null);
+    assert.equal(hasAcceptedBid, false);
   }
 });
 test('manual IDs cannot access unregistered, rejected or another providers categories', async () => {
@@ -285,12 +296,32 @@ test('details select only safe fields and only available associated photos/video
   const row = result.body.request;
   assert.deepEqual(Object.keys(result.body), ['request']);
   assert.deepEqual(Object.keys(row).sort(), ['id', 'categoryId', 'description', 'isComplexJob', 'isEmergency',
-    'emergencyType', 'status', 'serviceArea', 'createdAt', 'submittedAt', 'biddingDurationMinutes', 'biddingDeadline', 'category', 'media'].sort());
+    'emergencyType', 'status', 'serviceArea', 'createdAt', 'submittedAt', 'biddingDurationMinutes', 'biddingDeadline', 'category', 'media', 'myBid', 'hasAcceptedBid'].sort());
+  assert.equal(row.myBid, null);
+  assert.equal(row.hasAcceptedBid, false);
   assert.deepEqual(row.media.map(item => item.id), ['old', 'a', 'after', 'b']);
   for (const item of row.media) assert.deepEqual(Object.keys(item).sort(), ['id', 'mediaType', 'fileUrl', 'stage', 'createdAt'].sort());
   assert.equal(row.media.at(-1).mediaType, 'VIDEO');
   assert.equal(JSON.stringify(result).includes('PRIVATE'), false);
   assert.deepEqual(rows, original);
+});
+
+test('details disclose only the session provider pending bid and an acceptance flag', async () => {
+  skills = [skill('plumbing')];
+  rows = [fixture(requestId, 'plumbing', { bids: [
+    { id: 'foreign-pending', providerId: 'other', status: 'PENDING', note: 'PRIVATE' },
+    { id: 'own-historical', providerId: 'provider', status: 'REJECTED' },
+    { id: 'foreign-accepted', providerId: 'other', status: 'ACCEPTED' },
+  ] })];
+  const first = await get(`/${requestId}`);
+  assert.equal(first.status, 200);
+  assert.equal(first.body.request.myBid, null);
+  assert.equal(first.body.request.hasAcceptedBid, true);
+  assert.doesNotMatch(JSON.stringify(first.body), /foreign-|own-historical|PRIVATE/);
+  rows[0].bids.push({ id: 'own-pending', providerId: 'provider', status: 'PENDING', price: '2500' });
+  const second = await get(`/${requestId}`);
+  assert.deepEqual(second.body.request.myBid, { id: 'own-pending', status: 'PENDING' });
+  assert.equal((await get(`/${requestId}?providerId=other`)).status, 400);
 });
 test('details handle missing service identity and database failures safely', async () => {
   await assert.rejects(getProviderRepairRequest({ requestId }), error => error.status === 401);

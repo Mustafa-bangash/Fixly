@@ -107,6 +107,21 @@ export async function cancelRepairRequest(requestId, signal) {
   return response.data;
 }
 
+export async function acceptRepairRequestOffer(requestId, bidId, signal) {
+  const { data, status } = await api.post(
+    `/repair-requests/${encodeURIComponent(requestId)}/offers/${encodeURIComponent(bidId)}/accept`,
+    {},
+    { signal },
+  );
+  if (![200, 201].includes(status) || data?.request?.id !== requestId || data.request.status !== 'CONFIRMED' ||
+      data.acceptedBid?.id !== bidId || data.acceptedBid.status !== 'ACCEPTED' ||
+      typeof data.job?.id !== 'string' || !data.job.id || data.job.status !== 'CONFIRMED' ||
+      !Number.isFinite(Date.parse(data.job.confirmedAt))) {
+    throw new Error('Invalid offer acceptance response');
+  }
+  return data;
+}
+
 /** Opt-in completed-work reads; ordinary request consumers remain unchanged. */
 export async function getCompletedRepairHistory({ page = 1, limit = 100, signal } = {}) {
   const response = await api.get('/repair-requests', {

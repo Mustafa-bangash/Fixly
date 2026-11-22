@@ -95,6 +95,16 @@ export default function Header() {
                     Available Jobs
                   </Link>
                   <Link
+                    to={ROUTES.providerBids}
+                    className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                      location.pathname.startsWith(`${ROUTES.providerBids}/`) || isActive(ROUTES.providerBids)
+                        ? 'bg-page text-navy font-bold'
+                        : 'text-muted hover:text-navy hover:bg-navy-light/60'
+                    }`}
+                  >
+                    My Bids
+                  </Link>
+                  <Link
                     to={ROUTES.providerEarnings}
                     className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                       isActive(ROUTES.providerEarnings)
@@ -314,6 +324,13 @@ export default function Header() {
                   className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light"
                 >
                   Available Jobs
+                </Link>
+                <Link
+                  to={ROUTES.providerBids}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light"
+                >
+                  My Bids
                 </Link>
                 <Link
                   to={ROUTES.providerEarnings}

@@ -35,6 +35,7 @@ import ProviderOnboardingPage from './pages/provider/ProviderOnboardingPage.jsx'
 import ProviderDashboardPage from './pages/provider/ProviderDashboardPage.jsx';
 import ProviderRequestsPage from './pages/provider/ProviderRequestsPage.jsx';
 import ProviderJobDetailPage from './pages/provider/ProviderJobDetailPage.jsx';
+import ProviderBidsPage from './pages/provider/ProviderBidsPage.jsx';
 import ProviderEarningsPage from './pages/provider/ProviderEarningsPage.jsx';
 import ProviderReviewsPage from './pages/provider/ProviderReviewsPage.jsx';
 import { useDispatch } from 'react-redux';
@@ -110,6 +111,8 @@ const router = createBrowserRouter([
           { path: ROUTES.providerDashboard, element: <ProviderDashboardPage /> },
           { path: ROUTES.providerRequests, element: <ProviderRequestsPage /> },
           { path: ROUTES.providerJobDetail, element: <ProviderJobDetailPage /> },
+          { path: ROUTES.providerBids, element: <ProviderBidsPage /> },
+          { path: ROUTES.providerBidDetail, element: <ProviderBidsPage /> },
           { path: ROUTES.providerMessages, element: <MessagesPage role="PROVIDER" /> },
           { path: ROUTES.providerEarnings, element: <ProviderEarningsPage /> },
           { path: ROUTES.providerReviews, element: <ProviderReviewsPage /> },
