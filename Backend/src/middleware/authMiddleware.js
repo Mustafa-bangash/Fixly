@@ -41,6 +41,8 @@ export async function requireAuth(req, res, next) {
         role: true,
         isVerified: true,
         tokenVersion: true,
+        customerRestricted: true,
+        customerSuspended: true,
       },
     });
     if (!user) {
@@ -59,7 +61,8 @@ export async function requireAuth(req, res, next) {
     if (
       !user ||
       !user.isVerified ||
-      user.role !== decoded.role
+      user.role !== decoded.role ||
+      (user.role === "CUSTOMER" && user.customerSuspended)
     ) {
       return res.status(401).json({
         message: "Invalid authentication token",
@@ -71,6 +74,7 @@ export async function requireAuth(req, res, next) {
       role: user.role,
     };
 
+    req.customerRestricted = user.role === "CUSTOMER" && user.customerRestricted === true;
     return next();
   } catch (error) {
     if (
@@ -92,6 +96,13 @@ export async function requireAuth(req, res, next) {
       message: "Authentication failed. Please try again.",
     });
   }
+}
+
+export function requireCustomerRequestAccess(req, res, next) {
+  if (req.customerRestricted) {
+    return res.status(403).json({ message: "This account cannot open new service requests." });
+  }
+  return next();
 }
 
 export function requireRole(...allowedRoles) {

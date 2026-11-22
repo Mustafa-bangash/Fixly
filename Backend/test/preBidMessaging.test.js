@@ -24,6 +24,7 @@ const sharedFields = { id: 'customer', fullName: 'Customer', profilePhotoUrl: nu
 const secret = 'isolated-pre-bid-messaging-secret';
 const originalSecret = process.env.JWT_SECRET;
 const originals = [];
+let customerSuspended = false;
 let server, io, origin, request, job, skills, conversations, messages, conflicts, sockets, eligibilityReads, beforeUpsert, beforeSendWrite, beforeRequestLock, messageRevision, activityWrites, messageConflicts, failMessageWrite;
 
 function mock(target, name, replacement) {
@@ -40,6 +41,7 @@ before(async () => {
   process.env.JWT_SECRET = secret;
   mock(prisma.user, 'findUnique', async ({ where }) => where.id === 'deleted' ? null : ({
     id: where.id, role: roles[where.id], isVerified: true, tokenVersion: 0,
+    customerSuspended: where.id === "customer" && customerSuspended,
   }));
   mock(prisma.providerSkill, 'findMany', async ({ where, select }) => {
     eligibilityReads++;
@@ -180,6 +182,7 @@ after(async () => {
 });
 
 beforeEach(() => {
+  customerSuspended = false;
   request = { id: requestId, customerId: 'customer', categoryId: 'plumbing', status: 'OPEN',
     biddingDeadline: new Date('2099-01-01'), serviceArea: 'Karachi', detailedAddress: 'PRIVATE' };
   job = null;
@@ -371,6 +374,10 @@ function connect(user) {
       assert.match(String(packet), /^42\[/);
       return JSON.parse(String(packet).slice(2));
     },
+    async disconnectPacket() {
+      const { value: [packet] } = await packets.next();
+      return String(packet);
+    },
     async close() { await packets.return(); socket.terminate(); },
   };
 }
@@ -412,6 +419,34 @@ test('Socket.IO joins and sends with the same participant and post-booking rules
     assert.deepEqual(messages.map(row => row.content), ['Booked customer', 'Booked provider', 'Before booking']);
   } finally {
     await Promise.all([bookedSocket, otherSocket, customerSocket].map(peer => peer.close()));
+  }
+});
+
+test('suspended customers are denied new sockets, connected writes and incoming room messages', async () => {
+  const conversation = await opened();
+  const provider = connect('provider');
+  const incoming = connect('customer');
+  const outgoing = connect('customer');
+  const peers = [provider, incoming, outgoing];
+  try {
+    for (const peer of peers) {
+      assert.match(await peer.handshake(), /^40/);
+      peer.emit('conversation:join', { conversationId: conversation.id });
+      assert.equal((await peer.event())[0], 'conversation:joined');
+    }
+    customerSuspended = true;
+    const newConnection = connect('customer');
+    peers.push(newConnection);
+    assert.match(await newConnection.handshake(), /^44/);
+    outgoing.emit('message:send', { conversationId: conversation.id, content: 'Blocked send' });
+    assert.match(await outgoing.disconnectPacket(), /^41/);
+    assert.equal(messages.length, 0);
+    provider.emit('message:send', { conversationId: conversation.id, content: 'Provider update' });
+    assert.equal((await provider.event())[0], 'message:new');
+    assert.match(await incoming.disconnectPacket(), /^41/);
+    assert.deepEqual(messages.map(({ content }) => content), ['Provider update']);
+  } finally {
+    await Promise.all(peers.map((peer) => peer.close()));
   }
 });
 

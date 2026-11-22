@@ -26,6 +26,25 @@ function getCookieValue(cookieHeader, name) {
   return null;
 }
 
+export async function canUseCustomerSocket(socket) {
+  const user = socket.data.user;
+  if (!user) return false;
+  if (user.role !== "CUSTOMER") return true;
+  const session = socket.data.customerSession;
+  if (!session || (session.expiresAt !== undefined && session.expiresAt <= Date.now())) return false;
+
+  try {
+    const current = await prisma.user.findUnique({
+      where: { id: user.id },
+      select: { role: true, isVerified: true, tokenVersion: true, customerSuspended: true },
+    });
+    return current?.role === "CUSTOMER" && current.isVerified && !current.customerSuspended
+      && current.tokenVersion === session.tokenVersion;
+  } catch {
+    return false;
+  }
+}
+
 export async function socketAuth(socket, next) {
   try {
     const cookieHeader = socket.handshake.headers.cookie;
@@ -55,6 +74,7 @@ export async function socketAuth(socket, next) {
         role: true,
         isVerified: true,
         tokenVersion: true,
+        customerSuspended: true,
       },
     });
     if (!user) {
@@ -68,7 +88,8 @@ export async function socketAuth(socket, next) {
       return next(new Error("Session expired. Please log in again."));
     }
 
-    if (!user.isVerified || user.role !== decoded.role) {
+    if (!user.isVerified || user.role !== decoded.role ||
+        (user.role === "CUSTOMER" && user.customerSuspended)) {
       return next(new Error("Invalid authentication token"));
     }
 
@@ -77,6 +98,9 @@ export async function socketAuth(socket, next) {
       role: user.role,
     };
 
+    if (user.role === "CUSTOMER") {
+      socket.data.customerSession = { tokenVersion: decoded.tokenVersion, expiresAt: decoded.exp === undefined ? undefined : decoded.exp * 1000 };
+    }
     next();
   } catch (error) {
     console.log("Socket authentication failed:", error.message);
