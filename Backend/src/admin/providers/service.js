@@ -13,8 +13,42 @@ export class ProviderReadError extends Error {
   }
 }
 
+const reviewErrors = new Map([
+  ["INVALID_REASON", [400, "Enter a reason."]],
+  ["FORBIDDEN", [403, "Access denied."]],
+  ["PROVIDER_NOT_FOUND", [404, "Provider not found."]],
+  ["DOCUMENT_NOT_FOUND", [404, "Document not found."]],
+  ["DOCUMENT_NOT_PENDING", [409, "Only pending documents can be reviewed."]],
+  ["DOCUMENT_UPLOADS_BLOCKED", [409, "Document uploads are already blocked."]],
+  ["DOCUMENT_UPLOADS_NOT_BLOCKED", [409, "Document uploads are already unblocked."]],
+]);
+
+function checkReviewResult(result) {
+  if (result === "OK") return;
+  const failure = reviewErrors.get(result);
+  if (!failure) throw new Error("Unexpected document review result");
+  const [status, message] = failure;
+  throw new ProviderReadError(status, result, message);
+}
+
 export function createProviderService(repository, fetchDocument = fetch) {
   return {
+    async review(providerId, documentId, staffId, reason) {
+      checkReviewResult(await repository.review(providerId, documentId, staffId, reason));
+      return { status: reason === null ? "APPROVED" : "CORRECTION_REQUIRED" };
+    },
+    async unblock(providerId, staffId, reason) {
+      checkReviewResult(await repository.unblock(providerId, staffId, reason));
+      return { activeCorrectionCount: 0, documentUploadsBlocked: false };
+    },
+    async history(providerId, page) {
+      const rows = await repository.history(providerId, page);
+      if (!rows) throw new ProviderReadError(404, "PROVIDER_NOT_FOUND", "Provider not found.");
+      return {
+        history: rows.slice(0, PAGE_SIZE),
+        pagination: { page, pageSize: PAGE_SIZE, hasNext: page < MAX_PAGE && rows.length > PAGE_SIZE },
+      };
+    },
     async list({ term, page }) {
       const rows = await repository.list(term, page);
       return {

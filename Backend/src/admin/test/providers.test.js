@@ -55,6 +55,31 @@ test("provider review uses scoped grants, independent permissions, and redacted 
            ($4, $2, 'CNIC_BACK', 'legacy-asset', 'image', NULL, now())
   `, [documentId, providerId, asset, legacyDocumentId]);
   await db.exec("CREATE ROLE fixly_admin_auth_runtime NOLOGIN; CREATE ROLE unrelated NOLOGIN");
+  const providerGrants = await readFile(new URL("admin-provider-read-grants.sql", prisma), "utf8");
+  await db.exec(providerGrants.replace('d."correctionReason"', 'd."rejectionReason"'));
+  await db.query(`
+    UPDATE "ProviderDocument" SET status = 'REJECTED', "reviewedBy" = 'legacy-reviewer',
+      "reviewedAt" = '2026-11-01 10:15:00', "rejectionReason" = 'Legacy reason' WHERE id = $1
+  `, [legacyDocumentId]);
+  await db.query(`
+    INSERT INTO "ProviderDocument" ("id", "providerId", "documentType", "publicId", "resourceType", "status", "updatedAt")
+    VALUES ($1, $2, 'POLICE_VERIFICATION_CERTIFICATE', 'previously-approved', 'image', 'APPROVED', now())
+  `, [randomUUID(), providerId]);
+  await db.exec(await readFile(new URL("migrations/20261123000000_provider_document_review/migration.sql", prisma), "utf8"));
+  const { rows: [legacy] } = await db.query(`
+    SELECT status, "reviewedBy", "reviewedAt"::text, "correctionReason" FROM "ProviderDocument" WHERE id = $1
+  `, [legacyDocumentId]);
+  assert.deepEqual(legacy, {
+    status: "CORRECTION_REQUIRED", reviewedBy: "legacy-reviewer",
+    reviewedAt: "2026-11-01 10:15:00", correctionReason: "Legacy reason",
+  });
+  assert.deepEqual((await db.query('SELECT status FROM "ProviderDocument" ORDER BY "documentType"')).rows,
+    [{ status: "PENDING" }, { status: "CORRECTION_REQUIRED" }, { status: "APPROVED" }]);
+  assert.equal((await db.query('SELECT * FROM "ProviderVerificationState"')).rows.length, 0);
+  await db.exec("SET ROLE fixly_admin_auth_runtime");
+  assert.equal((await db.query("SELECT status FROM public.fixly_admin_provider_documents WHERE id = $1",
+    [legacyDocumentId])).rows[0].status, "CORRECTION_REQUIRED");
+  await db.exec("RESET ROLE");
   for (const script of ["admin-provider-read-grants.sql", "admin-customer-search-grants.sql"]) {
     await db.exec(await readFile(new URL(script, prisma), "utf8"));
   }

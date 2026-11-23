@@ -1,0 +1,248 @@
+FIXLY - ADMIN AUTHENTICATION IMPLEMENTATION
+Shared Express architecture refactored 2026-11-21 on feature/admin-customer-management.
+Backend password-only sign-in supersedes the earlier MFA design.
+
+1. ARCHITECTURE AND SOURCE MAP
+Admin browser -> /api/admin on the shared Fixly Express backend -> PostgreSQL.
+Admin backend code lives under Backend/src/admin. Marketplace JWTs, cookies,
+sessions and password hashes are outside this flow. Login requires a verified
+marketplace User with role ADMIN and an explicit, enabled AdminStaff row with
+admin:access and its dedicated bcrypt password. Existing Admin accounts and
+password hashes are used as-is. Marketplace login, logout, reset and Brevo
+behavior are unchanged.
+
+Backend/src/admin/auth/{routes,service,store,crypto}.js own login and sessions.
+Backend/src/admin/middleware/adminAccess.js owns cookie lookup and permission
+checks. Backend/src/admin/config/{env,db}.js and index.js configure the
+restricted database path. Backend/src/admin/scripts/password-material.js
+generates password material for authorized staff provisioning.
+admin-architecture-audit.txt, admin-authentication-design.txt and
+admin-foundation.txt retain historical architecture and design decisions.
+
+2. DATABASE CONTRACT AND REVIEWED DEPLOYMENT
+Backend/prisma remains the canonical schema and migration owner. The new
+20261121000000_remove_admin_mfa migration drops the old Admin-only enrollment
+columns and the AdminMfa, AdminChallenge and AdminRecoveryCode tables. It
+preserves AdminStaff credentials and permissions, AdminSession records,
+AdminAuthEvent history, AdminAuthThrottle and customer search access.
+The revocation triggers still invalidate sessions when a staff account is
+disabled, loses panel permission, changes password, or loses marketplace
+ADMIN eligibility. Existing valid session cookies and CSRF derivation are
+compatible when ADMIN_AUTH_KEY is unchanged.
+
+The migration creates a scoped SECURITY DEFINER login-lock function that
+checks the current enabled staff row, expected password hash and panel
+permission. It holds a row lock through login, so revalidation and issuance
+serialize with staff revocation. The runtime receives EXECUTE and retains
+SELECT on AdminStaff. It requires no staff mutation grant or direct access
+to marketplace User. Existing deployments get the EXECUTE grant during
+migration if the runtime role exists. Fresh deployments apply the current
+Backend/prisma/admin-auth-grants.sql as the authorized owner after migration
+and role creation. Customer Search grants remain separate.
+
+Use a trusted migration operator. Review the target, backups and pending
+migrations before any deploy. This is a forward-only removal of old
+authenticator and recovery data. Coordinate the migration and backend rollout
+because the old backend still depends on the removed tables. Retain the
+existing ADMIN_AUTH_KEY, database roles, and staff rows. From PowerShell in
+Backend, with DATABASE_URL securely configured for the approved target:
+
+  npx.cmd prisma migrate status --config prisma7.config.ts
+  npx.cmd prisma migrate deploy --config prisma7.config.ts
+  npx.cmd prisma generate --config prisma7.config.ts
+
+Do not run deploy until the target and pending changes are approved. The
+migration was exercised in disposable in-memory PostgreSQL only. No external
+database was changed during implementation.
+
+3. CONFIGURATION AND OPERATIONS
+Run npm ci and npm run dev from Backend. Run the independent Admin frontend
+from Admin/Frontend. The default frontend origin is http://127.0.0.1:5174 and
+its dev proxy forwards /api/admin to port 5000. ADMIN_FRONTEND_ORIGIN must
+differ from CLIENT_URL, use HTTPS in production and remain loopback for HTTP.
+The default production frontend uses a same-origin reverse proxy preserving
+/api/admin. Direct same-site HTTPS origins can use VITE_ADMIN_API_URL with
+exact credentialed CORS. Cross-site deployments require the same-origin proxy.
+
+ADMIN_DATABASE_URL must match the PostgreSQL host, port and database of
+DATABASE_URL while using fixly_admin_auth_runtime. Production and remote
+database connections use verified TLS. ADMIN_AUTH_KEY remains required for
+keyed CSRF and throttle digests. Keep it stable and shared across replicas.
+ADMIN_TRUSTED_PROXY_IPS optionally lists exact, vetted proxies. Avoid logging
+passwords, cookies, CSRF headers or customer search query strings. Clean up
+expired AdminSession and AdminAuthThrottle rows under controlled maintenance
+and retain security audit events per policy.
+
+4. STAFF PROVISIONING AND ACCESS
+Existing staff need no reset, recreation or additional provisioning to
+continue using their existing eligible account. For newly approved staff,
+an operator verifies the corresponding verified marketplace ADMIN identity.
+From Backend, node src/admin/scripts/password-material.js generates a random
+dedicated password and its bcrypt hash. Run only in private, non-recorded
+operator tooling. Transfer the password through an approved secure channel;
+store only the hash in AdminStaff. Provision normalized email, userId,
+passwordHash, enabled and intended permissions using the existing authorized
+database mechanism. Assign admin:access explicitly and grant customers:read
+only to staff approved for Customer Search. Disable staff or rotate the
+dedicated password through the authorized operator process when needed.
+
+5. HTTP CONTRACT
+- POST /api/admin/auth/login {email,password} -> 200 {authenticated:true} and
+  an Admin session cookie. Invalid credentials and ineligible accounts share
+  a generic 401. Login limits remain 75 attempts per IP and eight attempts per
+  normalized email in 15 minutes. Successful login rotates the incoming Admin
+  session and records password verification and session issuance.
+- GET /api/admin/auth/session -> 200 {staffId,role,permissions,idleExpiresAt,
+  expiresAt,csrfToken} for an active Admin session with admin:access.
+  Missing or revoked session returns 401. A same-origin or approved same-site
+  restore with X-Admin-Activity: 1 can extend the idle deadline.
+- POST /api/admin/auth/logout with X-CSRF-Token -> 204, revokes the session and
+  clears its cookie. POSTs require the configured Origin.
+- GET /api/admin/health -> 200 {status:"ok"} for the running process.
+
+HTTPS sessions use __Host-fixly_admin_session, Secure, HttpOnly, SameSite=Strict,
+Path=/ and no Domain. The HTTP variant remains limited to loopback development.
+Idle expiry is 15 minutes and absolute expiry eight hours. Auth responses are
+no-store. Browser handoff: after a successful login, hydrate from GET
+/api/admin/auth/session; no next step or recovery material is returned. The
+current frontend source still expects an additional sign-in step and must be
+updated by its owner before end-to-end password-only sign-in works in the UI.
+
+6. VERIFICATION
+Prisma schema validation and local client generation passed. All 80 focused
+backend tests passed (10 Admin and 70 marketplace authentication/password
+recovery). The Admin suite executed the migration against disposable PGlite,
+restored a preexisting valid session, verified role and permission checks,
+and confirmed the removed endpoints return 404. Deployment and frontend
+interaction were not exercised.
+
+9. CUSTOMER MANAGEMENT FEATURE 1 - CUSTOMER SEARCH (2026-11-21)
+GET /api/admin/customers?q=<term>&page=<number> requires an active Admin
+session, admin:access, and explicit customers:read. Existing marketplace
+cookies and bearer tokens do not authenticate this route. Optional page
+defaults to 1 and accepts integers 1 through 1000. Search terms are trimmed,
+must be 2 through 100 characters, and must not contain control characters.
+Duplicate or unknown query parameters are rejected. A literal substring
+matches full name or email case-insensitively, or the stored phone text.
+SQL wildcard characters remain literal. Order is lower(fullName), then id.
+Return {customers:[{id,fullName,email,phone}],pagination:{page,pageSize,hasNext}}.
+Pages contain up to 20 accounts. A lookahead row determines hasNext without a
+total-count query. No passwords, tokens, OTPs, addresses or profile data are
+selected. Errors are 400 for invalid input, 401 for missing Admin session,
+403 for missing permission, and 503 when the database view/grant is absent.
+Response caching is disabled by existing Admin middleware. Keep search query
+strings out of reverse-proxy and access logs because they can contain PII.
+
+Backend/src/admin/customers/{routes,search}.js reuse the Admin session,
+permissions, error envelope and restricted pg connection. No marketplace
+profile service is called because it returns fields for the signed-in user
+rather than a staff search projection. Admin/Frontend/src/customers/
+CustomerSearch.jsx uses the existing protected shell and same-origin or
+credentialed API client. It displays loading, empty, error and results states
+with Previous/Next pagination. Customer details and moderation are outside
+this feature.
+
+Database setup is an independent DBA operation, with no Prisma schema change
+or migration. Backend/prisma/admin-customer-search-grants.sql defines
+public.fixly_admin_customer_search as a security-barrier view filtered to
+CUSTOMER, revokes PUBLIC access, and grants only:
+  GRANT SELECT ON public.fixly_admin_customer_search TO fixly_admin_auth_runtime;
+The trusted view owner must have SELECT on public."User" columns id, role,
+fullName, email and phone. Retain the existing runtime USAGE on public.
+Do not grant runtime SELECT on public."User" or its individual columns.
+Apply the reviewed script only to the intended database, and verify the
+effective grants before enabling search for approved staff. The auth runtime
+cannot assign staff permissions, so an authorized operator must provision
+customers:read separately. The script was exercised only in disposable
+in-memory PGlite; no live grants or staff permissions were changed.
+
+Verification (2026-11-21): all nine focused Admin backend tests passed,
+including real HTTP/session checks and restricted-role queries in PGlite.
+The feature test covers missing and revoked grants, base-table and write
+denials, role filtering, search fields, stable pagination, invalid input and
+response field exclusion. Admin frontend npm run build passed. Native deployed
+database grants and browser interaction were not exercised.
+
+10. CUSTOMER SEARCH ACTIVATION VERIFICATION (2026-11-21)
+The original CREATE VIEW failed on a repeat. The reviewed provisioning script
+now uses CREATE OR REPLACE VIEW in a transaction. It can be reapplied to the
+expected view by its trusted owner, restores the same SELECT grant, revokes
+PUBLIC access and adds no privilege on User or any other marketplace table.
+Inspect ownership, dependencies, explicit grants and owner default privileges
+on any preexisting view before applying; replacement preserves named grants
+already on that view and refuses incompatible column layouts. The approved
+projection is id, fullName, email and phone for CUSTOMER rows only.
+
+No approved native disposable target or credentials were available in this
+workspace. No native PostgreSQL CLI/service or listener on checked default
+ports was identified. No external database connection, live provisioning or
+staff assignment was attempted. The existing disposable in-memory PGlite
+fixture applied the view script twice and again after revoking SELECT. It
+verified successful authorized search and pagination, unauthorized and
+marketplace-session denial, missing-permission denial, read-only scope and
+restored view access while direct User access remained denied.
+Admin backend: 9 passed. Admin frontend production build: passed.
+
+OPERATOR PROCEDURE (APPROVED DISPOSABLE NATIVE DATABASE ONLY)
+Use a local, isolated database provisioned with the existing Fixly schema,
+Admin authentication migration and admin-auth-grants.sql. Use an authorized
+DBA/view owner to provision and an authorized staff operator to assign access.
+First confirm independently that 127.0.0.1 is the local disposable PostgreSQL
+instance and is not a tunnel or forwarder. Keep credentials in managed
+configuration or enter them at the psql prompt.
+
+PowerShell, from the repository root:
+  $TestDb = Read-Host 'Approved disposable database name'
+  $TestPort = Read-Host 'Approved local PostgreSQL port'
+  $Dba = Read-Host 'Authorized view-owner login'
+  $Target = @('-X','-W','-h','127.0.0.1','-p',$TestPort,'-d',$TestDb,'-v','ON_ERROR_STOP=1')
+  & psql @Target -U $Dba -c 'SELECT current_database(), inet_server_addr(), inet_server_port(), current_user;'
+  if ($LASTEXITCODE -ne 0) { throw 'Could not verify target' }
+  if ((Read-Host 'After verifying the target, retype the disposable database name') -cne $TestDb) { throw 'Target not confirmed' }
+  & psql @Target -U $Dba -f '.\Backend\prisma\admin-customer-search-grants.sql'
+  if ($LASTEXITCODE -ne 0) { throw 'View provisioning failed' }
+  & psql @Target -U $Dba -c '\dp public.fixly_admin_customer_search'
+
+If no approved test staff member exists, follow section 4.
+Assign customers:read by updating the existing AdminStaff.permissions array
+for one approved enabled staff member. Use the confirmed User ID
+and a database operator permitted to edit staff permissions. Keep any existing
+permissions. There is no staff-permissions API.
+
+  $Operator = Read-Host 'Authorized staff provisioning login'
+  $StaffId = Read-Host 'Confirmed Admin User ID'
+  @'
+  UPDATE public."AdminStaff" AS staff
+  SET permissions = array_append(staff.permissions, 'customers:read')
+  FROM public."User" AS identity
+  WHERE staff."userId" = :'staff_id'
+    AND identity.id = staff."userId" AND identity.role = 'ADMIN' AND identity."isVerified"
+    AND staff.enabled
+    AND 'admin:access' = ANY(staff.permissions)
+    AND NOT ('customers:read' = ANY(staff.permissions));
+  SELECT 'customers:read' = ANY(staff.permissions) AS customer_read
+  FROM public."AdminStaff" AS staff
+  JOIN public."User" AS identity ON identity.id = staff."userId"
+  WHERE staff."userId" = :'staff_id' AND staff.enabled
+    AND identity.role = 'ADMIN' AND identity."isVerified"
+    AND 'admin:access' = ANY(staff.permissions);
+'@ | & psql @Target -U $Operator -v "staff_id=$StaffId" -f -
+  if ($LASTEXITCODE -ne 0) { throw 'Permission assignment failed' }
+
+Confirm one eligible row with customer_read = t. UPDATE 0 is expected when
+the eligible staff member already has the permission. A missing row means
+the operator must resolve staff provisioning, role, verification or enabled status.
+
+As fixly_admin_auth_runtime, verify the approved columns can be selected
+from public.fixly_admin_customer_search and SELECT on public."User" and
+writes to the view fail. Use a disposable dataset with 21 or more synthetic
+customers matching a shared term plus synthetic provider/Admin matches.
+Start Backend and Admin/Frontend per section 3 (after the frontend handoff) with the approved disposable
+credentials. At the default local backend port, check unsigned access:
+  curl.exe -i 'http://127.0.0.1:5000/api/admin/customers?q=needle'
+Expect 401. Sign in through the Admin frontend and verify the same query
+shows 20 customer results on page 1 and the remaining customers on page 2,
+without provider/Admin results or overlap. Repeat with a provisioned test
+staff member lacking customers:read; the API should return 403. Use the
+browser's network panel for statuses and responses. Keep session cookies
+in the browser.

@@ -77,6 +77,8 @@ model ProviderProfile {
   broadcasts      RequestBroadcast[]
   conversations   Conversation[]
   documents       ProviderDocument[]
+  verificationState ProviderVerificationState?
+  documentReviewHistory ProviderDocumentReviewAudit[]
   interview       ProviderInterview?
 }
 
@@ -121,6 +123,18 @@ enum ProviderDocumentType {
   POLICE_VERIFICATION_CERTIFICATE
 }
 
+enum ProviderDocumentStatus {
+  PENDING
+  APPROVED
+  CORRECTION_REQUIRED
+}
+
+enum ProviderDocumentReviewAction {
+  DOCUMENT_APPROVED
+  CORRECTION_REQUESTED
+  UPLOADS_UNBLOCKED
+}
+
 enum ProviderInterviewStatus {
   PENDING
   SCHEDULED
@@ -129,21 +143,49 @@ enum ProviderInterviewStatus {
 }
 
 model ProviderDocument {
-  id              String               @id @default(uuid())
-  providerId      String
-  provider        ProviderProfile      @relation(fields: [providerId], references: [userId])
-  documentType    ProviderDocumentType
-  publicId        String
-  status          VerificationStatus   @default(PENDING)
-  reviewedBy      String?
-  reviewedAt      DateTime?
-  rejectionReason String?
-  resourceType    String
-  format String?
-  createdAt       DateTime             @default(now())
-  updatedAt       DateTime             @updatedAt
+  id               String                        @id @default(uuid())
+  providerId       String
+  provider         ProviderProfile               @relation(fields: [providerId], references: [userId])
+  documentType     ProviderDocumentType
+  publicId         String
+  status           ProviderDocumentStatus        @default(PENDING)
+  reviewedBy       String?
+  reviewedAt       DateTime?
+  correctionReason String?
+  resourceType     String
+  format           String?
+  createdAt        DateTime                      @default(now())
+  updatedAt        DateTime                      @updatedAt
+  reviewHistory    ProviderDocumentReviewAudit[]
 
   @@unique([providerId, documentType])
+  @@index([publicId, resourceType])
+}
+
+model ProviderVerificationState {
+  providerId             String          @id
+  provider               ProviderProfile @relation(fields: [providerId], references: [userId], onDelete: Cascade)
+  activeCorrectionCount   Int             @default(0)
+  documentUploadsBlocked Boolean         @default(false)
+  createdAt              DateTime        @default(now())
+  updatedAt              DateTime        @updatedAt
+  blockedAt              DateTime?
+}
+
+model ProviderDocumentReviewAudit {
+  id           String                       @id @default(uuid())
+  providerId   String
+  provider     ProviderProfile              @relation(fields: [providerId], references: [userId], onDelete: Restrict)
+  documentId   String?
+  document     ProviderDocument?            @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  action       ProviderDocumentReviewAction
+  reason       String?
+  adminStaffId String
+  adminEmail   String
+  createdAt    DateTime                     @default(now())
+
+  @@index([providerId, createdAt, id])
+  @@index([documentId])
 }
 
 model ProviderInterview {

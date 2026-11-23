@@ -33,7 +33,7 @@ JOIN public.fixly_admin_provider_profiles p ON p."id" = s."providerId";
 
 CREATE OR REPLACE VIEW public.fixly_admin_provider_documents WITH (security_barrier = true) AS
 SELECT d."id", d."providerId", d."documentType", d."status", d."format",
-       d."reviewedAt" AT TIME ZONE 'UTC' AS "reviewedAt", d."rejectionReason",
+       d."reviewedAt" AT TIME ZONE 'UTC' AS "reviewedAt", d."correctionReason",
        d."updatedAt" AT TIME ZONE 'UTC' AS "updatedAt"
 FROM public."ProviderDocument" d
 JOIN public.fixly_admin_provider_profiles p ON p."id" = d."providerId";
