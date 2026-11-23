@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 
 import cloudinary from "../config/cloudinary.js";
 import { prisma } from "../config/prisma.js";
+import { signProviderDocumentPreview } from "../utils/providerDocumentPreview.js";
 import { AppError } from "../utils/apperror.js";
 
 const DOCUMENT_TYPES = [
@@ -225,24 +226,7 @@ export async function getProviderVerificationStatus(providerId) {
   }
 
   const documents = provider.documents.map((document) => {
-    let previewUrl = null;
-
-    if (
-      document.publicId &&
-      document.resourceType &&
-      document.format
-    ) {
-      previewUrl = cloudinary.utils.private_download_url(
-        document.publicId,
-        document.format,
-        {
-          resource_type: document.resourceType,
-          type: "authenticated",
-          expires_at: Math.floor(Date.now() / 1000) + 300,
-          attachment: false,
-        }
-      );
-    }
+    const previewUrl = signProviderDocumentPreview(document);
 
     return {
       documentType: document.documentType,
