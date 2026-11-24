@@ -1,7 +1,9 @@
 import { positiveInteger } from "../utils/pagination.js";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
-import { eligibleCategoryIds, isRepairRequestId, providerRequestEligibility } from "./providerRequestEligibility.js";
+import {
+  bidLifecycleBlockReason, bidProviderBlockReason, eligibleCategoryIds, isRepairRequestId, providerRequestEligibility,
+} from "./providerRequestEligibility.js";
 
 // Discovery is visible before hiring: never select exact location or customer data.
 const providerRequestSelect = {
@@ -78,6 +80,12 @@ export async function getProviderRepairRequest({ userId, requestId, query = {} }
     });
     if (!request) throw new AppError("Repair request not found", 404);
     const { bids, _count, ...details } = request;
-    return { request: { ...details, myBid: bids[0] ?? null, hasAcceptedBid: _count.bids > 0 } };
+    const myBid = bids[0] ?? null;
+    const hasAcceptedBid = _count.bids > 0;
+    // The visibility query already excludes requests with a Job and elapsed deadlines.
+    const reason = !hasAcceptedBid && myBid ? "BID_SUBMITTED" :
+      bidLifecycleBlockReason({ ...details, assigned: hasAcceptedBid }) ??
+      await bidProviderBlockReason(tx, { providerId: userId, categoryId: details.categoryId });
+    return { request: { ...details, myBid, hasAcceptedBid, bidEligibility: { canSubmit: reason === null, reason } } };
   }, { isolationLevel: "RepeatableRead" });
 }

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
 import { assertPreBidMessagePrivacy } from "./preBidMessagePolicy.js";
-import { isRepairRequestId, lockEligibleBidProvider } from "./providerRequestEligibility.js";
+import { bidLifecycleBlockReason, isRepairRequestId, lockEligibleBidProvider } from "./providerRequestEligibility.js";
 
 const MAX_PROPOSAL_LENGTH = 1000;
 const MAX_ETA_MINUTES = 2147483647;
@@ -56,7 +56,7 @@ export async function submitProviderBid({ userId, requestId, input }) {
     if (!eligible) throw new AppError("You are not eligible to bid on this request.", 403);
 
     const unavailable = "This request is no longer open for bidding.";
-    if (request.status !== "OPEN" || request.biddingDeadline === null || request.job || request.bids.length) {
+    if (bidLifecycleBlockReason({ ...request, assigned: Boolean(request.job) || request.bids.length > 0 })) {
       throw new AppError(unavailable, 409);
     }
 

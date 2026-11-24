@@ -367,6 +367,7 @@ function detailsHarness(t, answer, entry = detailPath(requestId)) {
     { path: ROUTES.providerRequests },
     { path: ROUTES.providerMessages },
     { path: ROUTES.providerJobDetail },
+    { path: ROUTES.providerBidDetail },
     { path: '/provider/job' },
   ], { initialEntries: [entry] });
   const h = harness(answer, navigation);
@@ -655,7 +656,10 @@ test('changing request IDs aborts an in-flight Ask Customer action', async t => 
   assert.equal(h.navigation.state.location.pathname, detailPath(secondRequestId));
 });
 
-const bidDetail = fields => detail(requestId, { biddingDeadline: new Date(Date.now() + 60000).toISOString(), ...fields });
+const eligibleBid = { canSubmit: true, reason: null };
+const bidDetail = fields => detail(requestId, {
+  biddingDeadline: new Date(Date.now() + 60000).toISOString(), bidEligibility: eligibleBid, ...fields,
+});
 const bidRow = { id: secondRequestId, requestId, providerId: 'provider-one', status: 'PENDING' };
 const bidForm = h => elements(h.readTree(), 'form')[0];
 function openBidForm(h) {
@@ -714,8 +718,9 @@ test('submission uses the shared client once and displays the confirmed pending 
   h.render();
   assert.match(text(h.readTree()), /Your bid has been submitted successfully/);
   assert.match(text(h.readTree()), /Bid Submitted/);
-  assert.equal(links(h.readTree()).find(link => text(link) === 'View My Bid').props.to,
-    ROUTES.providerBidDetail.replace(':bidId', bidRow.id));
+  const viewMyBid = links(h.readTree()).find(link => text(link) === 'View My Bid');
+  await h.navigation.navigate(viewMyBid.props.to);
+  assert.equal(h.navigation.state.location.pathname, ROUTES.providerBidDetail.replace(':bidId', bidRow.id));
   assert.equal(button(h.readTree(), 'Submit Bid'), undefined);
 });
 
@@ -732,16 +737,19 @@ test('reopened details read persisted pending bids and block missing deadlines o
   }
 });
 
-test('the deadline blocks submission while the form remains open', async t => {
+test('the deadline closes the bid form and prevents a stale submit handler from submitting', async t => {
   const deadline = Date.now() + 60000;
   const h = detailsHarness(t, async () => bidDetail({ biddingDeadline: new Date(deadline).toISOString() }));
   await h.settle();
   openBidForm(h);
   fillBidForm(h);
+  const submit = bidForm(h).props.onSubmit;
   t.mock.method(Date, 'now', () => deadline);
   h.render();
-  assert.equal(button(h.readTree(), 'Submit Bid').props.disabled, true);
-  await sendBid(h);
+  assert.equal(button(h.readTree(), 'Submit Bid'), undefined);
+  assert.equal(bidForm(h), undefined);
+  assert.match(text(h.readTree()), /Bidding Closed/);
+  await submit({ preventDefault() {} });
   assert.equal(h.calls.length, 1);
 });
 
@@ -750,12 +758,12 @@ test('bid errors are safe and conflicts or uncertain submissions reconcile throu
   for (const [status, message, pattern, next] of [
     [400, privacy, /Contact details and off-platform/, 'unchanged'],
     [401, 'PRIVATE', /Your session could not be confirmed/, 'unchanged'],
-    [403, 'PRIVATE', /not currently eligible/, 'unchanged'],
+    [403, 'PRIVATE', /You cannot submit an offer for this job right now/, 'unchanged'],
     [404, 'PRIVATE', /no longer available/, 'unavailable'],
     [409, 'This request is no longer open for bidding.', /no longer available/, 'unavailable'],
-    [409, 'You already have an active bid for this request.', /already have an active bid/, 'pending'],
-    [409, 'PRIVATE', /could not accept your bid/, 'unchanged'],
-    [undefined, 'PRIVATE', /could not confirm whether your bid was submitted/, 'pending'],
+    [409, 'You already have an active bid for this request.', /Bid Submitted/, 'pending'],
+    [409, 'PRIVATE', /You cannot submit an offer for this job right now/, 'unchanged'],
+    [undefined, 'PRIVATE', /Bid Submitted/, 'pending'],
   ]) {
     let posted = false;
     const h = detailsHarness(t, async config => {
@@ -781,7 +789,7 @@ test('bid errors are safe and conflicts or uncertain submissions reconcile throu
       assert.equal(button(h.readTree(), 'Submit Bid'), undefined);
     }
     if (status === 401) assert.deepEqual(h.actions, [{ type: 'restoreSession' }]);
-    if (!status || status >= 404) assert.equal(h.calls.filter(call => call.method === 'get').length, 2);
+    if (!status || status >= 403) assert.equal(h.calls.filter(call => call.method === 'get').length, 2);
     h.unmount();
   }
 });
@@ -792,6 +800,7 @@ test('changing requests aborts an in-flight bid and ignores its late response', 
     ? new Promise(resolve => { finish = resolve; })
     : detail(config.url.split('/').at(-1), {
       biddingDeadline: new Date(Date.now() + 60000).toISOString(),
+      bidEligibility: eligibleBid,
     }));
   await h.settle();
   openBidForm(h);
@@ -806,6 +815,50 @@ test('changing requests aborts an in-flight bid and ignores its late response', 
   await h.settle();
   assert.doesNotMatch(text(h.readTree()), /submitted successfully|Bid Submitted/);
   assert.ok(button(h.readTree(), 'Submit Bid'));
+});
+
+test('the server reason controls the non-actionable bid status and leaves Ask Customer available', async t => {
+  for (const [reason, label] of [
+    ['PROFILE_VERIFICATION_PENDING', 'Verification Pending'],
+    ['SKILL_APPROVAL_PENDING', 'Skill Approval Pending'],
+    ['SKILL_NOT_AVAILABLE', 'Skill Not Available'],
+    ['BIDDING_CLOSED', 'Bidding Closed'],
+    ['JOB_ALREADY_ASSIGNED', 'Job Already Assigned'],
+    ['unrecognized', 'Unable to Submit Bid'],
+    [undefined, 'Unable to Submit Bid'],
+  ]) {
+    const h = detailsHarness(t, async () => bidDetail({
+      bidEligibility: reason ? { canSubmit: false, reason } : undefined,
+    }));
+    await h.settle();
+    assert.ok(elements(h.readTree(), 'h2').some(heading => text(heading) === label), label);
+    assert.equal(button(h.readTree(), 'Submit Bid'), undefined);
+    assert.equal(bidForm(h), undefined);
+    assert.ok(button(h.readTree(), 'Ask Customer'));
+    h.unmount();
+  }
+});
+
+test('a submission-time 403 refreshes details and replaces the form with the current verification status', async t => {
+  let revoked = false;
+  const h = detailsHarness(t, async config => {
+    if (config.method === 'post') {
+      revoked = true;
+      throw httpError(403);
+    }
+    return bidDetail(revoked ? { bidEligibility: { canSubmit: false, reason: 'SKILL_APPROVAL_PENDING' } } : {});
+  });
+  await h.settle();
+  openBidForm(h);
+  fillBidForm(h);
+  await sendBid(h);
+  h.render();
+  await h.settle();
+  assert.deepEqual(h.calls.map(call => call.method), ['get', 'post', 'get']);
+  assert.match(text(h.readTree()), /Skill Approval Pending.*Your matching skill is awaiting approval/);
+  assert.doesNotMatch(text(h.readTree()), /private server detail|You cannot submit an offer for this job right now/);
+  assert.equal(button(h.readTree(), 'Submit Bid'), undefined);
+  assert.equal(bidForm(h), undefined);
 });
 
 function myBidsHarness(t, answer, entry = ROUTES.providerBids) {

@@ -15,6 +15,7 @@ export async function listProviderRepairRequestsController(req, res) {
 }
 
 export async function getProviderRepairRequestController(req, res) {
+  res.set("Cache-Control", "private, no-store");
   try {
     return res.status(200).json(await getProviderRepairRequest({
       userId: req.user.id, requestId: req.params.requestId, query: req.query,

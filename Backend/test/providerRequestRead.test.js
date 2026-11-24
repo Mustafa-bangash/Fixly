@@ -3,15 +3,18 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import jwt from 'jsonwebtoken';
+import { PGlite } from '@electric-sql/pglite';
 import { prisma } from '../src/config/prisma.js';
+import { Prisma } from '../src/generated/prisma/client.ts';
 import routes from '../src/routes/providerRequestRoutes.js';
+import { lockEligibleBidProvider } from '../src/services/providerRequestEligibility.js';
 import { listProviderRepairRequests, getProviderRepairRequest } from '../src/services/providerRequestService.js';
 import { AUTH_COOKIE_NAME } from '../src/utils/cookieOptions.js';
 
 const saved = { user: prisma.user.findUnique, skills: prisma.providerSkill.findMany,
   count: prisma.repairRequest.count, many: prisma.repairRequest.findMany, one: prisma.repairRequest.findFirst,
-  tx: prisma.$transaction, secret: process.env.JWT_SECRET };
-let server, base, rows, skills, calls;
+  tx: prisma.$transaction, raw: prisma.$queryRaw, secret: process.env.JWT_SECRET };
+let server, base, rows, skills, calls, verificationDb, profileVerified, accountVerified;
 const skill = (categoryId, verificationStatus = 'PENDING', providerId = 'provider') => ({ categoryId, verificationStatus, providerId });
 const fixture = (id, categoryId = 'plumbing', extra = {}) => ({
   id, categoryId, description: 'Repair request', status: 'OPEN', job: null,
@@ -53,6 +56,25 @@ function matches(row, where) {
 }
 before(async () => {
   process.env.JWT_SECRET = 'isolated-provider-feed-secret';
+  verificationDb = new PGlite();
+  await verificationDb.exec(`
+    CREATE TABLE "User" (id text PRIMARY KEY, role text, "isVerified" boolean);
+    CREATE TABLE "ProviderProfile" ("userId" text PRIMARY KEY, "isVerified" boolean);
+    CREATE TABLE "ProviderSkill" ("providerId" text, "categoryId" text, "verificationStatus" text);
+  `);
+  prisma.$queryRaw = async (strings, ...values) => {
+    const sql = Prisma.sql(strings, ...values);
+    return verificationDb.transaction(async tx => {
+      await tx.query('INSERT INTO "User" VALUES ($1, $2, $3)', ['provider', 'PROVIDER', accountVerified]);
+      await tx.query('INSERT INTO "ProviderProfile" VALUES ($1, $2)', ['provider', profileVerified]);
+      for (const { providerId, categoryId, verificationStatus } of skills) {
+        await tx.query('INSERT INTO "ProviderSkill" VALUES ($1, $2, $3)', [providerId, categoryId, verificationStatus]);
+      }
+      const result = await tx.query(sql.text, sql.values);
+      await tx.rollback();
+      return result.rows;
+    });
+  };
   prisma.user.findUnique = async ({ where }) => where.id === 'deleted' ? null : ({
     id: where.id, role: ['customer', 'admin'].includes(where.id) ? where.id.toUpperCase() : 'PROVIDER',
     isVerified: where.id !== 'unverified', tokenVersion: 0,
@@ -95,9 +117,17 @@ after(async () => {
   prisma.repairRequest.count = saved.count; prisma.repairRequest.findMany = saved.many;
   prisma.repairRequest.findFirst = saved.one;
   prisma.$transaction = saved.tx;
+  prisma.$queryRaw = saved.raw;
+  await verificationDb?.close();
   if (saved.secret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = saved.secret;
 });
-beforeEach(() => { rows = []; skills = []; calls = { skills: 0, count: 0, many: 0, one: 0 }; });
+beforeEach(() => {
+  rows = [];
+  skills = [];
+  profileVerified = true;
+  accountVerified = true;
+  calls = { skills: 0, count: 0, many: 0, one: 0 };
+});
 async function get(query = '', user = 'provider', options = {}) {
   const token = jwt.sign({ id: user, role: ['customer', 'admin'].includes(user) ? user.toUpperCase() : 'PROVIDER',
     tokenVersion: options.stale ? 1 : 0 }, process.env.JWT_SECRET, options.expired ? { expiresIn: -1 } : {});
@@ -212,12 +242,45 @@ test('details accept pending and approved categories, multiple skills and cookie
     const result = await get(`/${requestId}`, 'provider', { cookie: true });
     assert.equal(result.status, 200); assert.equal(result.body.request.id, requestId);
     assert.equal(result.body.request.status, 'OPEN'); assert.deepEqual(result.body.request.media, []);
-    const { media, myBid, hasAcceptedBid, ...detail } = result.body.request;
+    const { media, myBid, hasAcceptedBid, bidEligibility, ...detail } = result.body.request;
     assert.deepEqual(detail, (await get()).body.requests[0]);
     assert.deepEqual(media, []);
     assert.equal(myBid, null);
     assert.equal(hasAcceptedBid, false);
+    assert.deepEqual(bidEligibility, { canSubmit: false, reason: 'BIDDING_CLOSED' });
   }
+});
+test('visible details and the locking submission check share the strict and relaxed policy', async t => {
+  const original = process.env.PROVIDER_BID_VERIFICATION_REQUIRED;
+  t.after(() => {
+    if (original === undefined) delete process.env.PROVIDER_BID_VERIFICATION_REQUIRED;
+    else process.env.PROVIDER_BID_VERIFICATION_REQUIRED = original;
+  });
+  rows = [fixture(requestId, 'plumbing', { biddingDeadline: new Date(Date.now() + 60000) })];
+  const provider = { providerId: 'provider', categoryId: 'plumbing' };
+  for (const [mode, verified, status, reason] of [
+    ['true', true, 'APPROVED', null],
+    ['true', false, 'APPROVED', 'PROFILE_VERIFICATION_PENDING'],
+    ['true', true, 'PENDING', 'SKILL_APPROVAL_PENDING'],
+    ['false', false, 'PENDING', null],
+  ]) {
+    process.env.PROVIDER_BID_VERIFICATION_REQUIRED = mode;
+    profileVerified = verified;
+    skills = [skill('plumbing', status)];
+    const detail = await get(`/${requestId}`);
+    assert.equal(detail.status, 200);
+    assert.deepEqual(detail.body.request.bidEligibility, { canSubmit: reason === null, reason });
+    assert.equal(await lockEligibleBidProvider(prisma, provider), reason === null);
+  }
+  for (const registered of [[], [skill('plumbing', 'REJECTED')], [skill('plumbing', 'APPROVED', 'other')]]) {
+    skills = registered;
+    assert.deepEqual(await get(`/${requestId}`), notFound);
+    assert.equal(await lockEligibleBidProvider(prisma, provider), false);
+  }
+  skills = [skill('plumbing', 'APPROVED')];
+  accountVerified = false;
+  assert.equal(await lockEligibleBidProvider(prisma, provider), false);
+  assert.equal((await get(`/${requestId}`, 'unverified')).status, 401);
 });
 test('manual IDs cannot access unregistered, rejected or another providers categories', async () => {
   rows = [fixture(requestId)];
@@ -296,7 +359,7 @@ test('details select only safe fields and only available associated photos/video
   const row = result.body.request;
   assert.deepEqual(Object.keys(result.body), ['request']);
   assert.deepEqual(Object.keys(row).sort(), ['id', 'categoryId', 'description', 'isComplexJob', 'isEmergency',
-    'emergencyType', 'status', 'serviceArea', 'createdAt', 'submittedAt', 'biddingDurationMinutes', 'biddingDeadline', 'category', 'media', 'myBid', 'hasAcceptedBid'].sort());
+    'emergencyType', 'status', 'serviceArea', 'createdAt', 'submittedAt', 'biddingDurationMinutes', 'biddingDeadline', 'category', 'media', 'myBid', 'hasAcceptedBid', 'bidEligibility'].sort());
   assert.equal(row.myBid, null);
   assert.equal(row.hasAcceptedBid, false);
   assert.deepEqual(row.media.map(item => item.id), ['old', 'a', 'after', 'b']);
@@ -308,7 +371,7 @@ test('details select only safe fields and only available associated photos/video
 
 test('details disclose only the session provider pending bid and an acceptance flag', async () => {
   skills = [skill('plumbing')];
-  rows = [fixture(requestId, 'plumbing', { bids: [
+  rows = [fixture(requestId, 'plumbing', { biddingDeadline: new Date(Date.now() + 60000), bids: [
     { id: 'foreign-pending', providerId: 'other', status: 'PENDING', note: 'PRIVATE' },
     { id: 'own-historical', providerId: 'provider', status: 'REJECTED' },
     { id: 'foreign-accepted', providerId: 'other', status: 'ACCEPTED' },
@@ -317,10 +380,13 @@ test('details disclose only the session provider pending bid and an acceptance f
   assert.equal(first.status, 200);
   assert.equal(first.body.request.myBid, null);
   assert.equal(first.body.request.hasAcceptedBid, true);
+  assert.deepEqual(first.body.request.bidEligibility, { canSubmit: false, reason: 'JOB_ALREADY_ASSIGNED' });
   assert.doesNotMatch(JSON.stringify(first.body), /foreign-|own-historical|PRIVATE/);
   rows[0].bids.push({ id: 'own-pending', providerId: 'provider', status: 'PENDING', price: '2500' });
   const second = await get(`/${requestId}`);
   assert.deepEqual(second.body.request.myBid, { id: 'own-pending', status: 'PENDING' });
+  rows[0].bids = rows[0].bids.filter(bid => bid.status !== 'ACCEPTED');
+  assert.deepEqual((await get(`/${requestId}`)).body.request.bidEligibility, { canSubmit: false, reason: 'BID_SUBMITTED' });
   assert.equal((await get(`/${requestId}?providerId=other`)).status, 400);
 });
 test('details handle missing service identity and database failures safely', async () => {

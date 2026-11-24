@@ -17,9 +17,27 @@ const bidValidationMessages = new Set([
   'Contact details and off-platform arrangements cannot be shared before booking. Keep the conversation on Fixly.',
 ]);
 
-function canSubmitBid(request, now = Date.now()) {
-  return request?.status === 'OPEN' && request.hasAcceptedBid === false && request.myBid === null &&
-    Date.parse(request.biddingDeadline) > now;
+const bidStatuses = {
+  PROFILE_VERIFICATION_PENDING: ['◷', 'Verification Pending', 'Your provider profile is awaiting verification.'],
+  SKILL_APPROVAL_PENDING: ['◷', 'Skill Approval Pending', 'Your matching skill is awaiting approval.'],
+  SKILL_NOT_AVAILABLE: ['ⓘ', 'Skill Not Available', 'You do not have an eligible skill for this job.'],
+  BID_SUBMITTED: ['✓', 'Bid Submitted', 'You already sent an offer for this job.'],
+  BIDDING_CLOSED: ['◷', 'Bidding Closed', 'This job is no longer accepting offers.'],
+  JOB_ALREADY_ASSIGNED: ['ⓘ', 'Job Already Assigned', 'The customer has already selected an offer.'],
+  UNAVAILABLE: ['ⓘ', 'Unable to Submit Bid', 'You cannot submit an offer for this job right now.'],
+};
+
+function bidBlockReason(request) {
+  if (request.bidEligibility?.reason === 'JOB_ALREADY_ASSIGNED' || request.hasAcceptedBid) return 'JOB_ALREADY_ASSIGNED';
+  if (request.myBid?.status === 'PENDING') return 'BID_SUBMITTED';
+  if (request.status !== 'OPEN' || request.biddingDeadline == null ||
+      Date.parse(request.biddingDeadline) <= Date.now()) return 'BIDDING_CLOSED';
+
+  const eligibility = request.bidEligibility;
+  if (eligibility?.canSubmit === true && eligibility.reason === null &&
+      Number.isFinite(Date.parse(request.biddingDeadline))) return null;
+  return typeof eligibility?.reason === 'string' && Object.hasOwn(bidStatuses, eligibility.reason)
+    ? eligibility.reason : 'UNAVAILABLE';
 }
 
 function mediaUrl(value) {
@@ -137,7 +155,7 @@ function RequestDetails({ id, providerId }) {
   const [bidSuccess, setBidSuccess] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [blockedAttempt, setBlockedAttempt] = useState(null);
-  const [deadlinePassed, setDeadlinePassed] = useState(false);
+  const [expiredDeadline, setExpiredDeadline] = useState(null);
   const refresh = () => setAttempt(value => value + 1);
   const deadline = result?.request?.biddingDeadline ?? null;
 
@@ -158,8 +176,8 @@ function RequestDetails({ id, providerId }) {
     let timer;
     function checkDeadline() {
       const remaining = cutoff - Date.now();
-      setDeadlinePassed(remaining <= 0);
-      if (remaining > 0) timer = setTimeout(checkDeadline, Math.min(remaining, 2147483647));
+      if (remaining <= 0) setExpiredDeadline(deadline);
+      else timer = setTimeout(checkDeadline, Math.min(remaining, 2147483647));
     }
     checkDeadline();
     return () => clearTimeout(timer);
@@ -175,7 +193,7 @@ function RequestDetails({ id, providerId }) {
 
   async function submitBid(event) {
     event.preventDefault();
-    if (submission.current || blockedAttempt === attempt || result?.attempt !== attempt || !canSubmitBid(result.request)) return;
+    if (submission.current || blockedAttempt === attempt || result?.attempt !== attempt || bidBlockReason(result.request)) return;
     const note = proposal.trim();
     const validation = {};
     if (!/^(?:0|[1-9]\d{0,34})(?:\.\d{1,2})?$/.test(price) || !/[1-9]/.test(price) || /\s/.test(price)) {
@@ -207,18 +225,13 @@ function RequestDetails({ id, providerId }) {
         setBidError('Your session could not be confirmed. Please sign in again.');
         setFormOpen(false);
         dispatch(restoreSession());
-      } else if (status === 403) {
-        setBlockedAttempt(attempt);
-        setBidError('You are not currently eligible to submit a bid for this request.');
+      } else if (status === 403 || status === 409) {
+        setBidError(bidStatuses.UNAVAILABLE[2]);
         setFormOpen(false);
+        refresh();
       } else {
         if (status === 404) setBidError(unavailable);
-        else if (status === 409) {
-          const message = data?.message;
-          setBidError(message === 'You already have an active bid for this request.' ||
-            message === 'This request is no longer open for bidding.'
-            ? message : 'This request could not accept your bid. Check the refreshed request details.');
-        } else {
+        else {
           setBidError('We could not confirm whether your bid was submitted. Check the refreshed bid status before trying again.');
         }
         refresh();
@@ -267,7 +280,9 @@ function RequestDetails({ id, providerId }) {
   }
 
   const { request } = result;
-  const canBid = blockedAttempt !== attempt && !deadlinePassed && canSubmitBid(request);
+  const reason = bidBlockReason(request) ?? (expiredDeadline === deadline ? 'BIDDING_CLOSED' : null);
+  const canBid = blockedAttempt !== attempt && reason === null;
+  const status = reason && bidStatuses[reason];
   const hasBid = request.myBid?.status === 'PENDING';
   return (
     <>
@@ -279,19 +294,28 @@ function RequestDetails({ id, providerId }) {
           className={`${action} sm:ml-auto`}>
           {openingConversation ? 'Opening conversation…' : 'Ask Customer'}
         </button>
-        {hasBid && <span role="status" className="rounded-full bg-brand-light px-3 py-1 text-sm font-semibold text-brand">Bid Submitted</span>}
-        {hasBid && isProviderRequestId(request.myBid.id) && (
-          <Link to={generatePath(ROUTES.providerBidDetail, { bidId: request.myBid.id })} className="text-sm font-semibold text-brand hover:underline">View My Bid</Link>
-        )}
         {canBid && !formOpen && <button type="button" className={action} onClick={() => { setBidError(''); setFormOpen(true); }}>Submit Bid</button>}
       </header>
+      {status && (
+        <section className={`${panel} flex items-start gap-3`} aria-label="Bid status">
+          <span aria-hidden="true" className="text-xl text-brand">{status[0]}</span>
+          <div>
+            <div role="status">
+              <h2 className="text-lg font-bold text-navy">{status[1]}</h2>
+              <p className="mt-1 text-base text-ink">{status[2]}</p>
+            </div>
+            {hasBid && isProviderRequestId(request.myBid.id) && (
+              <Link to={generatePath(ROUTES.providerBidDetail, { bidId: request.myBid.id })} className="mt-2 inline-block font-semibold text-brand underline">View My Bid</Link>
+            )}
+          </div>
+        </section>
+      )}
       {conversationError && <p role="alert" className="text-sm text-danger">{conversationError}</p>}
       {bidSuccess && <p role="status" className="text-sm text-brand">Your bid has been submitted successfully.</p>}
-      {bidError && <p role="alert" className="text-sm text-danger">{bidError}</p>}
-      {formOpen && !hasBid && (
+      {bidError && (canBid || blockedAttempt === attempt) && <p role="alert" className="text-sm text-danger">{bidError}</p>}
+      {formOpen && canBid && (
         <form className={`${panel} space-y-4`} aria-labelledby="bid-form-title" onSubmit={submitBid} noValidate>
           <h2 id="bid-form-title" className="text-lg font-bold text-navy">Submit a bid</h2>
-          {!canBid && <p role="status" className="text-sm text-muted">This request is no longer open for bidding.</p>}
           <div>
             <label htmlFor="bid-price" className="text-sm font-semibold text-navy">Your Bid Amount (PKR)</label>
             <input id="bid-price" type="text" inputMode="decimal" required className={field} value={price}
@@ -310,7 +334,7 @@ function RequestDetails({ id, providerId }) {
           </div>
           <div className="flex flex-wrap gap-3">
             <button type="button" disabled={submitting} onClick={closeForm} className="rounded-xl border border-line px-5 py-2.5 text-sm font-semibold text-navy disabled:opacity-50">Cancel</button>
-            <button type="submit" className={action} disabled={!canBid || submitting}>{submitting ? 'Submitting bid…' : 'Submit Bid'}</button>
+            <button type="submit" className={action} disabled={submitting}>{submitting ? 'Submitting bid…' : 'Submit Bid'}</button>
           </div>
         </form>
       )}

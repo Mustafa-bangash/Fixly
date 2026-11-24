@@ -1,3 +1,5 @@
+import { Prisma } from "../generated/prisma/client.ts";
+
 export function isRepairRequestId(id) {
   return typeof id === "string" &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
@@ -21,20 +23,34 @@ export function providerRequestEligibility(categoryIds, cutoff = new Date()) {
   };
 }
 
-export async function lockEligibleBidProvider(tx, { providerId, categoryId }) {
+export async function bidProviderBlockReason(tx, { providerId, categoryId, lock = false }) {
   const relaxedVerification = process.env.PROVIDER_BID_VERIFICATION_REQUIRED === "false";
-  // Hold shared locks on eligibility records through commit so revocation
-  // either takes effect before this check or waits until the bid is recorded.
-  const [eligible] = await tx.$queryRaw`
-    SELECT profile."userId" FROM "User" AS account
+  // On submission, hold shared locks through commit so revocation either
+  // takes effect before this check or waits until the bid is recorded.
+  const [provider] = await tx.$queryRaw`
+    SELECT CASE
+      WHEN skill."verificationStatus" NOT IN ('APPROVED', 'PENDING') THEN 'SKILL_NOT_AVAILABLE'
+      WHEN NOT profile."isVerified" AND NOT ${relaxedVerification} THEN 'PROFILE_VERIFICATION_PENDING'
+      WHEN skill."verificationStatus" = 'PENDING' AND NOT ${relaxedVerification} THEN 'SKILL_APPROVAL_PENDING'
+      ELSE NULL
+    END AS reason
+    FROM "User" AS account
     JOIN "ProviderProfile" AS profile ON profile."userId" = account.id
     JOIN "ProviderSkill" AS skill ON skill."providerId" = profile."userId"
     WHERE account.id = ${providerId} AND account.role = 'PROVIDER' AND account."isVerified"
       AND skill."categoryId" = ${categoryId}
-      AND (profile."isVerified" OR ${relaxedVerification})
-      AND (skill."verificationStatus" = 'APPROVED'
-        OR (${relaxedVerification} AND skill."verificationStatus" = 'PENDING'))
-    FOR SHARE OF account, profile, skill
+    ${lock ? Prisma.sql`FOR SHARE OF account, profile, skill` : Prisma.empty}
   `;
-  return Boolean(eligible);
+  return provider ? provider.reason : "UNAVAILABLE";
 }
+
+export async function lockEligibleBidProvider(tx, provider) {
+  return (await bidProviderBlockReason(tx, { ...provider, lock: true })) === null;
+}
+
+export function bidLifecycleBlockReason({ status, biddingDeadline, assigned }) {
+  if (assigned) return "JOB_ALREADY_ASSIGNED";
+  if (status !== "OPEN" || biddingDeadline === null) return "BIDDING_CLOSED";
+  return null;
+}
+
