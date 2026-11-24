@@ -1020,5 +1020,7 @@ test('My Bids and bid details display only the server-projected selection outcom
     await h.settle();
     assert.match(text(h.readTree()), pattern);
     assert.doesNotMatch(text(h.readTree()), absent);
+    const bookingLink = links(h.readTree()).find(link => text(link) === 'Go to My Bookings');
+    assert.equal(bookingLink?.props.to, id === secondRequestId ? ROUTES.providerBookings : undefined);
   }
 });

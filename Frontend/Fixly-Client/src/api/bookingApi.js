@@ -1,0 +1,49 @@
+import api from './axiosInstance.js';
+import { isProviderRequestId } from './providerRequestApi.js';
+
+export const bookingStatuses = {
+  CONFIRMED: 'Confirmed',
+  IN_PROGRESS: 'In progress',
+  COMPLETED: 'Completed',
+  DISPUTED: 'Disputed',
+};
+
+function bookingEndpoint(role) {
+  if (role !== 'customer' && role !== 'provider') throw new Error('Invalid booking role');
+  return `/${role}/bookings`;
+}
+
+function validSummary(booking) {
+  return isProviderRequestId(booking?.id) &&
+    Object.hasOwn(bookingStatuses, booking.status) &&
+    typeof booking.agreedPrice === 'string' && /^\d+(\.\d+)?$/.test(booking.agreedPrice) &&
+    Number.isFinite(Date.parse(booking.confirmedAt)) &&
+    typeof booking.request?.category?.name === 'string';
+}
+
+export async function listBookings(role, { page, status, signal }) {
+  const { data } = await api.get(bookingEndpoint(role), {
+    params: { page, ...(status && { status }) }, signal,
+  });
+  const { bookings, pagination } = data ?? {};
+  if (!Array.isArray(bookings) || !bookings.every(validSummary) || pagination?.page !== page ||
+      pagination.limit !== 20 || !Number.isSafeInteger(pagination.total) || pagination.total < 0 ||
+      pagination.totalPages !== Math.ceil(pagination.total / pagination.limit) ||
+      bookings.length !== Math.min(pagination.limit, Math.max(0, pagination.total - (page - 1) * pagination.limit))) {
+    throw new Error('Invalid booking list response');
+  }
+  return data;
+}
+
+export async function getBooking(role, bookingId, signal) {
+  if (!isProviderRequestId(bookingId)) throw new Error('Invalid booking ID');
+  const { data } = await api.get(`${bookingEndpoint(role)}/${encodeURIComponent(bookingId)}`, { signal });
+  const booking = data?.booking;
+  const counterpart = role === 'customer' ? booking?.provider : booking?.customer;
+  if (!validSummary(booking) || booking.id !== bookingId || typeof counterpart?.fullName !== 'string' ||
+      typeof booking.request.description !== 'string' || !Number.isFinite(Date.parse(booking.acceptedBid?.createdAt)) ||
+      (booking.acceptedBid.note != null && typeof booking.acceptedBid.note !== 'string')) {
+    throw new Error('Invalid booking detail response');
+  }
+  return booking;
+}

@@ -16,7 +16,7 @@ const reduxUrl = dataUrl('export const useSelector=fn=>fn({auth:{user:globalThis
 const authUrl = dataUrl("export const selectCurrentUser=s=>s.auth.user;export const restoreSession=()=>({type:'restoreSession'});");
 const source = await read('../src/pages/customer/CustomerRequestsPage.jsx');
 let pageCode = source;
-for (const [specifier, target] of Object.entries({ react: hooksUrl, 'react-redux': reduxUrl, 'react-router-dom': dataUrl("export const Link='a';export const useLocation=()=>globalThis.requestsUI.location;export const useNavigate=()=>globalThis.requestsUI.navigate;"), '../../store/authSlice.js': authUrl, '../../api/repairRequestApi.js': requestApiUrl, '../../utils/customerRequests.js': utilsUrl, '../../utils/routes.js': import.meta.resolve('../src/utils/routes.js') })) pageCode = pageCode.replace(`'${specifier}'`, JSON.stringify(target));
+for (const [specifier, target] of Object.entries({ react: hooksUrl, 'react-redux': reduxUrl, 'react-router-dom': dataUrl("export const Link='a';export const useLocation=()=>globalThis.requestsUI.location;export const useNavigate=()=>globalThis.requestsUI.navigate;export { generatePath } from " + JSON.stringify(import.meta.resolve('react-router-dom')) + ";"), '../../store/authSlice.js': authUrl, '../../api/repairRequestApi.js': requestApiUrl, '../../utils/customerRequests.js': utilsUrl, '../../utils/routes.js': import.meta.resolve('../src/utils/routes.js') })) pageCode = pageCode.replace(`'${specifier}'`, JSON.stringify(target));
 const transformed = await transformWithOxc(pageCode, 'CustomerRequestsPage.jsx', { jsx: { runtime: 'automatic' } });
 const { default: Page } = await import(dataUrl(transformed.code.replace(/from (["'])react\/jsx-runtime\1/g, `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)));
 const rawText = node => typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(rawText).join(' ') : node?.props ? rawText(node.props.children) : '';
@@ -150,7 +150,7 @@ test('prototype workflows unrelated to cancellation cannot report success', () =
   for (const view of ['job_tracking', 'payment', 'rating', 'thank_you']) assert.equal(source.includes(`setCurrentView('${view}')`), false);
   for (const fake of ['INITIAL_PROVIDERS', 'FX-2188', '0300-1234567', 'Usman Tariq', 'Your complaint has been submitted']) assert.equal(source.includes(fake), false);
 });
-test('existing class names, responsive layout and prototype sections are preserved', () => {
+test('request and offer layouts remain while simulated booking views are removed', () => {
   const classes = [
     'mx-auto max-w-[960px] space-y-6',
     'flex flex-col sm:flex-row sm:items-center justify-between gap-4',
@@ -160,7 +160,8 @@ test('existing class names, responsive layout and prototype sections are preserv
     'rounded-xl border border-line bg-white p-5 shadow-2xs space-y-4',
   ];
   for (const className of classes) assert.ok(source.includes(`className="${className}"`), className);
-  for (const section of ['VIEW 1:', 'VIEW 2:', 'VIEW 3:', 'VIEW 4:', 'VIEW 5:', 'VIEW 6:', 'VIEW 7:', 'MODAL 1:', 'MODAL 2:', 'MODAL 3:']) assert.ok(source.includes(section), section);
+  for (const section of ['VIEW 1:', 'VIEW 2:', 'VIEW 3:', 'MODAL 3:']) assert.ok(source.includes(section), section);
+  assert.doesNotMatch(source, /Live Job Tracking|Your rating and payment confirmation have been recorded|jobStage/);
 });
 test('account changes immediately hide old records and ignore late responses', async () => {
   let resolve;
@@ -695,6 +696,7 @@ for (const httpStatus of [201, 200]) test(`selection ${httpStatus} is deduplicat
   await first;
   h.render();
   assert.match(text(h.tree), /Your Provider Is Confirmed!.*Job Confirmed.*Actual Carpenter/);
+  assert.equal(all(h.tree, node => node.type === 'a' && text(node) === 'View Booking')[0]?.props.to, '/bookings/existing-job');
   await h.settle();
   assert.match(text(h.tree), /Your Provider Is Confirmed!.*Job Confirmed.*Actual Carpenter/);
   assert.match(text(h.tree), /Not selected/);

@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { createBookingRouter } from "./bookingRoutes.js";
 import { requireAuth, requireRole } from "../middleware/authMiddleware.js";
 import {
   listProviderRepairRequestsController,
@@ -9,6 +10,8 @@ import {
 } from "../controllers/providerRequestController.js";
 
 const router = Router();
+
+router.use("/bookings", createBookingRouter("PROVIDER"));
 
 router.get("/requests", requireAuth, requireRole("PROVIDER"), listProviderRepairRequestsController);
 router.get("/requests/:requestId", requireAuth, requireRole("PROVIDER"), getProviderRepairRequestController);

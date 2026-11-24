@@ -70,7 +70,7 @@ export default function Header() {
         {isAuthenticated ? (
           <div className="hidden phone:flex items-center gap-2">
             
-            <nav className="flex items-center gap-1 mr-2">
+            <nav className="mr-2 flex min-w-0 flex-wrap items-center gap-1">
               {isProvider ? (
                 /* PROVIDER NAVIGATION (Matches Prototype phdr()) */
                 <>
@@ -103,6 +103,16 @@ export default function Header() {
                     }`}
                   >
                     My Bids
+                  </Link>
+                  <Link
+                    to={ROUTES.providerBookings}
+                    className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                      isActive(ROUTES.providerBookings) || location.pathname.startsWith(`${ROUTES.providerBookings}/`)
+                        ? 'bg-page text-navy font-bold'
+                        : 'text-muted hover:text-navy hover:bg-navy-light/60'
+                    }`}
+                  >
+                    My Bookings
                   </Link>
                   <Link
                     to={ROUTES.providerEarnings}
@@ -157,6 +167,16 @@ export default function Header() {
                     }`}
                   >
                     My Requests
+                  </Link>
+                  <Link
+                    to={ROUTES.customerBookings}
+                    className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                      isActive(ROUTES.customerBookings) || location.pathname.startsWith(`${ROUTES.customerBookings}/`)
+                        ? 'bg-page text-navy font-bold'
+                        : 'text-muted hover:text-navy hover:bg-navy-light/60'
+                    }`}
+                  >
+                    My Bookings
                   </Link>
                   <Link
                     to={ROUTES.messages}
@@ -333,6 +353,13 @@ export default function Header() {
                   My Bids
                 </Link>
                 <Link
+                  to={ROUTES.providerBookings}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light"
+                >
+                  My Bookings
+                </Link>
+                <Link
                   to={ROUTES.providerEarnings}
                   onClick={() => setMobileMenuOpen(false)}
                   className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light"
@@ -377,6 +404,13 @@ export default function Header() {
                   className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light"
                 >
                   My Requests
+                </Link>
+                <Link
+                  to={ROUTES.customerBookings}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light"
+                >
+                  My Bookings
                 </Link>
                 <Link
                   to={ROUTES.messages}

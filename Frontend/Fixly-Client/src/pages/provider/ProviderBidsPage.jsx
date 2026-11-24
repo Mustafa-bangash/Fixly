@@ -38,6 +38,9 @@ function BidDetails({ bid }) {
         <h3 className="text-sm font-semibold text-navy">Your Proposal</h3>
         <p className="mt-1 whitespace-pre-wrap wrap-break-word text-sm">{bid.note || 'No proposal recorded.'}</p>
       </section>
+      {bid.status === 'ACCEPTED' && bid.statusLabel === 'Job Won' && (
+        <Link className={link} to={ROUTES.providerBookings}>Go to My Bookings</Link>
+      )}
       {bid.canViewRequest && (
         <Link className={link} to={generatePath(ROUTES.providerJobDetail, { id: bid.requestId })}>View Job Details</Link>
       )}

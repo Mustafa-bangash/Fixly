@@ -8,6 +8,7 @@ import profileRoutes from "./routes/profileRoutes.js";
 import conversationRoutes from "./routes/conversationRoutes.js";
 import technicianRoutes from "./routes/technicianRoutes.js";
 import repairRequestRoutes from "./routes/repairRequestRoutes.js";
+import { createBookingRouter } from "./routes/bookingRoutes.js";
 import providerRequestRoutes from "./routes/providerRequestRoutes.js";
 
 export function createApp({ clientOrigin = process.env.CLIENT_URL, admin } = {}) {
@@ -28,6 +29,7 @@ export function createApp({ clientOrigin = process.env.CLIENT_URL, admin } = {})
   app.use("/api/technician", technicianRoutes);
   app.use("/api/conversations", conversationRoutes);
   app.use("/api/repair-requests", repairRequestRoutes);
+  app.use("/api/customer/bookings", createBookingRouter("CUSTOMER"));
   app.use("/api/provider", providerRequestRoutes);
   return app;
 }

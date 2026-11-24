@@ -22,6 +22,7 @@ import ForgotPasswordPage from './pages/auth/ForgotPasswordPage.jsx';
 import ResetPasswordPage from './pages/auth/ResetPasswordPage.jsx';
 
 // Customer Portal Pages
+import BookingsPage from './pages/bookings/BookingsPage.jsx';
 import CustomerDashboardPage from './pages/customer/CustomerDashboardPage.jsx';
 import CustomerRequestsPage from './pages/customer/CustomerRequestsPage.jsx';
 import MessagesPage from './pages/customer/CustomerMessagesPage.jsx';
@@ -92,6 +93,8 @@ const router = createBrowserRouter([
         element: <CustomerOnlyRoute />,
         children: [
           { path: ROUTES.dashboard, element: <CustomerDashboardPage /> },
+          { path: ROUTES.customerBookings, element: <BookingsPage role="customer" /> },
+          { path: ROUTES.customerBookingDetail, element: <BookingsPage role="customer" /> },
           { path: ROUTES.requests, element: <CustomerRequestsPage /> },
           { path: ROUTES.messages, element: <MessagesPage /> },
           { path: ROUTES.history, element: <CustomerHistoryPage /> },
@@ -111,6 +114,8 @@ const router = createBrowserRouter([
           { path: ROUTES.providerDashboard, element: <ProviderDashboardPage /> },
           { path: ROUTES.providerRequests, element: <ProviderRequestsPage /> },
           { path: ROUTES.providerJobDetail, element: <ProviderJobDetailPage /> },
+          { path: ROUTES.providerBookings, element: <BookingsPage role="provider" /> },
+          { path: ROUTES.providerBookingDetail, element: <BookingsPage role="provider" /> },
           { path: ROUTES.providerBids, element: <ProviderBidsPage /> },
           { path: ROUTES.providerBidDetail, element: <ProviderBidsPage /> },
           { path: ROUTES.providerMessages, element: <MessagesPage role="PROVIDER" /> },
