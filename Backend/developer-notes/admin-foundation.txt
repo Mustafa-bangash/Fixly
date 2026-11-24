@@ -1,0 +1,121 @@
+FIXLY - ADMIN APPLICATION FOUNDATION
+Historical note. See admin-authentication-implementation.txt for the current
+shared Express architecture and /api/admin contract (2026-11-21).
+Implemented 2026-11-20 on feature/admin-customer-management.
+Related decision record: admin-architecture-audit.txt.
+
+1. STATUS AND PURPOSE
+The separate Admin backend and frontend have independent dependencies, lockfiles,
+configuration and startup. The shell displays the Admin API connection status and
+offers a retry after a failure. Health reports process availability only.
+Authentication, authorization, customer workflows and database access are pending
+separate approval.
+
+2. ARCHITECTURE AND SOURCE MAP
+Admin browser -> Fetch GET /health -> independent Express app.
+During development the browser reaches the API directly on a separate origin.
+The default production build expects GET /api/health on the Admin frontend
+origin. Configure the deployment proxy to strip /api and forward to the Admin
+backend. An explicit VITE_ADMIN_API_URL can instead point at a separate API origin.
+
+Paths below are relative to the repository root.
+Admin/
+  Backend/
+    .env.example
+    package.json
+    package-lock.json
+    src/
+      app.js
+      server.js
+      config/env.js
+      middleware/errors.js
+    test/app.test.js
+  Frontend/
+    .env.example
+    index.html
+    package.json
+    package-lock.json
+    vite.config.js
+    src/
+      App.jsx
+      main.jsx
+      styles.css
+      api/client.js
+
+app.js constructs the Express app without starting a listener. server.js sets
+configuration and starts listening. env.js validates the port and allowed
+origin. errors.js returns consistent JSON errors and sanitizes failures. The
+React shell uses the shared client for health; the client omits credentials.
+Add auth, customers, audit and notifications modules when their first approved
+functionality needs them. The foundation has no placeholder modules.
+
+3. LOCAL STARTUP
+Use Node.js 22.12 or newer and npm. Run each application in its own terminal.
+
+Admin backend, from repository root:
+  cd Admin/Backend
+  npm ci
+  npm run dev
+  npm test
+
+Admin frontend, from repository root:
+  cd Admin/Frontend
+  npm ci
+  npm run dev
+  npm run build
+
+Open http://127.0.0.1:5174. GET http://127.0.0.1:5001/health returns
+{"status":"ok"}. The frontend starts independently and can show an unavailable
+state until the API is running. If using npm run preview, stop the dev server
+first because both default to port 5174. For a local preview with live health,
+set VITE_ADMIN_API_URL=http://127.0.0.1:5001 before npm run build and use the
+default preview origin, or provide a same-origin /api proxy.
+
+4. CONFIGURATION AND DEPLOYMENT
+Admin/Backend/.env.example documents optional local settings. The server scripts
+load a local .env when present and accept process environment variables.
+- ADMIN_PORT defaults to 5001.
+- ADMIN_FRONTEND_ORIGIN defaults to http://127.0.0.1:5174 locally. Supply one
+  exact origin without a trailing slash. With NODE_ENV=production the server
+  requires an explicit HTTPS frontend origin.
+- Start the backend with npm start; set NODE_ENV=production in deployment and
+  use an HTTPS reverse proxy.
+
+Admin/Frontend/.env.example documents the optional public VITE_ADMIN_API_URL,
+which is read by Vite at startup/build. It defaults to http://127.0.0.1:5001 in
+development and /api in a production build. Use this variable only for the
+public API base. Serve the frontend dist directory through the Admin host in
+production. The Vite preview command is for local build checks. Root ignore
+rules exclude .env, *.local, node_modules and dist.
+
+5. API CONTRACT AND ERROR HANDLING
+GET /health -> 200 {"status":"ok"} with Cache-Control: no-store.
+CORS grants browser access only to the configured origin for GET and HEAD.
+The API accepts bounded JSON. Unknown routes return NOT_FOUND. Parser failures
+return safe 4xx messages, and unexpected errors return a generic 500 response.
+Errors use {"error":{"code":"...","message":"..."}}. Health contains no
+infrastructure details and does not probe a database.
+
+6. VERIFICATION
+Executed on Windows with a temporary Node.js 22.16.0 runtime.
+- Backend npm test: 4 passed. Tests cover startup, health, exact-origin CORS,
+  sanitized malformed and oversized JSON, unknown routes and config validation.
+- Frontend npm run build: passed with Vite 7.3.8.
+- Local HTTP smoke check: frontend dev server served the shell and API client
+  before the backend started. The standalone production backend entry point
+  returned health and the configured CORS header. Vite preview served built HTML
+  and its compiled JavaScript asset. No browser-rendered interaction was tested.
+Marketplace install/build/test suites and database checks were outside this task.
+
+7. REMAINING DEPENDENCIES
+Approve staff identity provider, MFA, stable staff identifiers, isolated session
+and CSRF design, permission mapping, and disposition of legacy admin login before
+adding staff authentication. The current health request includes no credentials.
+
+Approve the integration and credential strategy before connecting to the existing
+PostgreSQL database. The audit recommends role-scoped customer views and narrowly
+permissioned operations with separate runtime and migration credentials. The
+marketplace Prisma schema and migration history stay under Backend/prisma. No
+admin Prisma schema, database client, credentials, tables or migration history
+were introduced by this foundation. Any future readiness check for dependencies
+should have a contract separate from process health.

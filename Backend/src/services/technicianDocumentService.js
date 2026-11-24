@@ -3,7 +3,8 @@ import { Readable } from "node:stream";
 import { randomUUID } from "node:crypto";
 
 import cloudinary from "../config/cloudinary.js";
-import { prisma } from "../config/prisma.js";
+import { technicianDocumentRepository as repository } from "../repositories/technicianDocumentRepository.js";
+import { signProviderDocumentPreview } from "../utils/providerDocumentPreview.js";
 import { AppError } from "../utils/apperror.js";
 
 const DOCUMENT_TYPES = [
@@ -13,6 +14,7 @@ const DOCUMENT_TYPES = [
 ];
 
 const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
+const DOCUMENT_CORRECTION_LIMIT = 3;
 
 /**
  * Validate the uploaded document's actual content.
@@ -64,7 +66,7 @@ function uploadToCloudinary(buffer, publicId) {
         resolve(result);
       }
     );
-  Readable.from([buffer]).pipe(uploadStream);
+    Readable.from([buffer]).pipe(uploadStream);
   });
 }
 
@@ -72,8 +74,6 @@ function uploadToCloudinary(buffer, publicId) {
  * Remove an authenticated document from Cloudinary.
  */
 async function deleteCloudinaryDocument(publicId, resourceType) {
-  if (!publicId || !resourceType) return;
-
   await cloudinary.uploader.destroy(publicId, {
     resource_type: resourceType,
     type: "authenticated",
@@ -81,182 +81,62 @@ async function deleteCloudinaryDocument(publicId, resourceType) {
   });
 }
 
-/**
- * Upload or replace a technician verification document.
- */
-export async function uploadProviderDocument({
-  providerId,
-  documentType,
-  file,
-}) {
+async function cleanupAsset(providerId, asset) {
+  if (!asset?.publicId || !asset.resourceType) return;
+  try {
+    // A connection can fail after COMMIT. Keep the asset if its reference
+    // still exists or the database is unavailable to check it.
+    if (!(await repository.referencesAsset(providerId, asset))) {
+      await deleteCloudinaryDocument(asset.publicId, asset.resourceType);
+    }
+  } catch {
+    console.error("Verification document asset cleanup failed");
+  }
+}
+
+export async function uploadProviderDocument({ providerId, documentType, file }) {
   if (!DOCUMENT_TYPES.includes(documentType)) {
     throw new AppError("Invalid verification document type", 400);
   }
-
   validateDocument(file);
+  await repository.checkUploadEligibility(providerId, documentType);
 
-  const provider = await prisma.providerProfile.findUnique({
-    where: { userId: providerId },
-    select: { userId: true },
-  });
-
-  if (!provider) {
-    throw new AppError("Technician profile not found", 404);
-  }
-
-  const existingDocument = await prisma.providerDocument.findUnique({
-    where: {
-      providerId_documentType: {
-        providerId,
-        documentType,
-      },
-    },
-  });
-
-  const publicId =
-    `fixly/technician-documents/${providerId}/${documentType}/${randomUUID()}`;
-
-  // Upload the new document before changing the database record.
+  // Each upload uses a new ID. No later upload can restore a superseded ID.
+  const publicId = `fixly/technician-documents/${providerId}/${documentType}/${randomUUID()}`;
   const uploaded = await uploadToCloudinary(file.buffer, publicId);
-
-  let savedDocument;
-
+  const asset = { publicId: uploaded.public_id, resourceType: uploaded.resource_type, format: uploaded.format };
+  let saved;
   try {
-    savedDocument = await prisma.providerDocument.upsert({
-      where: {
-        providerId_documentType: {
-          providerId,
-          documentType,
-        },
-      },
-      create: {
-        providerId,
-        documentType,
-        publicId: uploaded.public_id,
-        resourceType: uploaded.resource_type,
-        format: uploaded.format,
-        status: "PENDING",
-      },
-      update: {
-        publicId: uploaded.public_id,
-        resourceType: uploaded.resource_type,
-        format: uploaded.format,
-        status: "PENDING",
-        reviewedBy: null,
-        reviewedAt: null,
-        rejectionReason: null,
-      },
-      select: {
-        id: true,
-        documentType: true,
-        status: true,
-        createdAt: true,
-        updatedAt: true,
-      },
-    });
+    saved = await repository.saveUpload(providerId, documentType, asset);
   } catch (error) {
-    // The database update failed, so clean up the newly uploaded asset.
-    try {
-      await deleteCloudinaryDocument(
-        uploaded.public_id,
-        uploaded.resource_type
-      );
-    } catch (cleanupError) {
-      console.error("New document cleanup failed", cleanupError);
-    }
-
+    await cleanupAsset(providerId, asset);
     throw error;
   }
 
-  // Delete the previous asset only after the database update succeeds.
-  if (existingDocument?.publicId) {
-    try {
-      await deleteCloudinaryDocument(
-        existingDocument.publicId,
-        existingDocument.resourceType
-      );
-    } catch (error) {
-      console.error("Previous document cleanup failed", error);
-    }
-  }
-
-  // Never return Cloudinary IDs or document URLs to the technician.
-  return savedDocument;
+  await cleanupAsset(providerId, saved.previousAsset);
+  return saved.document;
 }
 
-
-/**
- * Get the technician's document and interview verification status.
- */
-
-/**
- * Get the technician's document and interview verification status.
- * Generate short-lived signed URLs for the technician's own documents.
- */
 export async function getProviderVerificationStatus(providerId) {
-  const provider = await prisma.providerProfile.findUnique({
-    where: {
-      userId: providerId,
-    },
-    select: {
-      documents: {
-        select: {
-          documentType: true,
-          status: true,
-          reviewedAt: true,
-          rejectionReason: true,
-          publicId: true,
-          resourceType: true,
-          format: true,
-        },
-      },
-      interview: {
-        select: {
-          status: true,
-          scheduledAt: true,
-          meetingUrl: true,
-        },
-      },
-    },
-  });
+  const provider = await repository.verificationSnapshot(providerId);
+  if (!provider) throw new AppError("Technician profile not found", 404);
 
-  if (!provider) {
-    throw new AppError("Technician profile not found", 404);
-  }
-
-  const documents = provider.documents.map((document) => {
-    let previewUrl = null;
-
-    if (
-      document.publicId &&
-      document.resourceType &&
-      document.format
-    ) {
-      previewUrl = cloudinary.utils.private_download_url(
-        document.publicId,
-        document.format,
-        {
-          resource_type: document.resourceType,
-          type: "authenticated",
-          expires_at: Math.floor(Date.now() / 1000) + 300,
-          attachment: false,
-        }
-      );
-    }
-
-    return {
-      documentType: document.documentType,
-      status: document.status,
-      reviewedAt: document.reviewedAt,
-      format: document.format,
-      rejectionReason: document.rejectionReason,
-      previewUrl,
-    };
-  });
+  const documents = provider.documents.map((document) => ({
+    documentType: document.documentType,
+    status: document.status,
+    reviewedAt: document.reviewedAt,
+    format: document.format,
+    correctionReason: document.status === "CORRECTION_REQUIRED" ? document.correctionReason : null,
+    previewUrl: signProviderDocumentPreview(document),
+  }));
 
   return {
     documents,
+    verificationState: {
+      activeCorrectionCount: provider.verificationState?.activeCorrectionCount ?? 0,
+      correctionLimit: DOCUMENT_CORRECTION_LIMIT,
+      documentUploadsBlocked: provider.verificationState?.documentUploadsBlocked ?? false,
+    },
     interview: provider.interview,
   };
 }
-

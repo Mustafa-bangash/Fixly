@@ -1,0 +1,270 @@
+FIXLY - ADMIN AUTHENTICATION AND AUTHORIZATION DESIGN
+Historical note. See admin-authentication-implementation.txt for the current
+shared Express architecture and /api/admin contract (2026-11-21).
+Reviewed 2026-11-20 on feature/admin-customer-management.
+Status: proposal for approval. No implementation or live account inspection.
+Read admin-architecture-audit.txt and admin-foundation.txt for context.
+
+1. VERIFIED SOURCE MAP
+Paths below are relative to the repository root.
+
+- Backend/prisma/schema.prisma and
+  Backend/prisma/migrations/20261007100831_init_users/migration.sql define ADMIN
+  as a value of the marketplace User.role enum. User has unique email and phone,
+  passwordHash, isVerified and tokenVersion. There is no separate staff
+  principal, disabled flag, MFA enrollment or revocable session model.
+- Backend/prisma/seedAdmin.js reads ADMIN_FULL_NAME, ADMIN_EMAIL, ADMIN_PHONE
+  and ADMIN_PASSWORD. It looks up normalized email, rejects a conflicting
+  non-admin, leaves an existing ADMIN untouched, and creates a verified ADMIN
+  using bcrypt cost 10. No live seeded account was verified by this review.
+- Backend/src/app.js mounts /api/auth. Backend/src/routes/authRoutes.js wires
+  POST /api/auth/admin/login to loginLimiter and loginController("ADMIN").
+  Backend/src/controllers/authControllers.js issues the cookie and returns
+  the projected user. Its logout clears the cookie and does not revoke a copy
+  of the token. GET /api/auth/me uses requireAuth.
+- Backend/src/services/authService.js looks up a trimmed email or phone,
+  rejects passwords longer than 72 UTF-8 bytes, uses bcrypt.compare, requires
+  the expected role and checks verification after correct credentials. Unknown
+  account, wrong password and wrong role share 401; unknown account skips
+  bcrypt, so response text does not guarantee comparable timing. It signs
+  id, role and tokenVersion with JWT_SECRET and JWT_EXPIRES_IN. The same
+  service uses bcrypt cost 10 for customer signup and password reset.
+- Backend/src/utils/cookieOptions.js sets fixly_token with HttpOnly, SameSite=Lax,
+  Path=/ and Secure in production. Backend/src/middleware/authMiddleware.js
+  accepts bearer or cookie, checks JWT and live role, verification and version,
+  and exports requireRole for route authorization. Examples of role gates are
+  Backend/src/routes/repairRequestRoutes.js and providerRequestRoutes.js.
+  Backend/src/middleware/socketAuth.js validates the cookie at handshake;
+  Backend/src/services/chatSocket.js uses participant checks for chat operations.
+- Backend/src/services/otpService.js stores hashed, expiring email codes with
+  attempt and resend controls. Customer verification consumes a code and marks
+  the account verified in a transaction. Customer/provider password reset
+  consumes a code and atomically updates passwordHash and increments
+  tokenVersion. The version column came from
+  Backend/prisma/migrations/20261017204023_add_token_version/migration.sql.
+  Backend/src/services/pendingProviderService.js uses separate pending
+  challenges and promotes verified registrants to User/ProviderProfile.
+  Public signup, email verification and password reset do not enroll ADMIN
+  accounts. Seeded ADMIN rows are marked verified at creation.
+- Backend/src/middleware/rateLimitMiddleware.js uses express-rate-limit:
+  login is 10 per 15 minutes with the default in-process store and IP key.
+  OTP request and verification budgets are separate. Backend/src/services/
+  emailService.js calls Brevo with BREVO_API_KEY, BREVO_SENDER_EMAIL and
+  optional BREVO_SENDER_NAME for verification and password-reset emails.
+  Requests have a timeout and error logs omit raw provider response bodies.
+- Backend/test/providerAuth.test.js covers customer/provider auth, bcrypt,
+  cookie scope, role/version checks, OTP concurrency, IP limits and mocked
+  Brevo behavior. Backend/test/passwordRecovery.test.js covers neutral reset
+  responses, mail errors, OTP use and tokenVersion increments. Frontend/
+  Fixly-Client/test/{authBoundary,providerAuth,passwordRecovery}.test.js
+  cover marketplace session restoration, provider flows and recovery behavior.
+  Backend/test/emailTest.js is a separate email utility. None establishes
+  a working independent staff auth flow. Admin/Backend/test/app.test.js
+  tests the current foundation only. No tests were executed for this design.
+- Backend/src/config/prisma.js builds a PrismaPg client using DATABASE_URL.
+  Backend/prisma7.config.ts points at the canonical schema and migrations.
+
+2. IDENTITY AND MFA DECISION
+Recommend a dedicated workforce OpenID Connect (OIDC) application using a
+managed staff identity provider. Credential and MFA enrollment, recovery,
+identity verification and workforce lifecycle belong to that provider.
+Pre-provision named Admin staff records through an independently authorized
+operator. Bind each to the exact validated (issuer, subject) pair; email,
+domain, display name and self-asserted groups never grant access. The Admin
+database record is the authoritative local role and permission source. Require
+role ADMIN, enabled status and explicit endpoint permission. A prior verified
+marketplace ADMIN row can identify candidates during a controlled inventory;
+an operator verifies each person and maps the approved provider subject.
+Keep any legacy User.id link as optional provenance with separate review.
+Do not migrate password hashes, auto-link by email or create staff at first
+login. No Admin runtime queries against User are required for this strategy.
+
+Reusing User(role ADMIN) directly would require access to password hashes,
+local MFA and recovery, staff disablement, and another session design anyway.
+Reuse of the marketplace JWT would also couple both security boundaries.
+An IdP-only group approach can avoid a local staff table, but would depend on
+provider-specific claim freshness and revocation for each authorization. A small
+local mapping gives an explicit role/permission check per request and a durable
+staff actor identifier for future audit events.
+
+Require phishing-resistant MFA through IdP policy with user-verified passkeys
+or security keys meeting the approved assurance. Request the provider-specific
+assurance level and verify its signed assertion and auth_time against the
+approved contract. Reject missing, stale or inadequate assurance even when
+the user already has IdP SSO. Verify email claims only if the approved identity
+policy relies on them. Unknown, locally disabled, deprovisioned or insufficiently
+verified identities receive the same generic login failure. No Brevo/email OTP,
+SMS, hardcoded fallback accounts or environment-based authentication bypass.
+Approve IdP recovery, verified enrollment and operator offboarding procedures.
+Document an immediate local disable path if an IdP incident cannot be synced.
+
+3. LOGIN AND SESSION FLOW
+Browser -> Admin same-origin API -> staff IdP -> Admin callback
+                               -> PostgreSQL StaffIdentity + AdminSession
+
+Use a maintained OIDC client with Authorization Code and PKCE S256. Initiate
+with an exact-origin POST; issue a fresh short-lived, server-stored login
+transaction containing state, nonce, verifier and a digest of browser binding.
+Set a distinct short-lived HttpOnly Secure Lax cookie to permit the top-level
+GET callback from the provider. Atomically consume the transaction once and
+validate browser binding, state, expiry, exact issuer, code exchange redirect,
+signature/discovery keys, audience and authorized party as applicable, expiry,
+nonce and approved MFA freshness. Allow only fixed or explicitly allowlisted
+internal redirects. Challenges, codes, raw callback query strings, provider
+tokens and cookies must be excluded from app, proxy and analytics logs.
+Discard IdP tokens after validation unless a separately approved protocol
+requires retaining one. Return a fixed redirect to remove callback parameters.
+
+After successful login create a fresh opaque session using at least 32 random
+bytes and store only its digest with staff ID, authentication time, idle and
+absolute expiry, and revocation state. Use issuance/revocation checks that are
+atomic with relevant staff state changes. Suggested initial policy: 15 minutes
+idle, 8 hours absolute, and a new verified MFA login when reauthentication is
+required. Refresh idle expiry only for qualifying protected activity, under
+the absolute deadline. Health and automatic session polling do not extend it.
+For later sensitive actions, decide freshness at authorization time.
+
+Use __Host-fixly_admin_session with Secure, HttpOnly, Path=/, no Domain, and
+SameSite=Lax. Keep tokens out of browser storage. Serve the UI and API on an
+isolated Admin host with /api forwarded to Admin/Backend; use an HTTPS local
+Vite proxy and a separate non-production IdP client with real MFA in development.
+Cookie namespace, issuer/client and session store stay separate from marketplace
+authentication. Future auth requests should use a fixed same-origin API base
+with credentials restricted to that origin. Public health can retain its own
+credential-free request contract.
+
+Require exact Origin and a session-bound synchronizer CSRF token on authenticated
+unsafe methods. Keep the token in frontend memory, exclude it from URLs and
+logs, and clear it with session state. The unauthenticated login POST uses exact
+Origin validation, while its callback uses the single-use browser-bound OIDC
+transaction. Deny cross-origin credentialed API access. CORS cannot replace
+authorization or CSRF. Set Cache-Control: no-store and Referrer-Policy: no-referrer
+on authentication responses, including redirects.
+
+Every protected request checks live session expiry/revocation, enabled staff,
+ADMIN role and endpoint permission; fail closed on store errors. Logout revokes
+the current server-side session before clearing its cookie. A retry after
+successful revocation is harmless; report unconfirmed logout if persistence
+fails. Local logout does not end provider-wide SSO. Offboarding disables the
+local identity and revokes all its sessions under the same transaction.
+Coordinate provider disablement with that path; IdP-only disablement may leave
+an already-issued local session valid until synchronized or expired. Set a
+revocation propagation target before deployment and test it across replicas.
+
+Rate-limit login start and callback separately at a shared gateway or with
+shared storage, with IP budgets and a bound on outstanding login transactions.
+Trust forwarded IP headers only from the configured proxy. Let the IdP handle
+credential/account throttling and lockouts. Return generic denials and 429
+responses that do not disclose account status. Log outcomes with correlation ID
+and approved stable staff ID when known, with restricted log access and
+retention. An expired, missing or invalid session returns 401; a valid session
+without an endpoint permission returns 403.
+
+4. PROPOSED ADMIN API
+Browser-visible paths use /api; the proxy strips this prefix, so Express mounts
+the router at /auth. GET /health remains public and forwards as before.
+
+- POST /api/auth/login: same-origin browser form starts OIDC, responds 303 to
+  the trusted authorize endpoint. It accepts no Fixly password or account ID.
+- GET /api/auth/callback: validates one OIDC transaction and issues the local
+  cookie, then redirects to a fixed Admin route. Failures go to a generic login
+  state without a provider error or account identifier in the URL.
+- GET /api/auth/session: returns minimal staff ID, role, display label,
+  permission names, session expiry and session-bound CSRF token, or 401. The
+  frontend uses this for route hydration and never treats it as enforcement.
+- POST /api/auth/logout: validates Origin and CSRF for a live session, revokes
+  it and clears the cookie, returning 204. Same-origin retry after revocation
+  can clear a stale cookie and return 204. Unconfirmed revocation returns an
+  error; the client can retry.
+No MFA secret, enrollment, password reset or public staff provisioning endpoint
+is needed in Fixly. MFA and account recovery are handled by the IdP.
+
+5. DATABASE AND PERMISSIONS
+Use the existing PostgreSQL cluster/database for small, separate staff identity,
+login transaction and session tables once approved. Model these in the existing
+Backend/prisma/schema.prisma and add a single additive migration in
+Backend/prisma/migrations; Backend/prisma7.config.ts remains migration owner.
+Use a versioned schema contract. Parameterized pg against these few tables
+avoids runtime imports of marketplace Prisma's singleton. If generated Prisma
+types/client are later useful, generate/package them from the canonical schema
+at a matched version and use admin credentials. A generated model does not
+enforce database grants, and no second migration history is needed.
+
+Auth runtime role: connect and schema usage, SELECT only the necessary staff
+identity/role/permission columns, and narrowly scoped login transaction/session
+read, create and lifecycle writes. Restrict update privileges to lifecycle
+columns and use scoped operations where needed. Expiry cleanup gets only its
+required deletion privileges. Provisioning/offboarding credentials and migration
+credentials are distinct from runtime credentials. No auth runtime grant on
+marketplace User, password hashes, OTPs or customer/provider rows; validate
+effective grants under the real roles, including inherited and PUBLIC grants.
+An optional legacy mapping can be verified offline by an authorized operator
+or via an approved projection exposing ADMIN IDs and eligibility only.
+
+Future Customer Management gets separate permissions and credentials for
+customer-filtered views and transactional moderation operations. Staff identity
+supplies the audited actor ID, independent of the marketplace target User ID.
+Runtime roles have neither DDL nor broad table access. No production credentials
+or database work were required for this design.
+
+6. IMPLEMENTATION FILE PLAN (AFTER APPROVAL)
+Create in Admin/Backend:
+- src/auth/routes.js, controller.js: login, callback, current session and logout.
+- src/auth/oidc.js: configured provider client, code exchange and MFA assurance.
+- src/auth/loginTransactions.js: state, verifier, browser binding and atomic use.
+- src/auth/sessions.js: issuance, lookup, expiry, rotation and revocation.
+- src/auth/staffRepository.js: stable subject mapping and live role/permission.
+- src/config/db.js: restricted PostgreSQL pool.
+- src/middleware/requireAdminSession.js, requirePermission.js, csrf.js,
+  authRateLimit.js: route-level enforcement and request limits.
+- test/oidc.test.js, test/session.test.js, test/authorization.test.js,
+  test/authDatabase.test.js: flow, policy, HTTP boundary and real-grant tests.
+Modify Admin/Backend/src/{app,server}.js, src/config/env.js, .env.example,
+package.json and package-lock.json for route/service wiring, configured issuer,
+redirect/origin, DB and IdP secrets, and approved PostgreSQL/OIDC dependencies.
+Use secret-manager injection in production and document variable names only.
+
+Create in Admin/Frontend:
+- src/api/auth.js: session and logout requests with CSRF.
+- src/auth/SessionProvider.jsx, RequireAdmin.jsx: session state and route guard.
+- src/pages/LoginPage.jsx: staff IdP entry and generic retryable error.
+- test/authRoutes.test.jsx and test/authFlow.spec.js: route/session state and
+  end-to-end IdP sandbox smoke test.
+Modify src/App.jsx, src/api/client.js, vite.config.js, .env.example,
+package.json and package-lock.json for routing, same-origin auth client,
+HTTPS development proxy and chosen test tooling. Keep health public. A
+successful logout clears in-memory state and returns to login.
+
+The canonical schema and additive migration are the shared files necessarily
+changed if PostgreSQL stores auth state. Marketplace runtime changes are not
+needed for the new Admin flow. Legacy endpoint/seed retirement is a separately
+approved cutover; if authorized it would touch
+Backend/src/routes/authRoutes.js, Backend/prisma/seedAdmin.js and the matching
+bootstrap/environment docs. Inventory any consumers and decide whether existing
+legacy JWTs must be selectively invalidated. Customer/provider login behavior
+should remain intact. No Admin controllers or UI belong in marketplace folders.
+
+7. TESTS, RISKS AND APPROVALS
+Test callback state/nonce/binding, expired and concurrent replays, PKCE,
+wrong issuer/audience/key, stale MFA, missing claims, outage and unsafe return
+paths. Verify cookie flags, session fixation resistance, idle/absolute expiry,
+logout replay, offboarding and permission removal across replicas, CSRF and
+cross-origin denial, throttling behind trusted proxies, and absence of
+sensitive callback or credential data in logs. Verify marketplace JWT rejection
+and unchanged marketplace tests. Run database grant tests on disposable
+PostgreSQL with distinct credentials, UI tests for loading/denial/logout failure,
+and an integration test with real MFA on a non-production IdP tenant. Test doubles
+are confined to test code. Verify health remains independent of auth storage.
+
+Approve IdP/tenant, assurance claim contract and account verification, staff
+mapping/permission ownership and offboarding/recovery process, legacy cutover,
+session lifetimes and fresh-MFA policy, logout SSO expectations, deployment
+origins/proxy and session/login-state database roles, rate limit budgets and log
+retention. Principal risks are unexpected IdP claim semantics, stale offboarding,
+proxy origin mistakes, callback data leakage, overbroad database grants and
+legacy ADMIN credential exposure.
+
+Primary design references:
+https://www.rfc-editor.org/rfc/rfc9700.html
+https://openid.net/specs/openid-connect-core-1_0.html
+https://pages.nist.gov/800-63-4/sp800-63b.html
