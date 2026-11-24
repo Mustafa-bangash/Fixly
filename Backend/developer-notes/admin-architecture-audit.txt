@@ -1,0 +1,264 @@
+FIXLY - SEPARATE ADMIN ARCHITECTURE AUDIT
+Historical note. See admin-authentication-implementation.txt for the current
+shared Express architecture and /api/admin contract (2026-11-21).
+Inspected 2026-11-20 on main at 24245b2. Scope is Customer Management only.
+Status: proposal for approval. Findings are from checked-out source, tests and
+migrations. Live records, grants, deployment and migration state were not checked.
+Tests were inspected without execution. Existing note results are historical.
+
+1. EXISTING SYSTEM AND SOURCE MAP
+Marketplace browser -> Express HTTP / Socket.IO -> services -> Prisma -> PostgreSQL.
+Backend/src/app.js mounts auth, profile, technician, uploads, repair requests,
+provider feed and conversations. Startup also starts Socket.IO and periodic
+draft/media cleanup. Keep those side effects out of the admin process.
+Backend/src/config/prisma.js loads DATABASE_URL through PrismaPg; generated client
+comes from Backend/prisma/schema.prisma. Backend/prisma7.config.ts points at the
+canonical migrations. User holds unique email and phone, role, verification,
+password hash and tokenVersion; CustomerProfile adds saved location and
+ProviderProfile adds service areas, skills, verification and documents. Pending
+provider registration is a separate model; verification promotes it to provider
+account/profile. Customer signup creates the customer profile and uses email OTP.
+Profile routes support self-service reads, edits and avatar changes.
+Source: Backend/src/services/{authService,otpService,pendingProviderService,
+profileService,technicianDocumentService}.js.
+
+RepairRequest owns media and bids and can be linked to one Job; Job links the
+accepted bid, customer and provider. Draft, submit, cancel and customer-owned
+reads are wired. Offers are read projections from existing bids. Completed history
+projects qualifying requests/jobs and related data if present. Provider feed reads
+eligible requests by verified skills/category and deadline. There are no wired bid
+submission, acceptance or booking creation routes in this checkout. Frontend
+tracking/payment/rating views and test fixtures do not establish live workflows.
+Cancellation protection includes a PostgreSQL migration guarding cancelled
+requests against incompatible bid and booking writes. Conversation/Message
+capture participant chat over HTTP and Socket.IO; operational rows are useful
+history, with gaps where transitions were never recorded.
+Source: Backend/src/services/{repairRequestService,providerRequestService,
+providerRequestEligibility,conversationService,messageService,chatSocket}.js and
+Backend/prisma/migrations/20261120000100_guard_cancelled_repair_requests.
+
+Frontend/Fixly-Client is React/Vite with React Router, Redux Toolkit, Axios,
+Tailwind, Zod/react-hook-form and Socket.IO client. src/App.jsx and the role guards
+split customer/provider pages. src/api/axiosInstance.js uses VITE_API_URL and
+credentialed requests. Customer dashboard, profile, requests, chat and completed
+history consume marketplace APIs. No separate Admin app or admin route/page exists.
+
+Backend package uses Express 5, Prisma 7/pg, bcrypt, JWT, Cloudinary, Sharp,
+Multer, and Socket.IO. Video helpers invoke ffmpeg/ffprobe. Backend .env.example
+covers server origin/port, database, JWT, Cloudinary, Brevo, admin bootstrap and
+emergency bidding duration. Frontend .env.example configures the API base.
+Backend/src/services/emailService.js sends verification and password-reset emails
+via Brevo; console diagnostics support operations. Notification is a schema
+model, with no wired notification delivery, read/unread API or admin audit store.
+The marketplace Header shows a static empty alerts state.
+
+2. AUTHENTICATION AND AUTHORIZATION
+Verified: Backend/prisma/seedAdmin.js creates a verified User(role ADMIN) using
+environment-supplied credentials. POST /api/auth/admin/login uses the ordinary
+role-specific bcrypt/JWT login and fixly_token cookie. Signup is customer/provider
+only, as is password recovery. HTTP auth accepts bearer or cookie and rechecks
+database role, verification and tokenVersion. Protected marketplace endpoints
+also apply role and ownership constraints. Socket auth validates the cookie on
+connection; participant checks protect joins and sends, but there is no general
+per-event session revocation or eviction of already-joined sockets. Password
+reset demonstrates tokenVersion invalidation. Verification has an identity meaning
+and should remain independent of moderation.
+
+Proposed: provision staff in a dedicated identity provider with mandatory MFA
+and named accounts; map stable issuer/subject to explicit staff permissions in
+the admin backend. Deny by default and check customer-read, restrict and suspend
+permissions server-side. Use an isolated admin origin and host-only Secure,
+HttpOnly, SameSite session cookie, short session lifetime and revocation. Protect
+unsafe methods with CSRF and origin checks. Reject marketplace credentials at the
+admin boundary and scope IdP callbacks, issuer and audience to this app. Use the
+existing seed/login as migration inventory only. Inventory any consumers before
+retiring the legacy route and bootstrap; retirement is an approved cutover
+decision. Keep ordinary marketplace login, OTP and provider sessions intact.
+
+3. DATA INTEGRATION RECOMMENDATION
+Admin browser -> Admin API -> restricted roles -> existing PostgreSQL
+Marketplace API/socket -> shared customer enforcement policy -> same state
+
+Use the existing database with isolated credentials. Prefer role-filtered
+customer views with explicit projected fields and SELECT-only access for admin
+queries. For moderation, grant dedicated execute access to narrow transactional
+database operations that verify CUSTOMER targets and update moderation state,
+audit and notification outbox atomically. Revoke public execute; fix the search
+path and give the operation owner only required privileges. Grant worker access
+only to delivery data it needs. Keep DDL, broad writes and access to passwords,
+OTPs, provider identity documents and raw conversations outside runtime roles.
+Keep deliberate admin projections in Admin/Backend. Generate a version-aligned
+Prisma client from the canonical contract or use parameterized pg for views and
+operations; prefer the latter initially for the small curated access surface.
+Do not import marketplace app.js, runtime Prisma singleton or copy its schema.
+Keep Backend/prisma the single migration owner; version grants/views/operations
+with additive migrations once approved. Review deployment order and rehearse
+against disposable PostgreSQL with separate migration and runtime roles.
+
+This avoids copying personal data, keeps foreign keys and permits transactional
+state/audit/notice writes. Direct integration couples releases to schema changes
+and needs database-level grants, query caps and connection budgets. Existing
+marketplace HTTP endpoints are self-scoped, and calling them as customers or
+widening their authorization would compromise boundaries. A separately deployed
+internal marketplace API could become appropriate if many future admin actions
+must execute evolving marketplace workflows; it adds an authenticated hop,
+deployment and failure modes today. A copied/split marketplace database adds
+lag and reconciliation and cannot make moderation and enforcement atomic.
+
+4. CUSTOMER MANAGEMENT FEATURE AUDIT
+Status describes the approved ADMIN feature end to end. Partial means relevant
+capability exists underneath the feature but staff access/delivery is missing.
+
+1 Search customers — NOT IMPLEMENTED.
+   Existing: User identity, unique email/phone, self-profile; no staff search.
+   Build: customer-only projection, bounded cursor paging, stable order and
+   parameterized filters for approved identifiers/name. Confirm normalization
+   and search modes with fixtures; add indexes only if measured necessary.
+   Dependencies: read grants, permission gate and query validation.
+   Tests: exact/normalized matches, name queries, paging, invalid filters,
+   provider exclusion and sensitive-field absence. profile.test.js supplies
+   existing field and role regression coverage.
+2 View customer details — PARTIALLY IMPLEMENTED.
+   Existing: GET /api/profile/me, profileService.getMyProfile, User and optional
+   CustomerProfile. Build admin-specific allowlisted detail projection with
+   verification/moderation state, approved contact fields and timestamps. Handle
+   legacy missing profile and return consistent absence for noncustomers. Decide
+   whether address is needed before exposing it. Dependencies: same read grants
+   and privacy contract as search. Tests: role/permission, missing profile,
+   absence semantics and redaction; keep profile.test.js and frontend
+   profileIntegration.test.js as marketplace regressions.
+3 Customer activity history — PARTIALLY IMPLEMENTED.
+   Existing: owned request/detail/offers and completed-history reads; persisted
+   bids/jobs and conversation metadata. Build paginated timeline from actual
+   timestamped records, starting with request creation/submission, recorded
+   offers and job confirmation/start/completion. Only label an event when its
+   timestamp is recorded. Define sources, visibility and tie-breaking; no
+   sensitive message bodies, exact locations or inferred historical transitions
+   by default. Dependencies: approved event list, views, chronology and indexes.
+   Tests: ties, sparse/legacy rows, ownership joins, exclusion/redaction and
+   paging. Existing repairRequestRead, customerOffers, completedHistory and
+   preBidMessaging tests document available projections and boundaries.
+4 Restrict/unrestrict — NOT IMPLEMENTED.
+   Existing: role/verification gates, no customer moderation state. Define which
+   actions restriction blocks and which account actions remain available. Add
+   customer-scoped state/transition, mandatory reason and shared enforcement on
+   the approved actions. Dependencies: policy agreement, database controls and
+   accountability shipped together. Tests: deny/allow matrix, reason validation,
+   wrong role, repeat/concurrent requests, audit and notice rollback, reversal
+   and unchanged provider behavior. Use repairRequest and preBidMessaging
+   suites to protect existing flows.
+5 Suspend/unsuspend — NOT IMPLEMENTED.
+   Existing: tokenVersion revocation on reset, no suspension enforcement.
+   Define sign-in, protected access, in-flight work, support and restore behavior.
+   Recheck suspension on logins and protected HTTP/socket paths; invalidate
+   existing sessions, enforce against already-connected sockets including
+   outbound room delivery, and require fresh login on restore. Serialize
+   transitions and preserve any separate approved restriction on restoration.
+   Dependencies: lifecycle policy, real-time invalidation across marketplace
+   instances, and accountability. Tests: existing JWTs, reconnect and connected
+   socket send/receive, password reset during suspension, restored fresh login,
+   simultaneous actions, and customer/provider compatibility. Existing
+   passwordRecovery, providerAuth and preBidMessaging tests anchor regressions.
+6 Administrative accountability — PARTIALLY IMPLEMENTED.
+   Existing: Brevo auth mail transport, operational console logs and unused
+   Notification model. No mandatory moderation reasons, durable admin audit or
+   moderation notices. Build append-only audit events containing actor, target,
+   action, prior/new state, reason, time and request ID. Use the same transaction
+   for state, audit and durable outbox. Send customer-safe email through a
+   dedicated retrying worker using existing Brevo integration patterns. Keep
+   internal reasons distinct from customer text; deduplicate commands and
+   delivery where supported, track failure and avoid duplicate delivery on retry
+   as far as transport permits. Dependencies: staff identity, retention/access,
+   recipient/message policy and sender config. Tests: immutable audit permissions,
+   transaction rollback, retry/deduplication and redacted operational logs.
+   Existing passwordRecovery tests cover auth-email behavior only.
+
+5. PROPOSED FILES AND DEVELOPMENT SEQUENCE
+Proposed paths below do not exist yet as a result of this audit.
+
+Admin/
+  Backend/
+    package.json, package-lock.json, .env.example
+    src/app.js, src/server.js, src/config/{env,db}.js
+    src/middleware/{staffSession,requirePermission,csrf,errors}.js
+    src/auth/, src/customers/, src/audit/, src/notifications/
+    test/
+  Frontend/
+    package.json, package-lock.json, .env.example, index.html, vite.config.js
+    src/main.jsx, src/App.jsx, src/api/, src/auth/, src/customers/
+    test/
+
+1. Approve policy and contracts first: staff provisioning, action matrix,
+   history events, contact fields, notices, error codes and retention.
+2. Create independent Express app/server and React/Vite shell, env validation,
+   staff session/permission middleware and health/readiness. Keep app creation
+   free of listener/worker side effects. Proposed server configuration includes
+   admin origin/port, IdP issuer/client settings and session credentials, admin DB
+   URL and Brevo sender/credential for the worker. Frontend receives only a public
+   API base if needed. Run independent local ports through a Vite proxy and an
+   isolated admin origin with same-origin /api proxy in production. Provide
+   separate dev/start/test and build/lint scripts with separate deployments.
+3. Add database read views/grants under Backend/prisma/migrations and admin
+   customers/{routes,controller,queries,service}.js. Proposed GET
+   /api/admin/customers, /customers/:id and /customers/:id/activity under the
+   /api/admin prefix. Add admin API client and search, details, history views
+   under Admin/Frontend/src. Handle empty states, expired sessions, bounded
+   results and request cancellation on filter changes.
+4. Add Backend/prisma/schema.prisma and additive migration changes for the
+   moderation/audit/outbox models, defaults, grants and transition operations.
+   Add Admin/Backend/src/customers/moderation.js, audit and notification worker
+   modules, plus permissioned action endpoints and confirmation/reason forms.
+   Require expected state/version or equivalent compare-and-set and idempotency
+   keys; verify no-op/retry semantics. Deploy marketplace enforcement before
+   enabling admin mutation controls. Implement restriction, then suspension,
+   with accountability and notice delivery enabled alongside each.
+5. Minimal future marketplace edits: add Backend/src/services/customerAccessPolicy.js
+   as a shared policy evaluator invoked by authService.js, authMiddleware.js,
+   socketAuth.js and chatSocket.js as required for suspension. Apply restriction
+   checks in approved repairRequestService.js, uploadService.js,
+   conversationService.js and messageService.js entry points as policy dictates;
+   review profile and password recovery if included in policy. For blocked
+   mutations where an in-flight write must not outlive an imposed restriction,
+   recheck inside the transaction with the same serialization protocol. Existing
+   sockets need eviction or equivalent delivery gating with multi-instance
+   propagation. These changes are needed because an admin database update alone
+   cannot alter marketplace behavior. No admin controllers/pages in marketplace,
+   frontend design changes, automatic cancellations, role mutations or changes
+   to marketplace relationships are proposed. Retiring legacy admin login would
+   touch authRoutes.js and bootstrap documentation only after the cutover review.
+6. Extend existing Backend/test and marketplace frontend regressions where
+   enforcement changes behavior. New Admin/Backend/test should cover HTTP
+   contracts, staff session/permission/CSRF boundaries, database role grants,
+   migration compatibility, transactions, race conditions and outbox delivery.
+   New Admin/Frontend/test should cover auth gates, the search/detail/history
+   states, permissions, reason entry, duplicate clicks and error handling.
+   Add an isolated browser/API smoke path from staff login to verified
+   marketplace enforcement and customer notice.
+
+6. TESTING AND OPERATIONS
+Backend uses node test files with tsx (node --import tsx --test test/*.test.js
+from Backend). Frontend uses Node tests, plus npm run lint and npm run build.
+See testing-operations.txt and the frontend testing-maintenance.txt for existing
+conventions. Backend/test/repairRequestCancellationDatabase.test.js requires an
+explicit disposable database via FIXLY_CANCELLATION_TEST_DATABASE_URL, while
+emailTest.js is a separate live-email utility. Use test-only mail transport and
+disposable, migrated PostgreSQL for admin integration; test limited roles with
+actual runtime credentials. Exercise rollback/roll-forward of app versions,
+projection compatibility, admin revocation and multi-instance socket enforcement.
+
+7. OPEN DECISIONS AND RISKS
+Approve restriction versus suspension behavior, whether both may coexist, active
+job and support access, message receiving and draft handling. Decide allowed
+identity fields, event windows and which access events require audit. Confirm
+staff permission assignments, IdP and legacy admin login/credential retirement.
+Approve reason vocabulary, user-facing message, delivery failure handling, audit/
+outbox retention and oversight. Validate real schema/grants, deployment topology,
+query plans and connection budgets before production. Existing history is limited
+by stored timestamps and partial upstream workflows. Avoid revocation races in
+existing sockets and in-flight writes, excessive data exposure from projections,
+and inconsistent state on concurrent actions or worker failures.
+
+Related canonical notes: system-architecture.txt, database.txt, security.txt,
+categories-admin.txt, profiles.txt, repair-requests.txt, offers.txt, chat.txt,
+completed-history.txt and testing-operations.txt. Those notes cover individual
+marketplace workflows; this document owns the separate Admin decision and scope.

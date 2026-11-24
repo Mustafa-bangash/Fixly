@@ -31,7 +31,7 @@ export function createAdminApp({ origin, trustedProxies = [], auth, db, fetchDoc
   if (origin) admin.use(cors({
     origin: (requestOrigin, callback) => callback(null, requestOrigin === origin),
     credentials: true,
-    methods: ["GET", "HEAD", "POST"],
+    methods: ["GET", "HEAD", "POST", "PATCH"],
     allowedHeaders: ["Content-Type", "X-CSRF-Token", "X-Admin-Activity"],
     exposedHeaders: ["Retry-After"],
   }));

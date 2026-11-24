@@ -13,6 +13,9 @@ export async function initializeAdmin() {
         AND session_user = current_user
         AND NOT (SELECT rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls
                  FROM pg_catalog.pg_roles WHERE rolname = current_user)
+        AND NOT EXISTS (SELECT FROM pg_catalog.pg_auth_members WHERE member = current_user::regrole)
+        AND NOT EXISTS (SELECT FROM pg_catalog.pg_database
+                        WHERE datname = current_database() AND datdba = current_user::regrole)
         AND NOT pg_catalog.has_schema_privilege(current_user, 'public', 'CREATE')
         AND NOT pg_catalog.has_any_column_privilege(current_user, 'public."User"', 'SELECT, INSERT, UPDATE, REFERENCES')
         AND NOT pg_catalog.has_table_privilege(current_user, 'public."User"', 'DELETE, TRUNCATE, TRIGGER')
