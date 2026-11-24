@@ -2,7 +2,7 @@
 
 ## Scope and navigation
 
-Customers and providers can read persisted bookings using **My Bookings** in the Fixly header on desktop and mobile. The provider dashboard also has a shortcut. Both roles share the same list and detail page inside their existing protected portal routes. These screens display persisted data and make only GET requests.
+Customers and providers can read persisted bookings using **My Bookings** in the Fixly header on desktop and mobile. The provider dashboard also has a shortcut. Both roles share the same list and detail page inside their existing protected portal routes. Booking reads use GET requests. Eligible provider detail also supports the separate [Start Job action](job-lifecycle-management.md).
 
 | Portal | Browser list | Browser detail | Booking API |
 | --- | --- | --- | --- |
@@ -27,7 +27,7 @@ The shared booking page replaces the unreachable simulated tracking, payment, ra
 | `acceptedBid.createdAt`, `acceptedBid.etaMinutes`, `acceptedBid.note` | Accepted offer on detail |
 | `pagination.page`, `limit`, `total`, `totalPages` | Previous/Next controls and empty results |
 
-The backend has no request title and does not include names in list responses. Lists use the category heading and detail displays the names, without fetching every booking individually. The price remains a string, including for values beyond JavaScript's safe integer range. The page uses the Job status rather than the separate repair request status. No attachment URLs, personal contact details, or lifecycle controls are displayed.
+The backend has no request title and does not include names in list responses. Lists use the category heading and detail displays the names, without fetching every booking individually. The price remains a string, including for values beyond JavaScript's safe integer range. The page uses the Job status rather than the separate repair request status. Attachment URLs and personal contact details are excluded from display.
 
 ## Requests and session handling
 
@@ -51,7 +51,7 @@ Loading and empty results are shown inline. Temporary failures show a safe messa
 4. As the selected provider, open **My Bids → View Details → Go to My Bookings**, or use **My Bookings** in the header. Open the same booking at `/provider/bookings/<bookingId>`. Check that it shows the same price and status and displays the customer name. Refresh the detail.
 5. Using an unrelated account of the same role, open the matching detail path and confirm that it reports the booking unavailable. Confirm a rejected offer has no booking shortcut.
 
-Browser verification with existing accounts remains pending. This phase leaves lifecycle operations, payments, reviews, and attachment delivery outside the booking screens.
+Browser verification with existing accounts remains pending. Completion, payments, reviews, and attachment delivery remain outside the booking screens.
 
 ## Files
 

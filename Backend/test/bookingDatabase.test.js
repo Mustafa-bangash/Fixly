@@ -38,14 +38,15 @@ test("booking APIs with disposable PostgreSQL", {
   const bid = (requestId, providerId, status = "PENDING") => prisma.bid.create({ data: {
     requestId, providerId, status, price: "2500.01", etaMinutes: 45, note: "Replace the worn seal",
   } });
-  async function api(path, actor, method = "GET", cookie = false) {
+  async function api(path, actor, method = "GET", cookie = false, input) {
     const headers = {};
     if (actor) {
       const token = jwt.sign({ id: actor.id, role: actor.role, tokenVersion: actor.tokenVersion }, process.env.JWT_SECRET);
       if (cookie) headers.Cookie = `fixly_token=${token}`;
       else headers.Authorization = `Bearer ${token}`;
     }
-    const response = await fetch(base + path, { method, headers });
+    if (input !== undefined) headers["Content-Type"] = "application/json";
+    const response = await fetch(base + path, { method, headers, body: input === undefined ? undefined : JSON.stringify(input) });
     return { status: response.status, body: await response.json(), cache: response.headers.get("cache-control") };
   }
 
@@ -160,5 +161,117 @@ test("booking APIs with disposable PostgreSQL", {
 
   await t.test("reads leave booking, bid, repair request and media rows unchanged", async () => {
     assert.deepEqual(await snapshot(), before);
+  });
+
+  const start = (id, actor = provider, input) => api(`/provider/bookings/${id}/start`, actor, "POST", false, input);
+
+  await t.test("Start Job enforces provider session, ownership and empty input", async () => {
+    assert.equal((await start(booking.id, null)).status, 401);
+    assert.equal((await start(booking.id, customer)).status, 403);
+    const unrelatedResult = await start(booking.id, otherProvider);
+    const absentResult = await start(randomUUID(), otherProvider);
+    assert.equal(unrelatedResult.status, 404);
+    assert.deepEqual(unrelatedResult, absentResult);
+    assert.equal((await start("invalid")).status, 400);
+    for (const input of [{ providerId: otherProvider.id }, { status: "COMPLETED", startedAt: new Date() }, []]) {
+      assert.equal((await start(booking.id, provider, input)).status, 400);
+    }
+    assert.equal((await api(`/provider/bookings/${booking.id}/start?status=COMPLETED`, provider, "POST")).status, 400);
+    await prisma.user.update({ where: { id: provider.id }, data: { isVerified: false } });
+    try {
+      assert.equal((await start(booking.id)).status, 401);
+    } finally {
+      await prisma.user.update({ where: { id: provider.id }, data: { isVerified: true } });
+    }
+    assert.deepEqual(await snapshot(), before);
+  });
+
+  await t.test("invalid lifecycle state or accepted bid link fails without repair", async () => {
+    assert.equal((await start(completed.id)).status, 409);
+    assert.equal((await start(disputed.id)).status, 409);
+    assert.equal((await start(foreign.id, otherProvider)).status, 409);
+    const corrupt = await createBooking(otherCustomer, otherProvider, "CONFIRMED", new Date());
+    await prisma.repairRequest.update({ where: { id: corrupt.requestId }, data: { status: "CONFIRMED" } });
+    await prisma.bid.update({ where: { id: corrupt.acceptedBidId }, data: { providerId: provider.id } });
+    assert.equal((await start(corrupt.id, otherProvider)).status, 409);
+    const unchanged = await prisma.job.findUniqueOrThrow({ where: { id: corrupt.id }, include: { request: true } });
+    assert.equal(unchanged.status, "CONFIRMED");
+    assert.equal(unchanged.request.status, "CONFIRMED");
+    assert.equal(unchanged.startedAt, null);
+    await prisma.bid.update({ where: { id: corrupt.acceptedBidId }, data: { providerId: otherProvider.id } });
+    await prisma.job.update({ where: { id: corrupt.id }, data: { status: "IN_PROGRESS" } });
+    await prisma.repairRequest.update({ where: { id: corrupt.requestId }, data: { status: "IN_PROGRESS" } });
+    assert.equal((await start(corrupt.id, otherProvider)).status, 409);
+  });
+
+  await t.test("a database failure on the request update rolls back the job update", async () => {
+    // This trigger exists only inside the opt-in disposable database.
+    await prisma.$executeRaw`CREATE FUNCTION fixly_test_rollback_start() RETURNS trigger
+      LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture rejects request update'; END; $$`;
+    try {
+      await prisma.$executeRaw`CREATE TRIGGER fixly_test_rollback_start BEFORE UPDATE OF status ON "RepairRequest"
+        FOR EACH ROW WHEN (NEW.status = 'IN_PROGRESS') EXECUTE FUNCTION fixly_test_rollback_start()`;
+      const failed = await start(booking.id);
+      assert.equal(failed.status, 500);
+      assert.deepEqual(failed.body, { message: "Something went wrong. Please try again." });
+      const persisted = await prisma.job.findUniqueOrThrow({ where: { id: booking.id }, include: { request: true } });
+      assert.equal(persisted.status, "CONFIRMED");
+      assert.equal(persisted.request.status, "CONFIRMED");
+      assert.equal(persisted.startedAt, null);
+    } finally {
+      await prisma.$executeRaw`DROP TRIGGER IF EXISTS fixly_test_rollback_start ON "RepairRequest"`;
+      await prisma.$executeRaw`DROP FUNCTION fixly_test_rollback_start()`;
+    }
+  });
+
+  await t.test("concurrent starts commit once, preserve the price and keep booking views aligned", async () => {
+    const results = await Promise.all([start(booking.id), start(booking.id, provider, {}), start(booking.id)]);
+    assert(results.every(result => result.status === 200));
+    assert.equal(results.filter(result => !result.body.replayed).length, 1);
+    const started = results[0].body.booking;
+    assert.equal(started.status, "IN_PROGRESS");
+    assert.equal(started.request.status, "IN_PROGRESS");
+    assert(Date.parse(started.startedAt) >= Date.parse(booking.confirmedAt));
+    for (const result of results) assert.deepEqual(result.body.booking, started);
+    assert.deepEqual((await start(booking.id)).body, { replayed: true, booking: started });
+    const persisted = await prisma.job.findUniqueOrThrow({ where: { id: booking.id }, include: { request: true, acceptedBid: true } });
+    assert.equal(persisted.startedAt.toISOString(), started.startedAt);
+    assert.equal(persisted.status, "IN_PROGRESS");
+    assert.equal(persisted.request.status, "IN_PROGRESS");
+    assert.equal(persisted.acceptedBidId, winner.id);
+    assert.equal(persisted.acceptedBid.status, "ACCEPTED");
+    assert.equal(persisted.acceptedBid.price.toFixed(), "2500.01");
+    assert.equal((await prisma.bid.findUniqueOrThrow({ where: { id: competing.id } })).status, "REJECTED");
+    for (const [role, actor] of [["customer", customer], ["provider", provider]]) {
+      const path = `/${role}/bookings`;
+      const read = await api(`${path}/${booking.id}`, actor);
+      assert.equal(read.body.booking.status, "IN_PROGRESS");
+      assert.equal(read.body.booking.startedAt, started.startedAt);
+      assert.equal(read.body.booking.agreedPrice, "2500.01");
+      const listed = await api(`${path}?status=IN_PROGRESS`, actor);
+      assert.deepEqual(listed.body.bookings.map(row => row.id), [booking.id]);
+    }
+    assert.equal((await api(`/provider/bids/${winner.id}`, provider)).body.bid.statusLabel, "Job Won");
+    assert.equal((await api(`/provider/bids/${competing.id}`, emptyProvider)).body.bid.statusLabel, "Job Awarded to Another Provider");
+    await prisma.providerSkill.create({ data: {
+      providerId: emptyProvider.id, categoryId: category.id, verificationStatus: "PENDING",
+    } });
+    const available = await api("/provider/requests", emptyProvider);
+    assert.equal(available.status, 200);
+    assert(available.body.requests.some(row => row.id === unrelated.id));
+    assert(!available.body.requests.some(row => row.id === primary.id));
+    assert.equal((await api(`/provider/requests/${primary.id}`, emptyProvider)).status, 404);
+    assert.equal((await api(`/repair-requests/${primary.id}/cancel`, customer, "POST")).status, 409);
+    assert.equal((await api(`/repair-requests/${primary.id}/offers/${competing.id}/accept`, customer, "POST")).status, 409);
+    const offers = await api(`/repair-requests/${primary.id}/offers`, customer);
+    assert.equal(offers.body.request.status, "IN_PROGRESS");
+    assert.equal(offers.body.request.selectedBidId, winner.id);
+    assert.equal((await api(`/repair-requests/${primary.id}`, customer)).body.request.status, "IN_PROGRESS");
+    const [bookedConversation, losingConversation] = await Promise.all([provider, emptyProvider].map(actor =>
+      prisma.conversation.create({ data: { requestId: primary.id, customerId: customer.id, providerId: actor.id } })));
+    const send = (conversation, actor) => api(`/conversations/${conversation.id}/messages`, actor, "POST", false, { content: "The work has started." });
+    assert.equal((await send(bookedConversation, provider)).status, 201);
+    assert.equal((await send(bookedConversation, customer)).status, 201);
+    assert.equal((await send(losingConversation, emptyProvider)).status, 403);
   });
 });

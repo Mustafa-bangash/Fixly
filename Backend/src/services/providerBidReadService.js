@@ -18,15 +18,15 @@ const bidSelect = {
 function serializeBid(bid, providerId) {
   const { job, customerId, ...request } = bid.request;
   const winner = job?.acceptedBid;
-  const confirmed = job?.status === "CONFIRMED" && request.status === "CONFIRMED" &&
+  const booked = ["CONFIRMED", "IN_PROGRESS"].includes(job?.status) && request.status === job.status &&
     job.customerId === customerId && winner?.requestId === bid.requestId &&
     winner.status === "ACCEPTED" && winner.providerId === job.providerId;
   let statusLabel = { PENDING: "Pending", ACCEPTED: "Accepted", REJECTED: "Rejected", WITHDRAWN: "Withdrawn" }[bid.status];
   let statusMessage = null;
-  if (confirmed && winner.id === bid.id && bid.status === "ACCEPTED") {
+  if (booked && winner.id === bid.id && bid.status === "ACCEPTED") {
     statusLabel = "Job Won";
     statusMessage = "Congratulations! The customer selected your offer.";
-  } else if (confirmed && winner.providerId !== providerId && bid.status === "REJECTED") {
+  } else if (booked && winner.providerId !== providerId && bid.status === "REJECTED") {
     statusLabel = "Job Awarded to Another Provider";
     statusMessage = "The customer selected another provider for this job. Better luck next time! Explore more available jobs.";
   }

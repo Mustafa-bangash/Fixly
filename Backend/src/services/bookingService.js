@@ -89,7 +89,7 @@ export async function getBooking({ userId, role, bookingId, query = {} }) {
   if (!isRepairRequestId(bookingId)) throw new AppError("Invalid booking ID", 400);
   if (Object.keys(query).length) throw new AppError("Unsupported booking query parameter", 400);
 
-  const job = await prisma.job.findFirst({
+  const [job] = await prisma.$transaction([prisma.job.findFirst({
     where: { id: bookingId, ...owner },
     select: {
       ...bookingSummary,
@@ -109,7 +109,7 @@ export async function getBooking({ userId, role, bookingId, query = {} }) {
         ? { provider: { select: { user: { select: participant } } } }
         : { customer: { select: participant } }),
     },
-  });
+  })], { isolationLevel: "RepeatableRead" });
 
   if (!job || !hasAlignedRelations(job)) throw new AppError("Booking not found", 404);
   const booking = serializeBooking(job);
@@ -124,4 +124,67 @@ export async function getBooking({ userId, role, bookingId, query = {} }) {
     acceptedBid: { id, status, note, etaMinutes, createdAt },
     ...(role === "CUSTOMER" ? { provider: job.provider.user } : { customer: job.customer }),
   } };
+}
+
+const startConflict = "This booking cannot be started in its current state.";
+
+export async function startBooking({ userId, bookingId, input, query = {} }) {
+  const { providerId } = scope(userId, "PROVIDER");
+  if (!isRepairRequestId(bookingId)) throw new AppError("Invalid booking ID", 400);
+  if (Object.keys(query).length || (input !== undefined &&
+      (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).length))) {
+    throw new AppError("Start Job does not take any request fields.", 400);
+  }
+
+  try {
+    return await prisma.$transaction(async tx => {
+      // Keep request-first ordering with cancellation, selection and messaging.
+      const [request] = await tx.$queryRaw`
+        SELECT r.id, r."customerId", r.status FROM "RepairRequest" r
+        WHERE r.id = (SELECT "requestId" FROM "Job" WHERE id = ${bookingId} AND "providerId" = ${providerId})
+        FOR UPDATE`;
+      if (!request) throw new AppError("Booking not found", 404);
+
+      const [job] = await tx.$queryRaw`
+        SELECT id, "requestId", "customerId", "providerId", "acceptedBidId",
+          status, "confirmedAt", "startedAt", "completedAt"
+        FROM "Job" WHERE id = ${bookingId} AND "providerId" = ${providerId} AND "requestId" = ${request.id}
+        FOR UPDATE`;
+      if (!job) throw new AppError("Booking not found", 404);
+
+      if (!["CONFIRMED", "IN_PROGRESS"].includes(job.status) || request.status !== job.status ||
+          job.completedAt !== null ||
+          (job.status === "CONFIRMED" ? job.startedAt !== null : !job.startedAt || job.startedAt < job.confirmedAt)) {
+        throw new AppError(startConflict, 409);
+      }
+
+      const [acceptedBid] = await tx.$queryRaw`
+        SELECT "requestId", "providerId", status FROM "Bid" WHERE id = ${job.acceptedBidId} FOR SHARE`;
+      if (!acceptedBid || !hasAlignedRelations({ ...job, request, acceptedBid })) {
+        throw new AppError(startConflict, 409);
+      }
+
+      const replayed = job.status === "IN_PROGRESS";
+      let startedAt = job.startedAt;
+      if (!replayed) {
+        const [clock] = await tx.$queryRaw`SELECT (clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3) AS "startedAt"`;
+        startedAt = clock.startedAt;
+        if (startedAt < job.confirmedAt) throw new AppError(startConflict, 409);
+        await tx.job.update({
+          where: { id: job.id }, data: { status: "IN_PROGRESS", startedAt }, select: { id: true },
+        });
+        await tx.repairRequest.update({
+          where: { id: request.id }, data: { status: "IN_PROGRESS" }, select: { id: true },
+        });
+      }
+
+      return { replayed, booking: {
+        id: job.id, status: "IN_PROGRESS", startedAt,
+        request: { id: request.id, status: "IN_PROGRESS" },
+      } };
+    }, { isolationLevel: "ReadCommitted" });
+  } catch (error) {
+    if (error?.code === "P2034") throw new AppError("Start Job was interrupted. Please try again.", 409);
+    throw error;
+  }
 }

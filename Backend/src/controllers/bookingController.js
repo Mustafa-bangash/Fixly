@@ -1,21 +1,29 @@
-import { getBooking, listBookings } from "../services/bookingService.js";
+import { getBooking, listBookings, startBooking } from "../services/bookingService.js";
 import { AppError } from "../utils/apperror.js";
 
-export const listBookingsController = bookingRead(listBookings);
-export const getBookingController = bookingRead(getBooking);
+export const listBookingsController = bookingOperation(listBookings);
+export const getBookingController = bookingOperation(getBooking);
+export const startBookingController = bookingOperation(startBooking, req => {
+  const hasPayload = req.get("transfer-encoding") || Number(req.get("content-length")) > 0;
+  if (hasPayload && !req.is("application/json")) {
+    throw new AppError("Start Job requires an empty JSON body or no body.", 400);
+  }
+  return req.body;
+});
 
-function bookingRead(read) {
+function bookingOperation(operation, getInput) {
   return async (req, res) => {
     try {
-      return res.status(200).json(await read({
+      return res.status(200).json(await operation({
         userId: req.user.id,
         role: req.user.role,
         bookingId: req.params.bookingId,
         query: req.query,
+        input: getInput?.(req),
       }));
     } catch (error) {
       if (error instanceof AppError) return res.status(error.status).json({ message: error.message });
-      console.error("Booking read failed", { code: /^P[0-9]{4}$/.test(error?.code) ? error.code : undefined });
+      console.error("Booking operation failed", { code: /^P[0-9]{4}$/.test(error?.code) ? error.code : undefined });
       return res.status(500).json({ message: "Something went wrong. Please try again." });
     }
   };

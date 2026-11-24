@@ -47,3 +47,15 @@ export async function getBooking(role, bookingId, signal) {
   }
   return booking;
 }
+
+export async function startBooking(bookingId, requestId, signal) {
+  if (!isProviderRequestId(bookingId)) throw new Error('Invalid booking ID');
+  const { data } = await api.post(`${bookingEndpoint('provider')}/${encodeURIComponent(bookingId)}/start`, {}, { signal });
+  const booking = data?.booking;
+  if (typeof data?.replayed !== 'boolean' || booking?.id !== bookingId || booking.status !== 'IN_PROGRESS' ||
+      booking.request?.id !== requestId || booking.request.status !== 'IN_PROGRESS' ||
+      !Number.isFinite(Date.parse(booking.startedAt))) {
+    throw new Error('Invalid Start Job response');
+  }
+  return booking;
+}

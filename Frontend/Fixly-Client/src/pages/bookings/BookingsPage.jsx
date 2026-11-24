@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { generatePath, Link, useParams } from 'react-router-dom';
-import { bookingStatuses, getBooking, listBookings } from '../../api/bookingApi.js';
+import { bookingStatuses, getBooking, listBookings, startBooking } from '../../api/bookingApi.js';
 import { isProviderRequestId, PROVIDER_REQUEST_MAX_PAGE } from '../../api/providerRequestApi.js';
 import { restoreSession, selectCurrentUser } from '../../store/authSlice.js';
 import { formatDecimalPrice, requestDate } from '../../utils/customerRequests.js';
@@ -22,7 +22,55 @@ function BookingFacts({ booking }) {
   );
 }
 
-function BookingDetails({ booking, role }) {
+function StartJobAction({ booking, onStart, onFailure }) {
+  const dialog = useRef(null);
+  const inFlight = useRef(null);
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => () => inFlight.current?.abort(), []);
+
+  async function confirmStart() {
+    if (inFlight.current) return;
+    const controller = new AbortController();
+    inFlight.current = controller;
+    setPending(true);
+    try {
+      const started = await startBooking(booking.id, booking.requestId, controller.signal);
+      if (!controller.signal.aborted) {
+        dialog.current?.close();
+        onStart(started);
+      }
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      dialog.current?.close();
+      onFailure(error.response?.status);
+    } finally {
+      inFlight.current = null;
+      if (!controller.signal.aborted) setPending(false);
+    }
+  }
+
+  return (
+    <section className="border-t border-line pt-4">
+      <button type="button" className="min-h-10 rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white"
+        onClick={() => dialog.current?.showModal()}>Start Job</button>
+      <dialog ref={dialog} aria-labelledby="start-job-title"
+        className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-line bg-white p-5 text-ink backdrop:bg-black/50"
+        onCancel={event => { if (inFlight.current) event.preventDefault(); }}>
+        <h3 id="start-job-title" className="text-lg font-bold text-navy">Start this job?</h3>
+        <p className="mt-2 text-sm">The booking will move to In progress and record the start time.</p>
+        <div className="mt-4 flex flex-wrap justify-end gap-2" aria-busy={pending}>
+          <button type="button" className={button} disabled={pending} onClick={() => dialog.current?.close()}>Go Back</button>
+          <button type="button" className={button} disabled={pending} onClick={confirmStart}>
+            {pending ? 'Starting…' : 'Confirm Start'}
+          </button>
+        </div>
+      </dialog>
+    </section>
+  );
+}
+
+function BookingDetails({ booking, role, onStart, onFailure }) {
   const { request, acceptedBid } = booking;
   const isCustomer = role === 'customer';
   return (
@@ -44,6 +92,10 @@ function BookingDetails({ booking, role }) {
         {Number.isSafeInteger(acceptedBid.etaMinutes) && <p>Quoted ETA: {acceptedBid.etaMinutes} minutes</p>}
         {acceptedBid.note && <p className="mt-2 whitespace-pre-wrap wrap-break-word">{acceptedBid.note}</p>}
       </section>
+      {!isCustomer && booking.status === 'CONFIRMED' && request.status === 'CONFIRMED' &&
+        booking.startedAt === null && booking.completedAt === null && (
+          <StartJobAction booking={booking} onStart={onStart} onFailure={onFailure} />
+      )}
     </article>
   );
 }
@@ -80,6 +132,8 @@ function BookingContent({ role, bookingId }) {
   const [status, setStatus] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState(null);
+  const [refresh, setRefresh] = useState(0);
+  const [startNotice, setStartNotice] = useState(null);
   const detail = bookingId !== undefined;
   const invalid = detail && !isProviderRequestId(bookingId);
   const queryKey = `${page}:${status}:${attempt}`;
@@ -100,13 +154,39 @@ function BookingContent({ role, bookingId }) {
       } catch (error) {
         if (controller.signal.aborted) return;
         const httpStatus = error.response?.status;
-        setResult({ queryKey, failed: true, httpStatus });
+        setResult(current => refresh > 0 && current?.queryKey === queryKey && current?.data &&
+          ![401, 403, 404].includes(httpStatus)
+          ? current : { queryKey, failed: true, httpStatus });
         if (httpStatus === 401) dispatch(restoreSession());
       }
     }
     load();
     return () => controller.abort();
-  }, [bookingId, detail, dispatch, invalid, page, queryKey, role, status]);
+  }, [bookingId, detail, dispatch, invalid, page, queryKey, refresh, role, status]);
+
+  function handleStarted(started) {
+    setResult(current => ({ queryKey, data: {
+      ...current.data, status: started.status, startedAt: started.startedAt,
+      request: { ...current.data.request, status: started.request.status },
+    } }));
+    setStartNotice({ message: 'Job started.' });
+    setRefresh(value => value + 1);
+  }
+
+  function handleStartFailure(httpStatus) {
+    if ([401, 403, 404].includes(httpStatus)) {
+      setStartNotice(null);
+      setResult({ queryKey, failed: true, httpStatus });
+      if (httpStatus === 401) dispatch(restoreSession());
+      return;
+    }
+    if (httpStatus === 409) {
+      setStartNotice({ error: true, message: 'The job could not be started. Check the refreshed booking status.' });
+      setAttempt(value => value + 1);
+      return;
+    }
+    setStartNotice({ error: true, message: 'Unable to confirm that the job started. Please try again.' });
+  }
 
   const loading = !invalid && result?.queryKey !== queryKey;
   const unavailable = invalid || (detail && result?.httpStatus === 404);
@@ -127,6 +207,9 @@ function BookingContent({ role, bookingId }) {
           </label>
         )}
       </header>
+      {startNotice && !unavailable && !denied && (
+        <p role={startNotice.error ? 'alert' : 'status'} className={panel}>{startNotice.message}</p>
+      )}
       {loading ? <p role="status" className={panel}>Loading {detail ? 'booking details' : 'your bookings'}…</p>
         : unavailable ? <p role="alert" className={panel}>This booking could not be found or accessed.</p>
           : result.failed ? (
@@ -134,7 +217,7 @@ function BookingContent({ role, bookingId }) {
               <p>{denied ? 'Your booking access could not be confirmed.' : 'Unable to load bookings. Please try again.'}</p>
               {!denied && <button type="button" className={button} onClick={() => setAttempt(value => value + 1)}>Retry</button>}
             </div>
-          ) : detail ? <BookingDetails booking={result.data} role={role} />
+          ) : detail ? <BookingDetails booking={result.data} role={role} onStart={handleStarted} onFailure={handleStartFailure} />
             : <BookingList data={result.data} status={status} detailRoute={detailRoute} setPage={setPage} />}
     </div>
   );

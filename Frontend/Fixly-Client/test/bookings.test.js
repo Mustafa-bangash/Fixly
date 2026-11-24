@@ -22,6 +22,7 @@ const dates = url((await read('../src/utils/customerRequests.js')).replace("'../
 
 const mocks = {
   react: url(`export const useState = (...args) => globalThis.bookingUI.useState(...args);
+    export const useRef = (...args) => globalThis.bookingUI.useRef(...args);
     export const useEffect = (...args) => globalThis.bookingUI.useEffect(...args);`),
   'react-redux': url(`export const useSelector = select => select(globalThis.bookingUI.store);
     export const useDispatch = () => globalThis.bookingUI.dispatch;`),
@@ -50,7 +51,7 @@ const date = '2026-11-24T10:00:00.000Z';
 const summary = {
   id: bookingId, requestId, acceptedBidId: bidId, status: 'CONFIRMED',
   agreedPrice: '90071992547409933.17', confirmedAt: date, startedAt: null, completedAt: null,
-  request: { category: { name: 'Plumbing' }, serviceArea: 'Fixture area' },
+  request: { id: requestId, status: 'CONFIRMED', category: { name: 'Plumbing' }, serviceArea: 'Fixture area' },
 };
 const detail = role => ({ booking: {
   ...summary,
@@ -89,6 +90,7 @@ function harness(role, path, answer) {
   const router = createMemoryRouter([{ path: listPath }, { path: `${listPath}/:bookingId` }], { initialEntries: [path] });
   let slots = [], effects, cursor, tree, key;
   const calls = [], actions = [];
+  const dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
   api.defaults.adapter = async config => {
     calls.push(config);
     return { data: await answer(config), status: 200, headers: {}, config };
@@ -100,6 +102,7 @@ function harness(role, path, answer) {
   const ui = {
     store: { user: { id: 'account', role: role.toUpperCase() } },
     dispatch: action => actions.push(action),
+    useRef(initial) { return slots[cursor++] ||= { current: initial }; },
     useState(initial) {
       const scope = slots, i = cursor++;
       if (!(i in scope)) scope[i] = initial;
@@ -124,11 +127,13 @@ function harness(role, path, answer) {
     cursor = 0;
     effects = [];
     tree = expand(wrapper);
+    const dialogRef = find(tree, node => node.type === 'dialog')?.props.ref;
+    if (dialogRef) dialogRef.current = dialog;
     effects.forEach(effect => effect());
   }
   render();
   return {
-    calls, actions, render, ui, router,
+    calls, actions, render, ui, router, dialog,
     unmount() { reset(); router.dispose(); },
     async settle() { await flush(); render(); },
     get text() { return text(tree); },
@@ -244,4 +249,118 @@ test('switching accounts aborts in-flight booking requests and drops stale resul
   assert.equal(h.calls[0].signal.aborted, true);
   assert.match(h.text, /You have no confirmed bookings/);
   assert.doesNotMatch(h.text, /Plumbing/);
+});
+
+const confirmedDetail = role => {
+  const { booking } = detail(role);
+  return { booking: { ...booking, status: 'CONFIRMED', startedAt: null, completedAt: null } };
+};
+const actualStart = '2026-11-24T12:13:14.123Z';
+const startOutcome = {
+  replayed: true,
+  booking: { id: bookingId, status: 'IN_PROGRESS', startedAt: actualStart, request: { id: requestId, status: 'IN_PROGRESS' } },
+};
+const startedDetail = role => {
+  const { booking } = confirmedDetail(role);
+  return { booking: {
+    ...booking, status: 'IN_PROGRESS', startedAt: actualStart,
+    request: { ...booking.request, status: 'IN_PROGRESS' },
+  } };
+};
+
+test('an eligible provider confirms Start Job once and sees the server start time before the refresh finishes', async t => {
+  const response = Promise.withResolvers();
+  const refresh = Promise.withResolvers();
+  let reads = 0;
+  const h = harness('provider', `/provider/bookings/${bookingId}`, config =>
+    config.method === 'post' ? response.promise : ++reads === 1 ? confirmedDetail('provider') : refresh.promise);
+  t.after(h.unmount);
+  await h.settle();
+  h.element('button', 'Start Job').props.onClick();
+  assert.equal(h.dialog.open, true);
+  assert.match(h.text, /The booking will move to In progress/);
+  assert.equal(h.calls.length, 1);
+  h.element('button', 'Go Back').props.onClick();
+  assert.equal(h.dialog.open, false);
+  h.element('button', 'Start Job').props.onClick();
+  const confirm = h.element('button', 'Confirm Start').props.onClick;
+  const request = confirm();
+  await confirm();
+  h.render();
+  assert.equal(h.element('button', 'Starting…').props.disabled, true);
+  assert.equal(h.element('button', 'Go Back').props.disabled, true);
+  let prevented = false;
+  h.element('dialog').props.onCancel({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.match(h.text, /Booking statusConfirmed/);
+  assert.doesNotMatch(h.text, /Job started\./);
+  assert.equal(h.calls.length, 2);
+  assert.equal(h.calls[1].url, `/provider/bookings/${bookingId}/start`);
+  assert.deepEqual(JSON.parse(h.calls[1].data), {});
+  assert.equal(h.calls[1].withCredentials, true);
+  response.resolve(startOutcome);
+  await request;
+  await h.settle();
+  assert.match(h.text, /Job started\..*Booking statusIn progress/);
+  assert(h.text.includes(new Date(actualStart).toLocaleString()));
+  assert.equal(h.element('button', 'Start Job'), undefined);
+  assert.equal(h.calls[2].method, 'get');
+  refresh.resolve(startedDetail('provider'));
+  await h.settle();
+  assert.match(h.text, /Booking statusIn progress/);
+});
+
+test('customers never see Start Job and see the authoritative status and timestamp on reopen', async t => {
+  let started = false;
+  const url = `/bookings/${bookingId}`;
+  const answer = () => started ? startedDetail('customer') : confirmedDetail('customer');
+  const h = harness('customer', url, answer);
+  t.after(h.unmount);
+  await h.settle();
+  assert.match(h.text, /Booking statusConfirmed/);
+  assert.equal(h.element('button', 'Start Job'), undefined);
+  started = true;
+  const refreshed = harness('customer', url, answer);
+  t.after(refreshed.unmount);
+  await refreshed.settle();
+  assert.match(refreshed.text, /Booking statusIn progress/);
+  assert(refreshed.text.includes(new Date(actualStart).toLocaleString()));
+  assert.equal(refreshed.element('button', 'Start Job'), undefined);
+});
+
+test('network failure preserves confirmed state and stale Start Job refreshes from the server', async t => {
+  let reads = 0, writes = 0;
+  const h = harness('provider', `/provider/bookings/${bookingId}`, async config => {
+    if (config.method === 'get') return ++reads === 1 ? confirmedDetail('provider') : startedDetail('provider');
+    if (++writes === 1) throw new Error('private connection details');
+    throw httpError(409);
+  });
+  t.after(h.unmount);
+  await h.settle();
+  for (const status of ['Confirmed', 'In progress']) {
+    h.element('button', 'Start Job').props.onClick();
+    await h.element('button', 'Confirm Start').props.onClick();
+    await h.settle();
+    await h.settle();
+    assert(h.text.includes(`Booking status${status}`));
+    assert.doesNotMatch(h.text, /Job started\.|private connection details/);
+  }
+  assert.match(h.text, /Check the refreshed booking status/);
+  assert.equal(h.calls.filter(call => call.method === 'get').length, 2);
+  assert.equal(h.element('button', 'Start Job'), undefined);
+});
+
+test('a provider losing authorization on Start Job sees the session error and no stale booking', async t => {
+  const h = harness('provider', `/provider/bookings/${bookingId}`, async config => {
+    if (config.method === 'post') throw httpError(401);
+    return confirmedDetail('provider');
+  });
+  t.after(h.unmount);
+  await h.settle();
+  h.element('button', 'Start Job').props.onClick();
+  await h.element('button', 'Confirm Start').props.onClick();
+  await h.settle();
+  assert.match(h.text, /booking access could not be confirmed/);
+  assert.doesNotMatch(h.text, /Fixture counterpart|Job started\./);
+  assert.deepEqual(h.actions, ['restore-session']);
 });
