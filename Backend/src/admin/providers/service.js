@@ -32,8 +32,35 @@ function checkReviewResult(result) {
   throw new ProviderReadError(status, result, message);
 }
 
+const interviewErrors = {
+  INVALID_INPUT: [400, "Enter valid interview fields."],
+  FORBIDDEN: [403, "Access denied."],
+  PROVIDER_NOT_FOUND: [404, "Provider not found."],
+  INTERVIEW_INELIGIBLE: [409, "Approve all required documents and unblock uploads before scheduling."],
+  INTERVIEWER_INELIGIBLE: [409, "Choose eligible interviewers."],
+  INTERVIEW_ALREADY_SCHEDULED_OR_PASSED: [409, "The interview is already scheduled or passed."],
+  INTERVIEW_NOT_SCHEDULED: [409, "The interview must be scheduled."],
+  INTERVIEW_STALE_REVISION: [409, "The interview changed. Refresh and try again."],
+  INTERVIEW_NOT_STARTED: [409, "The interview has not started."],
+  INTERVIEW_DATE_NOT_FUTURE: [400, "Choose a future interview date and time."],
+};
+
 export function createProviderService(repository, fetchDocument = fetch) {
   return {
+    async interview(providerId, staffId, operation, input) {
+      const result = await repository.interview(providerId, staffId, operation, input);
+      if (result.error) {
+        const failure = interviewErrors[result.error];
+        if (!failure) throw new Error("Unexpected interview result");
+        throw new ProviderReadError(failure[0], result.error, failure[1]);
+      }
+      if (operation !== "history") return result;
+      const { page } = input;
+      return {
+        history: result.history.slice(0, PAGE_SIZE),
+        pagination: { page, pageSize: PAGE_SIZE, hasNext: page < MAX_PAGE && result.history.length > PAGE_SIZE },
+      };
+    },
     async review(providerId, documentId, staffId, reason) {
       checkReviewResult(await repository.review(providerId, documentId, staffId, reason));
       return { status: reason === null ? "APPROVED" : "CORRECTION_REQUIRED" };

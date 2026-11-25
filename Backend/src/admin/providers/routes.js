@@ -5,7 +5,8 @@ import { adminSessionCookieName, requireAdminSession, requirePermission, require
 import { createProviderControllers } from "./controllers.js";
 import { createProviderRepository } from "./repository.js";
 import { createProviderService } from "./service.js";
-import { validateList, validateIds, validateHistoryPage, validateReason } from "./validation.js";
+import { validateList, validateIds, validateHistoryPage, validateReason,
+  validateInterviewSchedule, validateInterviewReschedule, validateInterviewResult } from "./validation.js";
 
 export function providerRoutes({ origin, auth, db, fetchDocument }) {
   const router = Router();
@@ -24,5 +25,14 @@ export function providerRoutes({ origin, auth, db, fetchDocument }) {
   router.post("/:providerId/document-uploads/unblock", write("providers:documents:unblock"), validateReason, controllers.unblock);
   router.get("/:providerId/document-review-history", access, requirePermission("providers:documents:audit:read"),
     validateIds, validateHistoryPage, controllers.history);
+  const interview = "/:providerId/interview";
+  const schedule = "providers:interviews:schedule";
+  router.get(interview, access, requirePermission("providers:interviews:read"), validateIds, controllers.interviewDetails);
+  router.get(interview + "/eligible-interviewers", access, requirePermission(schedule), validateIds, controllers.interviewLookup);
+  router.post(interview + "/schedule", write(schedule), validateInterviewSchedule, controllers.interviewSchedule);
+  router.patch(interview + "/reschedule", write(schedule), validateInterviewReschedule, controllers.interviewReschedule);
+  router.patch(interview + "/result", write("providers:interviews:review"), validateInterviewResult, controllers.interviewResult);
+  router.get(interview + "/history", access, requirePermission("providers:interviews:audit:read"),
+    validateIds, validateHistoryPage, controllers.interviewHistory);
   return router;
 }

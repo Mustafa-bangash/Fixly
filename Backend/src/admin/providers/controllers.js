@@ -2,7 +2,7 @@
 import { pipeline } from "node:stream/promises";
 import { ProviderReadError } from "./service.js";
 
-function handle(action, review = false) {
+function handle(action, unavailable = "PROVIDER_READ_UNAVAILABLE") {
   return async (req, res, next) => {
     try {
       await action(req, res);
@@ -12,8 +12,10 @@ function handle(action, review = false) {
         return res.status(error.status).json({ error: { code: error.code, message: error.message } });
       }
       if (["42501", "42P01", "42883", "42703"].includes(error?.code)) {
-        const code = review ? "PROVIDER_DOCUMENT_REVIEW_UNAVAILABLE" : "PROVIDER_READ_UNAVAILABLE";
-        return res.status(503).json({ error: { code, message: "Provider review is unavailable." } });
+        const message = unavailable === "PROVIDER_INTERVIEW_UNAVAILABLE"
+          ? "Provider interview management is unavailable."
+          : "Provider review is unavailable.";
+        return res.status(503).json({ error: { code: unavailable, message } });
       }
       return next(error);
     }
@@ -21,19 +23,30 @@ function handle(action, review = false) {
 }
 
 export function createProviderControllers(service) {
+  const interview = (operation) => handle(async (req, res) => res.json(await service.interview(
+    req.params.providerId, req.admin.staffId, operation,
+    operation === "history" ? { page: res.locals.page } : res.locals.interviewInput ?? {},
+  )), "PROVIDER_INTERVIEW_UNAVAILABLE");
+
   return {
+    interviewDetails: interview("details"),
+    interviewLookup: interview("lookup"),
+    interviewSchedule: interview("schedule"),
+    interviewReschedule: interview("reschedule"),
+    interviewResult: interview("result"),
+    interviewHistory: interview("history"),
     list: handle(async (_req, res) => res.json(await service.list(res.locals.filters))),
     details: handle(async (req, res) => res.json(await service.details(req.params.providerId))),
     approve: handle(async (req, res) => res.json(await service.review(
       req.params.providerId, req.params.documentId, req.admin.staffId, null,
-    )), true),
+    )), "PROVIDER_DOCUMENT_REVIEW_UNAVAILABLE"),
     requestCorrection: handle(async (req, res) => res.json(await service.review(
       req.params.providerId, req.params.documentId, req.admin.staffId, res.locals.reason,
-    )), true),
+    )), "PROVIDER_DOCUMENT_REVIEW_UNAVAILABLE"),
     unblock: handle(async (req, res) => res.json(await service.unblock(
       req.params.providerId, req.admin.staffId, res.locals.reason,
-    )), true),
-    history: handle(async (req, res) => res.json(await service.history(req.params.providerId, res.locals.page)), true),
+    )), "PROVIDER_DOCUMENT_REVIEW_UNAVAILABLE"),
+    history: handle(async (req, res) => res.json(await service.history(req.params.providerId, res.locals.page)), "PROVIDER_DOCUMENT_REVIEW_UNAVAILABLE"),
     preview: handle(async (req, res) => {
       const { body, contentType } = await service.preview(req.params.providerId, req.params.documentId);
       res.set({
