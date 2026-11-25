@@ -45,6 +45,7 @@ before(async () => {
   }));
   mock(prisma.providerSkill, 'findMany', async ({ where, select }) => {
     eligibilityReads++;
+    assert.equal(where.removedAt, null);
     assert.deepEqual(where.verificationStatus, { in: ['PENDING', 'APPROVED'] });
     assert.deepEqual(select, { categoryId: true });
     return skills.filter(skill => skill.providerId === where.providerId &&

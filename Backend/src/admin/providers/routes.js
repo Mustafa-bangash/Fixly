@@ -6,7 +6,8 @@ import { createProviderControllers } from "./controllers.js";
 import { createProviderRepository } from "./repository.js";
 import { createProviderService } from "./service.js";
 import { validateList, validateIds, validateHistoryPage, validateReason,
-  validateInterviewSchedule, validateInterviewReschedule, validateInterviewResult } from "./validation.js";
+  validateInterviewSchedule, validateInterviewReschedule, validateInterviewResult,
+  validateAssessmentSchedule, validateSkillApproval, validateSkillReason, validateFinalApproval } from "./validation.js";
 
 export function providerRoutes({ origin, auth, db, fetchDocument }) {
   const router = Router();
@@ -34,5 +35,29 @@ export function providerRoutes({ origin, auth, db, fetchDocument }) {
   router.patch(interview + "/result", write("providers:interviews:review"), validateInterviewResult, controllers.interviewResult);
   router.get(interview + "/history", access, requirePermission("providers:interviews:audit:read"),
     validateIds, validateHistoryPage, controllers.interviewHistory);
+  const skill = "/:providerId/skills/:skillId";
+  const approval = "/:providerId/approval";
+  const skillReview = write("providers:skills:review");
+  router.patch(skill + "/approve", skillReview, validateSkillApproval, controllers.approval("approve"));
+  router.patch(skill + "/reject", skillReview, validateSkillReason, controllers.approval("reject"));
+  router.patch(skill + "/reopen", write("providers:skills:reopen"), validateSkillReason, controllers.approval("reopen"));
+  router.get(approval + "/eligibility", access, requirePermission("providers:approval:read"),
+    validateIds, controllers.approval("eligibility"));
+  router.post(approval, write("providers:approval:approve"), validateFinalApproval, controllers.approval("final"));
+  router.get(approval + "/history", access, requirePermission("providers:approval:audit:read"),
+    validateIds, validateHistoryPage, controllers.approval("history"));
+
+  const assessment = skill + "/assessment";
+  const assessmentSchedule = "providers:skill-assessments:schedule";
+  router.get(assessment, access, requirePermission("providers:skill-assessments:read"),
+    validateIds, controllers.approval("details", true));
+  router.get(assessment + "/eligible-interviewers", access, requirePermission(assessmentSchedule),
+    validateIds, controllers.approval("lookup", true));
+  router.post(assessment + "/schedule", write(assessmentSchedule),
+    validateAssessmentSchedule, controllers.approval("schedule", true));
+  router.patch(assessment + "/reschedule", write(assessmentSchedule),
+    validateInterviewReschedule, controllers.approval("reschedule", true));
+  router.patch(assessment + "/result", write("providers:skill-assessments:review"),
+    validateInterviewResult, controllers.approval("result", true));
   return router;
 }

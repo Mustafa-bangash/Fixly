@@ -60,7 +60,7 @@ before(async () => {
   await verificationDb.exec(`
     CREATE TABLE "User" (id text PRIMARY KEY, role text, "isVerified" boolean);
     CREATE TABLE "ProviderProfile" ("userId" text PRIMARY KEY, "isVerified" boolean);
-    CREATE TABLE "ProviderSkill" ("providerId" text, "categoryId" text, "verificationStatus" text);
+    CREATE TABLE "ProviderSkill" ("providerId" text, "categoryId" text, "verificationStatus" text, "removedAt" timestamp);
   `);
   prisma.$queryRaw = async (strings, ...values) => {
     const sql = Prisma.sql(strings, ...values);
@@ -81,7 +81,7 @@ before(async () => {
   });
   prisma.providerSkill.findMany = async ({ where, select }) => {
     calls.skills++;
-    assert.deepEqual(where, { providerId: 'provider', verificationStatus: { in: ['PENDING', 'APPROVED'] } });
+    assert.deepEqual(where, { providerId: 'provider', removedAt: null, verificationStatus: { in: ['PENDING', 'APPROVED'] } });
     assert.deepEqual(select, { categoryId: true });
     return skills.filter(s => s.providerId === where.providerId && where.verificationStatus.in.includes(s.verificationStatus))
       .map(s => ({ categoryId: s.categoryId }));

@@ -45,8 +45,39 @@ const interviewErrors = {
   INTERVIEW_DATE_NOT_FUTURE: [400, "Choose a future interview date and time."],
 };
 
+const approvalErrors = {
+  ...interviewErrors,
+  INVALID_INPUT: [400, "Enter valid approval or assessment fields."],
+  SKILL_NOT_FOUND: [404, "Active provider skill not found."],
+  SKILL_STALE_REVISION: [409, "The skill changed. Refresh and try again."],
+  SKILL_NOT_PENDING: [409, "Only pending skills can be reviewed."],
+  SKILL_NOT_REJECTED: [409, "Only rejected skills can be reopened."],
+  SKILL_APPROVAL_INELIGIBLE: [409, "Approve the required documents, unblock uploads and pass the provider interview first."],
+  SKILL_ASSESSMENT_REQUIRED: [409, "The skill assessment must pass before approval."],
+  SKILL_ASSESSMENT_INELIGIBLE: [409, "The skill must be pending and require assessment."],
+  PROVIDER_ALREADY_APPROVED: [409, "The provider is already professionally verified."],
+  PROVIDER_APPROVAL_INELIGIBLE: [409, "The provider does not meet the final approval requirements."],
+};
+
 export function createProviderService(repository, fetchDocument = fetch) {
   return {
+    async approval(providerId, skillId, staffId, operation, input, assessment) {
+      const result = await repository.approval(providerId, skillId, staffId, operation, input, assessment);
+      if (result.error) {
+        if (assessment && operation === "result" && result.error === "INTERVIEWER_INELIGIBLE") {
+          throw new ProviderReadError(409, result.error, "Reschedule the assessment with eligible interviewers before submitting a result.");
+        }
+        const failure = approvalErrors[result.error];
+        if (!failure) throw new Error("Unexpected provider approval result");
+        throw new ProviderReadError(failure[0], result.error, failure[1]);
+      }
+      if (operation !== "history") return result;
+      const { page } = input;
+      return {
+        history: result.history.slice(0, PAGE_SIZE),
+        pagination: { page, pageSize: PAGE_SIZE, hasNext: page < MAX_PAGE && result.history.length > PAGE_SIZE },
+      };
+    },
     async interview(providerId, staffId, operation, input) {
       const result = await repository.interview(providerId, staffId, operation, input);
       if (result.error) {

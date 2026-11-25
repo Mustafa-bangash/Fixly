@@ -38,6 +38,7 @@ const publicProfileFields = {
       serviceCity: true,
       serviceAreas: true,
       skills: {
+        where: { removedAt: null },
         select: {
           verificationStatus: true,
           category: {
@@ -324,31 +325,47 @@ if (Object.hasOwn(input, "skills")) {
           (category) => category.id,
         );
 
-        // Remove skills the provider has deselected.
-        await tx.providerSkill.deleteMany({
+        // Serialize selection changes with document, interview and approval writes.
+        const [profile] = await tx.$queryRaw`
+          SELECT "isVerified" FROM public."ProviderProfile"
+          WHERE "userId" = ${userId} FOR NO KEY UPDATE
+        `;
+        if (!profile) throw new AppError("Technician profile not found", 404);
+
+        await tx.providerSkill.updateMany({
+          data: { removedAt: new Date(), reviewRevision: { increment: 1 } },
           where: {
             providerId: userId,
+            removedAt: null,
             ...(categoryIds.length > 0
               ? { categoryId: { notIn: categoryIds } }
               : {}),
           },
         });
 
-        // Create new skills or keep existing ones unchanged.
-        for (const category of requestedCategories) {
-          await tx.providerSkill.upsert({
+        if (profile.isVerified) {
+          await tx.providerSkill.updateMany({
             where: {
-              providerId_categoryId: {
-                providerId: userId,
-                categoryId: category.id,
-              },
+              providerId: userId, categoryId: { in: categoryIds }, removedAt: { not: null },
+              verificationStatus: "PENDING",
             },
-            create: {
-              providerId: userId,
-              categoryId: category.id,
-            },
-            update: {},
+            data: { assessmentRequired: true },
           });
+        }
+
+        await tx.providerSkill.updateMany({
+          where: { providerId: userId, categoryId: { in: categoryIds }, removedAt: { not: null } },
+          data: { removedAt: null, reviewRevision: { increment: 1 } },
+        });
+
+        // Let the database set review defaults so the profile writer only
+        // needs INSERT on selection fields. Retained rows keep their decision.
+        for (const category of requestedCategories) {
+          await tx.$executeRaw`
+            INSERT INTO public."ProviderSkill" (id, "providerId", "categoryId", "assessmentRequired")
+            VALUES (${randomUUID()}, ${userId}, ${category.id}, ${profile.isVerified})
+            ON CONFLICT ("providerId", "categoryId") DO NOTHING
+          `;
         }
       }
 

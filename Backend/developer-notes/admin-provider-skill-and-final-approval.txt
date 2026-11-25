@@ -1,0 +1,145 @@
+Module 4.2 Feature 4 — Individual Skill Approval and Final Provider Approval
+
+Admin entry point
+  Shared Express mount /api/admin/providers. Routes, validation, service and
+  parameterized repository calls live in src/admin/providers. Writes use the
+  existing session, panel permission, granular permission, Origin and CSRF checks.
+
+Database
+  Drain and stop every old profile skill writer before applying migration
+  20261127000000_provider_skill_approval. Confirm the target migration ledger
+  and take a backup. Use the trusted migration owner and regenerate Prisma.
+  Reapply prisma/admin-provider-read-grants.sql, retain previous Admin grants
+  and apply prisma/admin-provider-approval-grants.sql as the migration owner.
+  Verify the fixed search paths, ownership and exact execution grants. The
+  grant script fails as a transaction on unsafe ACLs or runtime privileges.
+  AdminStaff reads remain available for authentication. The grant script
+  rejects Admin runtime writes through table, column, PUBLIC or inherited
+  grants. Trusted staff management retains its existing access.
+  Assign staff permissions explicitly. Resume traffic only with updated writers.
+
+  On rollback, disable affected writes first. Keep the migrated audit data and
+  preserved skill rows. Use a compatible soft-removal writer or keep skill
+  writes blocked until a forward repair. See the feature document for backup
+  restore sequencing and persistent migration ledger handling.
+
+Mechanics
+  Profile edits soft-remove skills and restore their IDs and decision metadata.
+  Last approved skill removal preserves professional verification and existing
+  active-skill eligibility. A pending skill reactivated after approval requires
+  a fresh assessment, including one originally submitted before verification.
+  Reopening an original rejected skill after verification requires reassessment.
+  Final approval and skill selection serialize on the provider profile lock.
+  Rejection and removal cancel scheduled appointments atomically. Current skill
+  assessment payloads hide meeting links outside SCHEDULED. Privileged Admin
+  approval history retains historical links in immutable snapshots.
+  Retrying requires both skill and assessment revisions. Result submission
+  rechecks assigned interviewer eligibility under account and profile locks.
+  Original interview records and immutable decision and appointment audit
+  snapshots are separate from skill assessments.
+  Both appointment functions share a strict UTC parser matching HTTP calendar,
+  time and fractional precision rules. PostgreSQL normalization of 24:00:00
+  and leap seconds is rejected.
+
+Tests and frontend integration
+  The real PostgreSQL tests use FIXLY_APPROVAL_TEST_DATABASE_URL on a disposable
+  migrated database. The restricted provider fixture uses production profile and
+  verification endpoints with column-level assessment reads. The skill insert
+  uses database defaults for review fields. The migration-owned skill trigger
+  performs assessment transitions without direct provider assessment writes.
+  The Admin runtime exercises permissioned endpoints and checks SQL denials.
+  Bid submission and acceptance each race profile skill deselection in both
+  commit orders and both verification modes. Confirmed bookings still work.
+
+  On isolated PostgreSQL 19 fixtures, focused Feature 4 passed 17 of 17, the
+  complete Admin suite passed 33 of 33, and the backend passed 291 of 297.
+  The six known profile PATCH cases failed. No tests were skipped. Prisma
+  validation, generation, all 26 migrations, schema drift and whitespace
+  checks passed. The development database was untouched during final review.
+  See the feature document for commands, endpoint and permission tables,
+  frontend guidance, and deployment and rollback instructions.
+
+  docs/Module-4.2-Service-Provider-Management/Feature-04-Provider-Skill-and-Final-Approval.md
+
+Verification traceability
+  Migration refers to prisma/migrations/20261127000000_provider_skill_approval/migration.sql.
+  Approval DB and Provider Runtime refer to providerApprovalDatabase.test.js
+  and providerApprovalRuntimeDatabase.test.js under src/admin/test.
+  Feature documentation refers to the Feature 4 path above.
+
+   1. RESOLVED — Pending skill reactivation bypass.
+      Migration, fixly_sync_skill_assessment and fixly_admin_provider_approval.
+      Approval DB reactivation assertions passed. The original pending skill
+      required reassessment and its approval attempt returned SKILL_ASSESSMENT_REQUIRED.
+   2. RESOLVED — SECURITY DEFINER ownership and execution grants.
+      Migration and prisma/admin-provider-approval-grants.sql.
+      Approval DB rejected changed owners, search paths, PUBLIC and outsider
+      EXECUTE and runtime grant options. Restricted runtime execution passed.
+   3. RESOLVED — Interviewer eligibility at result submission.
+      Migration, fixly_admin_provider_skill_assessment.
+      Approval DB's concurrent peer-removal subtest passed. Staff permission
+      removal also blocked the result, and a replacement interviewer could proceed.
+   4. RESOLVED — Invalid scheduled assessment cancellation.
+      Migration, fixly_sync_skill_assessment.
+      Approval DB passed rejection, deselection and rollback assertions. The
+      schedule moved to CANCELLED on committed rejection or deselection.
+   5. RESOLVED — Assessment retry revision protection.
+      Migration and src/admin/providers/validation.js.
+      Approval DB passed missing and stale assessment revision checks and
+      stale skill revision checks. Valid retries advanced the attempt.
+   6. RESOLVED — Production endpoint, security and concurrency coverage.
+      src/admin/providers/routes.js, src/createApp.js and the Migration.
+      Approval DB and Provider Runtime passed on PostgreSQL. The full Admin
+      run passed 33/33, including original interview and document upload races.
+   7. RESOLVED — Original interview and skill assessment rule parity.
+      Migration and src/admin/providers/validation.js.
+      Approval DB's shared appointment validation and direct UTC parity tests
+      passed. src/admin/test/providerInterviews.test.js passed the original workflow.
+   8. RESOLVED — Safe rollout and rollback sequencing.
+      Migration, prisma/admin-provider-approval-grants.sql and Feature documentation.
+      All 26 migrations deployed to fresh fixtures. A separate 25-migration
+      fixture upgraded to 26 and accepted the runtime grants via psql with
+      ON_ERROR_STOP. Restoring its pre-feature dump to another disposable
+      database recovered the 25-entry ledger and pre-feature schema. The
+      production writer drain and reconciliation steps are documented.
+   9. RESOLVED — Meeting links and privileged audit snapshots.
+      Feature documentation, Migration and src/repositories/technicianDocumentRepository.js.
+      Approval DB passed Admin and provider cancellation redaction and privileged
+      history assertions retaining the scheduled and completed meeting URL.
+  10. RESOLVED — Intended provider and Admin grants.
+      prisma/admin-provider-approval-grants.sql, prisma/admin-auth-grants.sql
+      and Migration. Provider Runtime passed profile and verification endpoints
+      with restricted access. Approval DB passed as the Admin runtime with a
+      persisted session and confirmed direct table writes were denied.
+  11. RESOLVED — Bid submission and acceptance versus skill deselection.
+      src/services/profileService.js, src/services/repairRequestService.js and
+      src/services/providerRequestEligibility.js. All eight Approval DB
+      transaction-order scenarios passed across both verification modes.
+  12. RESOLVED — Keep verification after last approved skill removal.
+      src/services/profileService.js and Migration.
+      Approval DB passed the last-approved-skill removal assertion, which
+      retained professional verification and cleared eligibility for that skill.
+  13. RESOLVED — Fresh assessment for reopened original rejected skills.
+      Migration, fixly_admin_provider_approval.
+      Approval DB passed reopening of the original rejected skill after final
+      approval and rejected approval without a fresh assessment.
+  14. RESOLVED — Separate assessment for reactivated pending skills.
+      Migration, fixly_sync_skill_assessment and fixly_admin_provider_skill_assessment.
+      Approval DB passed reactivation and separate assessment assertions.
+      The original provider interview remained PASS independently.
+  15. RESOLVED — Cancel for removal or rejection and reschedule upon eligibility loss.
+      Migration, fixly_sync_skill_assessment and fixly_admin_provider_skill_assessment.
+      Approval DB passed both cancellation paths and the eligibility-loss
+      conflict followed by rescheduling with an eligible interviewer.
+  16. RESOLVED — AdminStaff authorization privilege protection.
+      prisma/admin-provider-approval-grants.sql.
+      Approval DB's effective AdminStaff write privilege subtest passed.
+      Table and column writes and PUBLIC and inherited access aborted the
+      grant transaction with neither approval execution grant installed.
+      Admin runtime staff reads and trusted staff updates passed.
+  17. RESOLVED — SQL and HTTP timestamp validation parity.
+      Migration, fixly_provider_appointment_time and both scheduling
+      functions, and src/admin/providers/validation.js. Approval DB's direct
+      PostgreSQL parity subtest passed for both functions, including valid
+      leap dates with and without milliseconds, ISO year zero reaching the
+      future-date check, and invalid 24:00:00Z and leap seconds.

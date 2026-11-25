@@ -138,5 +138,17 @@ export async function getProviderVerificationStatus(providerId) {
       documentUploadsBlocked: provider.verificationState?.documentUploadsBlocked ?? false,
     },
     interview: provider.interview,
+    professionalVerification: {
+      isVerified: provider.isVerified,
+      approvedAt: provider.professionallyApprovedAt,
+    },
+    skills: provider.skills.map(({ category, assessment, ...skill }) => ({
+      ...skill,
+      categoryName: category.name,
+      assessment: assessment && {
+        ...assessment,
+        meetingUrl: assessment.status === "SCHEDULED" ? assessment.meetingUrl : null,
+      },
+    })),
   };
 }

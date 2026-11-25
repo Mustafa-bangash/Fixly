@@ -16,10 +16,11 @@ function provider(id = 'provider-1') {
   return { userId: id, isVerified: false, completedJobsCount: 7, baseLatitude: 33, baseLongitude: 73, reliabilityScore: 8,
     user: { fullName: 'Fixture Provider', profilePhotoUrl: null, email: 'PRIVATE', phone: 'PRIVATE', passwordHash: 'PRIVATE', tokenVersion: 9 },
     skills: [
-      { id: 'skill-3', verificationStatus: 'REJECTED', verificationDocUrl: 'PRIVATE', category: { name: 'Painting' } },
-      { id: 'skill-2', verificationStatus: 'APPROVED', verificationDocUrl: 'PRIVATE', reviewedBy: 'PRIVATE', category: { name: 'Plumbing' } },
-      { id: 'skill-1', verificationStatus: 'APPROVED', verificationDocUrl: 'PRIVATE', category: { name: 'Carpenter' } },
-      { id: 'skill-4', verificationStatus: 'PENDING', verificationDocUrl: 'PRIVATE', category: { name: 'Electrician' } },
+      { id: 'skill-3', removedAt: null, verificationStatus: 'REJECTED', verificationDocUrl: 'PRIVATE', category: { name: 'Painting' } },
+      { id: 'skill-2', removedAt: null, verificationStatus: 'APPROVED', verificationDocUrl: 'PRIVATE', reviewedBy: 'PRIVATE', category: { name: 'Plumbing' } },
+      { id: 'skill-1', removedAt: null, verificationStatus: 'APPROVED', verificationDocUrl: 'PRIVATE', category: { name: 'Carpenter' } },
+      { id: 'removed', removedAt: new Date(), verificationStatus: 'APPROVED', category: { name: 'Removed' } },
+      { id: 'skill-4', removedAt: null, verificationStatus: 'PENDING', verificationDocUrl: 'PRIVATE', category: { name: 'Electrician' } },
     ],
   };
 }
@@ -165,7 +166,7 @@ test('rating means/counts are calculated for unique page providers in one query'
   const result = await get(); assert.deepEqual(result.body.offers.find(offer => offer.provider.id === 'provider-1').provider.rating, { average: 4.5, count: 2 }); assert.equal(queries.filter(query => query.kind === 'ratings').length, 1);
   assert.deepEqual(new Set(queries.find(query => query.kind === 'ratings').where.providerId.in), new Set(['provider-1', 'provider-2']));
 });
-test('only APPROVED skill category names are returned with no documents or moderation fields', async () => { const result = await get(); assert.deepEqual(result.body.offers[0].provider.verifiedSkills, ['Carpenter', 'Plumbing']); const selected = queries.find(query => query.kind === 'list').select.provider.select.skills; assert.deepEqual(selected.where, { verificationStatus: 'APPROVED' }); });
+test('only APPROVED skill category names are returned with no documents or moderation fields', async () => { const result = await get(); assert.deepEqual(result.body.offers[0].provider.verifiedSkills, ['Carpenter', 'Plumbing']); const selected = queries.find(query => query.kind === 'list').select.provider.select.skills; assert.deepEqual(selected.where, { verificationStatus: 'APPROVED', removedAt: null }); });
 test('Decimal serialization preserves precision and priceAsc sorts exact database decimal values', async () => {
   bids = [bid('bigger', 'PENDING', '99999999999999.1234567892'), bid('smaller', 'PENDING', '99999999999999.1234567891')];
   const result = await get({ query: '?sort=priceAsc' }); assert.deepEqual(result.body.offers.map(offer => offer.id), ['smaller', 'bigger']); assert.equal(result.body.offers[0].price, '99999999999999.1234567891');

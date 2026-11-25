@@ -7,7 +7,7 @@ const databaseUrl = process.env.FIXLY_CANCELLATION_TEST_DATABASE_URL;
 test('cancellation serializes with bid, booking and messaging writes in PostgreSQL', {
   skip: !databaseUrl && 'Requires an opt-in disposable PostgreSQL database with migrations applied',
 }, async t => {
-  assert.equal(new URL(databaseUrl).pathname, '/fixly_cancellation_test', 'Use a disposable cancellation test database');
+  assert.match(new URL(databaseUrl).pathname, /^\/fixly_cancellation_test(?:_[a-z0-9]+)?$/, 'Use a disposable cancellation test database');
   process.env.DATABASE_URL = databaseUrl;
   const { prisma } = await import('../src/config/prisma.js');
   const { cancelRepairRequest, getMyRepairRequest } = await import('../src/services/repairRequestService.js');

@@ -57,7 +57,11 @@ test("provider review uses scoped grants, independent permissions, and redacted 
   `, [documentId, providerId, asset, legacyDocumentId]);
   await db.exec("CREATE ROLE fixly_admin_auth_runtime NOLOGIN; CREATE ROLE unrelated NOLOGIN");
   const providerGrants = await readFile(new URL("admin-provider-read-grants.sql", prisma), "utf8");
-  await db.exec(providerGrants.replace('d."correctionReason"', 'd."rejectionReason"'));
+  const legacyGrants = providerGrants
+    .replace('d."correctionReason"', 'd."rejectionReason"')
+    .replace(/, s\."reviewRevision",\s+s\."assessmentRequired", s\."rejectionReason"/, '')
+    .replace(/\s+WHERE s\."removedAt" IS NULL/, '');
+  await db.exec(legacyGrants);
   await db.query(`
     UPDATE "ProviderDocument" SET status = 'REJECTED', "reviewedBy" = 'legacy-reviewer',
       "reviewedAt" = '2026-11-01 10:15:00', "rejectionReason" = 'Legacy reason' WHERE id = $1
@@ -81,6 +85,13 @@ test("provider review uses scoped grants, independent permissions, and redacted 
   assert.equal((await db.query("SELECT status FROM public.fixly_admin_provider_documents WHERE id = $1",
     [legacyDocumentId])).rows[0].status, "CORRECTION_REQUIRED");
   await db.exec("RESET ROLE");
+  for (const name of [
+    "20261120000200_admin_authentication", "20261121000000_remove_admin_mfa",
+    "20261125000000_provider_interview_management", "20261126000000_harden_provider_interviews",
+    "20261127000000_provider_skill_approval",
+  ]) {
+    await db.exec(await readFile(new URL(`migrations/${name}/migration.sql`, prisma), "utf8"));
+  }
   for (const script of ["admin-provider-read-grants.sql", "admin-customer-search-grants.sql"]) {
     await db.exec(await readFile(new URL(script, prisma), "utf8"));
   }
@@ -144,6 +155,7 @@ test("provider review uses scoped grants, independent permissions, and redacted 
   assert.equal(provider.isVerified, true);
   assert.deepEqual(provider.skills, [{
     id: "skill-1", categoryId: "electrical", categoryName: "Electrical", verificationStatus: "APPROVED", reviewedAt: null,
+    reviewRevision: 1, assessmentRequired: false, rejectionReason: null,
   }]);
   assert.equal(provider.documents.find(d => d.id === documentId).status, "PENDING");
   for (const hidden of [password, asset, "publicId", "resourceType", "private-skill", "reviewedBy"]) {

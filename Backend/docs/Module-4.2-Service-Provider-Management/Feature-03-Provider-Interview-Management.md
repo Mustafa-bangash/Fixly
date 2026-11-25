@@ -35,7 +35,7 @@ Example schedule request
 }
 ```
 
-Send UTC ISO timestamps with seconds and optional three-digit milliseconds. Supported HTTPS links are Google Meet meeting codes and Zoom `/j/<9–11 digits>` or `/my/<name>` links on zoom.us or one of its subdomains. Query parameters such as Zoom's `pwd` are accepted. The URL limit is 2,048 characters. For rescheduling, send the same fields plus a trimmed, nonempty `reason` of up to 1,000 characters and the current `revision`.
+Send UTC ISO timestamps ending in `Z`, with seconds and optional three-digit milliseconds. Use valid calendar dates and hours from `00` through `23`. Supported HTTPS links are Google Meet meeting codes and Zoom `/j/<9–11 digits>` or `/my/<name>` links on zoom.us or one of its subdomains. Query parameters such as Zoom's `pwd` are accepted. The URL limit is 2,048 characters. For rescheduling, send the same fields plus a trimmed, nonempty `reason` of up to 1,000 characters and the current `revision`.
 
 Example result request
 
@@ -119,3 +119,8 @@ The full backend suite ran all `*.test.js` files with disposable PostgreSQL fixt
 Prisma schema validation passed. The interview suite reported 1 passed and 0 failed. The Admin regression suite reported 14 passed, 0 failed, and 1 skipped (the disposable PostgreSQL document-review test). The marketplace profile suite reported 25 passed and 6 failed.
 
 Baseline commit `20f5724` reproduced the same six failing profile tests, with database authentication errors because the temporary worktree had no `.env`. The investigation identified a missing `prisma.$transaction` mock and a mock helper that incorrectly required `select`. Temporarily correcting both mocks in the baseline worktree yielded 31 passed and 0 failed. The diagnostic mocks provide no evidence about real transaction atomicity or rollback. The temporary changes were restored and the worktree was removed. These findings strongly indicate that the marketplace test failures predate Feature 3.
+
+
+## Feature 4 integration
+
+[Feature 4](Feature-04-Provider-Skill-and-Final-Approval.md) shares appointment validation and the document gate with original interviews. Both interviewer lookups and assignment checks exclude removed skills. Skill assessments also recheck interviewer eligibility at result submission, require assessment revision on retries, and cancel on candidate skill removal or rejection. The original provider interview remains the final approval prerequisite and retains its own record and lifecycle.

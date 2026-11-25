@@ -40,9 +40,10 @@ export function validateList(req, res, next) {
 }
 
 export function validateIds(req, res, next) {
-  const { providerId, documentId } = req.params;
-  if (!isProviderUuid(providerId) || (documentId !== undefined && !isProviderUuid(documentId))) {
-    return res.status(400).json({ error: { code: "INVALID_ID", message: "Invalid provider or document ID." } });
+  const { providerId, documentId, skillId } = req.params;
+  if (!isProviderUuid(providerId) || (documentId !== undefined && !isProviderUuid(documentId)) ||
+      (skillId !== undefined && !isProviderUuid(skillId))) {
+    return res.status(400).json({ error: { code: "INVALID_ID", message: "Invalid provider, document or skill ID." } });
   }
   return next();
 }
@@ -51,8 +52,8 @@ const appointmentFields = ["scheduledAt", "meetingUrl", "adminInterviewerId", "p
 const utcDate = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 const meetingLink = /^https:\/\/(?:meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}|(?:[a-z0-9-]+\.)?zoom\.us\/(?:j\/\d{9,11}|my\/[A-Za-z0-9._-]+))(?:\?[A-Za-z0-9._~!$&'()*+,;=:@%/?-]+)?$/;
 
-function invalidInterviewInput(res) {
-  return res.status(400).json({ error: { code: "INVALID_INPUT", message: "Enter valid interview fields." } });
+function invalidInput(res, message) {
+  return res.status(400).json({ error: { code: "INVALID_INPUT", message } });
 }
 
 function cleanText(value, max) {
@@ -65,30 +66,42 @@ function validDate(value) {
   return new Date(value).toISOString() === canonical;
 }
 
-function validateInterviewBody(fields) {
+function validateProviderBody(fields, { allowEmpty = false, optionalFields = [], message = "Enter valid interview fields." } = {}) {
   return (req, res, next) => {
     const body = req.body;
+    if (allowEmpty && body === undefined && !req.get("Transfer-Encoding") &&
+        Number(req.get("Content-Length") ?? 0) === 0) return next();
+    const inputFields = fields.concat(optionalFields.filter(field => body && Object.hasOwn(body, field)));
     if (!req.is("application/json") || !body || Array.isArray(body) ||
-        Object.keys(body).length !== fields.length ||
-        fields.some(field => !Object.hasOwn(body, field) || (field === "revision"
+        Object.keys(body).length !== inputFields.length ||
+        inputFields.some(field => !Object.hasOwn(body, field) || (["revision", "skillRevision"].includes(field)
           ? !Number.isInteger(body[field]) || body[field] < 1 || body[field] > 2147483647
           : typeof body[field] !== "string"))) {
-      return invalidInterviewInput(res);
+      return invalidInput(res, message);
     }
     if (fields.includes("scheduledAt") &&
         (!validDate(body.scheduledAt) || body.meetingUrl.length > 2048 || !meetingLink.test(body.meetingUrl) ||
          /\s/.test(body.meetingUrl) || !isProviderUuid(body.adminInterviewerId) || !isProviderUuid(body.providerInterviewerId))) {
-      return invalidInterviewInput(res);
+      return invalidInput(res, message);
     }
-    if (fields.includes("reason") && !cleanText(body.reason, 1000)) return invalidInterviewInput(res);
+    if (fields.includes("reason") && !cleanText(body.reason, 1000)) return invalidInput(res, message);
     if (fields.includes("notes") && (!["PASS", "FAIL"].includes(body.status) || !cleanText(body.notes, 4000))) {
-      return invalidInterviewInput(res);
+      return invalidInput(res, message);
     }
-    res.locals.interviewInput = Object.fromEntries(fields.map(field => [field, field === "revision" ? body[field] : body[field].trim()]));
+    res.locals.interviewInput = Object.fromEntries(inputFields.map(field => [field, typeof body[field] === "number" ? body[field] : body[field].trim()]));
     return next();
   };
 }
 
-export const validateInterviewSchedule = validateInterviewBody(appointmentFields);
-export const validateInterviewReschedule = validateInterviewBody([...appointmentFields, "reason", "revision"]);
-export const validateInterviewResult = validateInterviewBody(["status", "notes", "revision"]);
+export const validateInterviewSchedule = validateProviderBody(appointmentFields);
+export const validateInterviewReschedule = validateProviderBody([...appointmentFields, "reason", "revision"]);
+export const validateInterviewResult = validateProviderBody(["status", "notes", "revision"]);
+
+export const validateAssessmentSchedule = validateProviderBody([...appointmentFields, "skillRevision"], { optionalFields: ["revision"] });
+const skillReviewInput = { message: "Enter a valid skill revision and any required reason." };
+export const validateSkillApproval = validateProviderBody(["revision"], skillReviewInput);
+export const validateSkillReason = validateProviderBody(["revision", "reason"], skillReviewInput);
+export const validateFinalApproval = validateProviderBody([], {
+  allowEmpty: true,
+  message: "Send an empty approval request.",
+});

@@ -168,3 +168,14 @@ One shared security defect was fixed: requireAuth logged raw unexpected error me
 Final automated result: 31 passed, 0 failed, 0 skipped using `node --import tsx --test test/profile.test.js` from Backend. Prisma and Cloudinary were mocked. Syntax checks passed for app, profile modules, auth middleware and tests; `git diff --check` passed. No lint command is configured. The unrelated emailTest.js was inspected but not executed because it sends a real email and is outside this review.
 
 Merge assessment: customer functionality is suitable for merging into development with the cleanup limitations tracked. This is not production-readiness approval or a sign-off on provider manual testing. Failed Cloudinary deletion and process termination between upload, database update and cleanup can leave orphan assets. There is no durable photo cleanup queue; logs need operational retention/manual reconciliation, and retrying deletion must first verify the asset is not currently referenced. Unknown/legacy URLs are intentionally retained. Real database error/transaction semantics are represented by mocks rather than fault-injected PostgreSQL integration tests. No schema/configuration changes, commits or pushes were made.
+
+
+## Provider skill selection
+
+Send the complete set of skill category names in the existing profile update.
+Deselection hides a skill from active profile lists and eligibility and cancels
+any scheduled assessment atomically. Selecting it again restores the same skill ID,
+decision and review metadata. A pending skill reactivated after final approval
+requires a fresh skill assessment. Removing the last approved skill retains
+professional verification. Send an empty array to deselect all skills. See [Module 4.2 Feature 4](Module-4.2-Service-Provider-Management/Feature-04-Provider-Skill-and-Final-Approval.md)
+for review rules and the provider verification status response.

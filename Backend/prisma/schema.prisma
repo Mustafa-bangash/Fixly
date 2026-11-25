@@ -64,6 +64,10 @@ model ProviderProfile {
   serviceCity        String?
   serviceAreas       String[] @default([])
   isVerified         Boolean  @default(false)
+  professionallyApprovedBy String?
+  professionallyApprovedAt DateTime?
+  approvalHistory ProviderApprovalAudit[]
+  peerSkillAssessments ProviderSkillAssessment[] @relation("SkillAssessmentPeer")
   reliabilityScore   Float    @default(0)
   completedJobsCount Int      @default(0)
   cancelledJobsCount Int      @default(0)
@@ -110,7 +114,55 @@ model ProviderSkill {
   reviewedBy         String?
   reviewedAt         DateTime?
 
+  removedAt DateTime?
+  rejectionReason String?
+  reviewRevision Int @default(1)
+  assessmentRequired Boolean @default(false)
+  assessment ProviderSkillAssessment?
+  approvalHistory ProviderApprovalAudit[]
+
   @@unique([providerId, categoryId])
+}
+
+model ProviderSkillAssessment {
+  id String @id @default(uuid())
+  skillId String @unique
+  skill ProviderSkill @relation(fields: [skillId], references: [id], onDelete: Restrict)
+  scheduledAt DateTime?
+  meetingUrl String?
+  status ProviderSkillAssessmentStatus @default(PENDING)
+  adminInterviewerId String?
+  adminInterviewer AdminStaff? @relation(fields: [adminInterviewerId], references: [userId], onDelete: Restrict)
+  providerInterviewerId String?
+  providerInterviewer ProviderProfile? @relation("SkillAssessmentPeer", fields: [providerInterviewerId], references: [userId], onDelete: Restrict)
+  revision Int @default(1)
+  attempt Int @default(1)
+  notes String?
+  reviewedBy String?
+  reviewedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([adminInterviewerId])
+  @@index([providerInterviewerId])
+}
+
+model ProviderApprovalAudit {
+  id String @id
+  providerId String
+  provider ProviderProfile @relation(fields: [providerId], references: [userId], onDelete: Restrict, onUpdate: NoAction)
+  skillId String?
+  skill ProviderSkill? @relation(fields: [skillId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  action String
+  reason String?
+  adminStaffId String
+  adminEmail String
+  previous Json?
+  current Json
+  createdAt DateTime
+
+  @@index([providerId, createdAt, id])
+  @@index([skillId])
 }
 
 enum VerificationStatus {
@@ -135,6 +187,14 @@ enum ProviderDocumentReviewAction {
   DOCUMENT_APPROVED
   CORRECTION_REQUESTED
   UPLOADS_UNBLOCKED
+}
+
+enum ProviderSkillAssessmentStatus {
+  PENDING
+  SCHEDULED
+  PASS
+  FAIL
+  CANCELLED
 }
 
 enum ProviderInterviewStatus {
@@ -674,6 +734,7 @@ model PendingProviderRegistration {
 }
 
 model AdminStaff {
+  skillAssessments ProviderSkillAssessment[]
   userId              String    @id
   user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   email               String    @unique

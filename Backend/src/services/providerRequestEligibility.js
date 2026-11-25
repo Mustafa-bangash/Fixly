@@ -7,7 +7,7 @@ export function isRepairRequestId(id) {
 
 export async function eligibleCategoryIds(tx, userId) {
   const skills = await tx.providerSkill.findMany({
-    where: { providerId: userId, verificationStatus: { in: ["PENDING", "APPROVED"] } },
+    where: { providerId: userId, removedAt: null, verificationStatus: { in: ["PENDING", "APPROVED"] } },
     select: { categoryId: true },
   });
   return skills.map(skill => skill.categoryId);
@@ -38,7 +38,7 @@ export async function bidProviderBlockReason(tx, { providerId, categoryId, lock 
     JOIN "ProviderProfile" AS profile ON profile."userId" = account.id
     JOIN "ProviderSkill" AS skill ON skill."providerId" = profile."userId"
     WHERE account.id = ${providerId} AND account.role = 'PROVIDER' AND account."isVerified"
-      AND skill."categoryId" = ${categoryId}
+      AND skill."categoryId" = ${categoryId} AND skill."removedAt" IS NULL
     ${lock ? Prisma.sql`FOR SHARE OF account, profile, skill` : Prisma.empty}
   `;
   return provider ? provider.reason : "UNAVAILABLE";

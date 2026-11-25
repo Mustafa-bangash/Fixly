@@ -240,3 +240,8 @@ Invalid upload content (400)
 Admin audit identity comes from the authenticated session and staff record. Send no actor or status fields. Audit records have no edit or delete endpoints and are never part of the provider response. The Admin API has no dedicated current verification state read, document rejection action, or approved-document replacement workflow.
 
 [Feature 3 provider interviews](Feature-03-Provider-Interview-Management.md) uses the approved document statuses and upload block state as scheduling prerequisites. Interview writes share the candidate profile lock with document review and upload persistence. The Admin interview API requires a revision for rescheduling and recording results. The candidate verification response continues to expose only status, appointment time and meeting link for an existing interview.
+
+
+## Feature 4 integration
+
+[Feature 4](Feature-04-Provider-Skill-and-Final-Approval.md) uses the same approved required documents and upload block state for skill and final approval. Original interview and additional assessment scheduling use the same document gate. The verification response exposes original interview and skill assessment states separately.

@@ -773,7 +773,7 @@ const publicOfferSelect = {
     userId: true, isVerified: true, completedJobsCount: true,
     user: { select: { fullName: true, profilePhotoUrl: true } },
     skills: {
-      where: { verificationStatus: "APPROVED" },
+      where: { verificationStatus: "APPROVED", removedAt: null },
       orderBy: [{ category: { name: "asc" } }, { id: "asc" }],
       select: { category: { select: { name: true } } },
     },
