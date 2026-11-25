@@ -69,6 +69,24 @@ export const technicianDocumentRepository = {
     const [provider] = await prisma.$transaction([prisma.providerProfile.findUnique({
       where: { userId: providerId },
       select: {
+        isVerified: true,
+        professionallyApprovedAt: true,
+        skills: {
+          where: { removedAt: null },
+          orderBy: { id: "asc" },
+          select: {
+            id: true,
+            categoryId: true,
+            category: { select: { name: true } },
+            verificationStatus: true,
+            reviewedAt: true,
+            rejectionReason: true,
+            assessmentRequired: true,
+            assessment: {
+              select: { status: true, scheduledAt: true, meetingUrl: true, attempt: true, reviewedAt: true },
+            },
+          },
+        },
         verificationState: {
           select: { activeCorrectionCount: true, documentUploadsBlocked: true },
         },

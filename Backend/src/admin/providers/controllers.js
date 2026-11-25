@@ -28,7 +28,13 @@ export function createProviderControllers(service) {
     operation === "history" ? { page: res.locals.page } : res.locals.interviewInput ?? {},
   )), "PROVIDER_INTERVIEW_UNAVAILABLE");
 
+  const approval = (operation, assessment = false) => handle(async (req, res) => res.json(await service.approval(
+    req.params.providerId, req.params.skillId ?? null, req.admin.staffId, operation,
+    operation === "history" ? { page: res.locals.page } : res.locals.interviewInput ?? {}, assessment,
+  )), "PROVIDER_APPROVAL_UNAVAILABLE");
+
   return {
+    approval,
     interviewDetails: interview("details"),
     interviewLookup: interview("lookup"),
     interviewSchedule: interview("schedule"),

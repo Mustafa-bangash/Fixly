@@ -791,3 +791,14 @@ progress belong to future approved work.
 
 Suggested commit message is `feature/provider-job-feed`. All Git operations are
 user-managed.
+
+
+## Provider skill selection
+
+Category eligibility applies to active selected skills. Deselecting a skill
+removes it from discovery, bid submission and new bid acceptance in either
+bidding verification mode. Reselecting restores the same skill decision, with a
+fresh assessment required for a pending skill reactivated after final approval.
+Removing the last approved skill retains professional verification. The existing
+strict and relaxed verification rules apply to active skills. Existing confirmed
+bookings remain available to their parties and can still be started. See [Module 4.2 Feature 4](Module-4.2-Service-Provider-Management/Feature-04-Provider-Skill-and-Final-Approval.md).

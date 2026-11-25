@@ -11,7 +11,7 @@ const databaseUrl = process.env.FIXLY_BID_TEST_DATABASE_URL;
 test("bid submission against disposable PostgreSQL", {
   skip: !databaseUrl && "Requires an opt-in disposable PostgreSQL database with migrations applied",
 }, async t => {
-  assert.equal(new URL(databaseUrl).pathname, "/fixly_bid_test");
+  assert.match(new URL(databaseUrl).pathname, /^\/fixly_bid_test(?:_[a-z0-9]+)?$/);
   process.env.DATABASE_URL = databaseUrl;
   process.env.JWT_SECRET = "fixture-bid-submission-secret";
   process.env.PROVIDER_BID_VERIFICATION_REQUIRED = "true";

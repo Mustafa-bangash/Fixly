@@ -9,7 +9,7 @@ const databaseUrl = process.env.FIXLY_BOOKING_TEST_DATABASE_URL;
 test("booking APIs with disposable PostgreSQL", {
   skip: !databaseUrl && "Requires a disposable migrated fixly_booking_test database",
 }, async t => {
-  assert.equal(new URL(databaseUrl).pathname, "/fixly_booking_test");
+  assert.match(new URL(databaseUrl).pathname, /^\/fixly_booking_test(?:_[a-z0-9]+)?$/);
   process.env.DATABASE_URL = databaseUrl;
   process.env.JWT_SECRET = randomUUID();
   process.env.PROVIDER_BID_VERIFICATION_REQUIRED = "false";

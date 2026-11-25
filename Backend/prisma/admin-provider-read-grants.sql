@@ -27,10 +27,12 @@ WHERE u."role" = 'PROVIDER';
 
 CREATE OR REPLACE VIEW public.fixly_admin_provider_skills WITH (security_barrier = true) AS
 SELECT s."id", s."providerId", s."categoryId", c."name" AS "categoryName",
-       s."verificationStatus", s."reviewedAt" AT TIME ZONE 'UTC' AS "reviewedAt"
+       s."verificationStatus", s."reviewedAt" AT TIME ZONE 'UTC' AS "reviewedAt", s."reviewRevision",
+       s."assessmentRequired", s."rejectionReason"
 FROM public."ProviderSkill" s
 JOIN public."ServiceCategory" c ON c."id" = s."categoryId"
-JOIN public.fixly_admin_provider_profiles p ON p."id" = s."providerId";
+JOIN public.fixly_admin_provider_profiles p ON p."id" = s."providerId"
+WHERE s."removedAt" IS NULL;
 
 CREATE OR REPLACE VIEW public.fixly_admin_provider_documents WITH (security_barrier = true) AS
 SELECT d."id", d."providerId", d."documentType", d."status", d."format",

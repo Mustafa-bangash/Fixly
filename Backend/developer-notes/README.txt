@@ -67,6 +67,9 @@ INDEX AND RECOMMENDED READING ORDER
     Test evidence, operational caveats and documentation discrepancy register.
     Counterpart: ../../Frontend/Fixly-Client/developer-notes/testing-maintenance.txt
 
+18. admin-provider-skill-and-final-approval.txt
+    Admin skill review, final professional approval and skill assessments.
+
 IMPLEMENTATION STATUS AT INSPECTION
 - Implemented code: customer authentication/profile/address/photo; repair draft,
   upload and submit; owned requests/details; dashboard data via existing reads;
@@ -83,7 +86,10 @@ IMPLEMENTATION STATUS AT INSPECTION
 - Mocked: provider onboarding submission, business dashboard stats/jobs/bids,
   job advancement, earnings and reviews. Customer unsupported action/claim shells
   do not persist transactions.
-- Schema/planned only: full professional approval, matching/broadcast writer,
+- Implemented: Admin professional approval, individual skill review and skill
+  assessments. Stop legacy profile skill writers before migration. See item 18
+  for deployment, rollback and PostgreSQL verification details.
+- Schema/planned only: matching/broadcast writer,
   job progression, payment/rating/claim writes, notifications/unread, GPS tracking,
   recurring reminders/repeat-problem workflow and payouts. Read projections of
   some of these models exist; that is different from write functionality.

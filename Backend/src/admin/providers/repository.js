@@ -3,6 +3,13 @@ import { PAGE_SIZE } from "../customers/pagination.js";
 
 export function createProviderRepository(db) {
   return {
+    async approval(providerId, skillId, staffId, operation, input, assessment) {
+      const query = assessment
+        ? "SELECT public.fixly_admin_provider_skill_assessment($1, $2, $3, $4, $5) AS result"
+        : "SELECT public.fixly_admin_provider_approval($1, $2, $3, $4, $5) AS result";
+      const { rows: [row] } = await db.query(query, [providerId, skillId, staffId, operation, input]);
+      return row.result;
+    },
     async interview(providerId, staffId, operation, input) {
       const { rows: [row] } = await db.query(
         "SELECT public.fixly_admin_provider_interview($1, $2, $3, $4) AS result",

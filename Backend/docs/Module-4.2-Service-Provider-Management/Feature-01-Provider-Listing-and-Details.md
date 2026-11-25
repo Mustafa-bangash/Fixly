@@ -144,4 +144,11 @@ Unsupported or missing preview format (409)
 
 ## 7. Important Notes
 
-A provider can have empty `skills` and `documents` arrays. Nullable profile and document fields should render as unavailable. Admin details expose neither raw asset references nor signed document URLs. Document approval and correction use [Feature 2](Feature-02-Provider-Document-Review.md). This feature has no Admin skill editing or review actions.
+A provider can have empty `skills` and `documents` arrays. Nullable profile and document fields should render as unavailable. Admin details expose neither raw asset references nor signed document URLs. Document approval and correction use [Feature 2](Feature-02-Provider-Document-Review.md). Individual skill reviews use [Feature 4](Feature-04-Provider-Skill-and-Final-Approval.md).
+
+
+## Feature 4 integration
+
+Provider details list active skills only and include the skill review revision, rejection reason and assessment requirement used by [Feature 4](Feature-04-Provider-Skill-and-Final-Approval.md).
+
+For assessment status, load the skill assessment endpoint separately. It can return a cancelled appointment for a removed skill whose ID is already known.
