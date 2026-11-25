@@ -80,6 +80,8 @@ model ProviderProfile {
   verificationState ProviderVerificationState?
   documentReviewHistory ProviderDocumentReviewAudit[]
   interview       ProviderInterview?
+  peerInterviews  ProviderInterview[] @relation("ProviderInterviewPeer")
+  interviewHistory ProviderInterviewAudit[]
 }
 
 model ServiceCategory {
@@ -195,11 +197,41 @@ model ProviderInterview {
   scheduledAt DateTime?
   meetingUrl  String?
   status      ProviderInterviewStatus @default(PENDING)
+  adminInterviewerId String?
+  adminInterviewer AdminStaff? @relation(fields: [adminInterviewerId], references: [userId], onDelete: Restrict)
+  providerInterviewerId String?
+  providerInterviewer ProviderProfile? @relation("ProviderInterviewPeer", fields: [providerInterviewerId], references: [userId], onDelete: Restrict)
+  revision    Int @default(1)
+  attempt     Int @default(1)
   notes       String?
   reviewedBy  String?
   reviewedAt  DateTime?
   createdAt   DateTime                @default(now())
   updatedAt   DateTime                @updatedAt
+  @@index([adminInterviewerId])
+  @@index([providerInterviewerId])
+}
+
+enum ProviderInterviewAuditAction {
+  SCHEDULED
+  RETRIED
+  RESCHEDULED
+  RESULT_RECORDED
+}
+
+model ProviderInterviewAudit {
+  id           String                       @id
+  providerId   String
+  provider     ProviderProfile              @relation(fields: [providerId], references: [userId], onDelete: Restrict, onUpdate: NoAction)
+  action       ProviderInterviewAuditAction
+  reason       String?
+  adminStaffId String
+  adminEmail   String
+  previous     Json?
+  current      Json
+  createdAt    DateTime
+
+  @@index([providerId, createdAt, id])
 }
 
 model RepairRequest {
@@ -650,6 +682,7 @@ model AdminStaff {
   permissions         String[]  @default([])
   createdAt           DateTime  @default(now()) @db.Timestamptz(6)
   sessions            AdminSession[]
+  interviews          ProviderInterview[]
 }
 
 model AdminSession {

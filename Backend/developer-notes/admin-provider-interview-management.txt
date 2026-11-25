@@ -1,0 +1,57 @@
+MODULE 4.2 FEATURE 3 - PROVIDER INTERVIEW MANAGEMENT
+
+The Admin provider router mounts details, interviewer lookup, schedule,
+reschedule, result and history under /api/admin/providers/:providerId/interview.
+The marketplace verification-status route reads status, appointment date and
+meeting URL from the existing ProviderInterview row. See the feature document
+for endpoint payloads, errors, permission mapping and frontend integration.
+
+ProviderInterview stores two optional assignments, the attempt counter and the
+interview revision. Result and reschedule require the last read revision. A
+mismatch returns 409 INTERVIEW_STALE_REVISION with no data or audit change. Interview states are PENDING, SCHEDULED, PASS and FAIL. The schedule
+endpoint creates an appointment or authorizes the next attempt after FAIL. The
+assigned Admin, with active review permission, can finalize after the start time.
+A peer qualifies through an approved skill in at least one candidate category
+and a verified provider profile. Passing updates only the interview.
+
+The PostgreSQL function checks permissions and transition rules and writes the
+audit snapshot in the same transaction. It uses the Feature 2 candidate profile
+lock. Schedule and reschedule lock the peer account before acquiring the
+candidate and peer profile locks in ID order, then hold a matching skill pair
+through commit. Reviewer permissions are checked again when recording results.
+The private barrier views project staff, matching providers and history.
+The runtime login gets function execution only for this feature. The audit table
+is append-only and persists across retries. Notes and prior links are retained
+in snapshots and should be displayed only to appropriately permissioned staff.
+Live assignments restrict deletion of the referenced AdminStaff and
+ProviderProfile rows. Audit actors and snapshots survive interviewer deletion
+after the live reference is gone. The candidate audit foreign key restricts
+profile deletion. Legacy rows start at revision 1 and keep nullable assignments.
+Audit snapshots from before hardening can omit revision.
+
+Activation order is both Feature 3 migrations, Prisma generation, then the separate
+prisma/admin-provider-interview-grants.sql script as the migration owner.
+Provision the four explicit permissions on enabled staff via the existing Admin
+access process. A configured Admin Origin, session cookie and CSRF token apply
+as for Feature 2. Coordinate the Admin client update to send revision on PATCH. Legacy scheduled interviews need assigned interviewers and a
+new appointment before review. Meeting links are manually entered and attendance
+is confirmed operationally by the reviewer.
+
+In the previously reported hardening run, Prisma validation and generation
+passed. All 25 migrations deployed to a fresh
+disposable PostgreSQL database. Migration status and the schema diff passed.
+Focused interview tests passed on PGlite (1) and real PostgreSQL (2, including
+the concurrency subtest). All 15 Admin regression tests passed. The full
+backend suite with disposable PostgreSQL fixtures reported 307 passed, 6 failed
+and 0 skipped. The six failures were marketplace profile PATCH tests returning
+404, also reproduced in the standalone profile suite.
+
+Independent verification passed Prisma schema validation. The interview suite
+reported 1 passed and 0 failed. Admin regression reported 14 passed, 0 failed,
+and 1 skipped (the disposable PostgreSQL document-review test). The marketplace
+profile suite reported 25 passed and 6 failed. Baseline diagnostics strongly
+indicate that the marketplace test failures predate Feature 3. See the Tests
+section in the feature document for the baseline investigation and its limits.
+
+Feature document
+../docs/Module-4.2-Service-Provider-Management/Feature-03-Provider-Interview-Management.md
