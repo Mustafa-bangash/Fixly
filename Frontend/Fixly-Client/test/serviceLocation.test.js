@@ -9,7 +9,8 @@ const url = code => `data:text/javascript,${encodeURIComponent(code)}`;
 const hooks = url(`export const useState = v => globalThis.locationUI.state(v);
   export const useEffect = (fn, deps) => globalThis.locationUI.effect(fn, deps);
   export const useRef = v => globalThis.locationUI.ref(v);
-  export const useCallback = fn => fn;`);
+  export const useCallback = fn => fn;
+  export const useMemo = fn => fn();`);
 
 async function compile(name, transform) {
   const source = await readFile(new URL(`../src/components/location/${name}.jsx`, import.meta.url), 'utf8');
@@ -22,8 +23,11 @@ const Fields = await compile('ServiceLocationFields', source => source
 const maplibre = url(`export const setWorkerUrl = () => {};
   export const Map = globalThis.stubMap; export const Marker = globalThis.stubMarker;
   export class NavigationControl {}`);
+const liveMap = url((await readFile(new URL('../src/components/location/useLiveMap.js', import.meta.url), 'utf8'))
+  .replace("'react'", JSON.stringify(hooks)));
 const MapComponent = await compile('ServiceMap', source => source
   .replace("import 'maplibre-gl/dist/maplibre-gl.css';", '')
+  .replace("'./useLiveMap.js'", JSON.stringify(liveMap))
   .replace(/import workerUrl[^;]+;/, "const workerUrl = 'worker';")
   .replace('import.meta.env.VITE_SERVICE_MAP_STYLE_URL', 'undefined')
   .replace("import('maplibre-gl')", `import(${JSON.stringify(maplibre)})`));

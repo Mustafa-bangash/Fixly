@@ -9,6 +9,7 @@ import { ROUTES } from '../../utils/routes.js';
 import { savedServicePoint } from '../../utils/serviceLocation.js';
 import ProgressSteps from '../../components/ProgressSteps.jsx';
 import ServiceMap from '../../components/location/ServiceMap.jsx';
+import LiveServiceTracking from './LiveServiceTracking.jsx';
 
 const panel = 'min-w-0 rounded-xl border border-line bg-white p-5 shadow-2xs';
 const link = 'text-sm font-semibold text-brand hover:underline';
@@ -83,7 +84,7 @@ function StartBookingAction({ booking, actionType, onStart, onFailure }) {
   );
 }
 
-function BookingTracking({ booking, role, onStart, onFailure, onRefresh, refreshing, refreshFailed }) {
+function BookingTracking({ booking, role, userId, onStart, onFailure, onRefresh, refreshing, refreshFailed }) {
   const travelling = booking.journeyStage === 'ON_THE_WAY';
   const enrolled = booking.journeyStage != null;
   const completed = booking.status === 'COMPLETED';
@@ -139,7 +140,7 @@ function BookingTracking({ booking, role, onStart, onFailure, onRefresh, refresh
         {timestamp && <p className="text-sm text-muted">{timestampLabel} <time dateTime={timestamp}>{requestDate(timestamp)}</time></p>}
       </div>
       {enrolled && <p className="text-sm text-muted">{travelling
-        ? 'The map shows the service destination. Live location and arrival tracking are unavailable.'
+        ? 'Arrival confirmation is unavailable.'
         : 'Arrival and later service updates are unavailable.'}</p>}
       {!enrolled && <p className="text-sm text-muted">Travel tracking is unavailable for this booking.</p>}
       {provider && enrolled && confirmed && !travelling && !actionType &&
@@ -164,7 +165,7 @@ function BookingTracking({ booking, role, onStart, onFailure, onRefresh, refresh
       {refreshFailed && <p role="alert" className="text-sm">Unable to refresh tracking. Please try again.</p>}
       <ProgressSteps label="Service journey progress" steps={steps} wrap />
       <div className={travelling ? 'grid items-start gap-5 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : 'grid gap-5'}>
-        {travelling && <ServiceDestination request={booking.request} primary />}
+        {travelling && <LiveServiceTracking booking={booking} role={role} userId={userId} refreshing={refreshing} />}
         {stage}
         {!travelling && <ServiceDestination request={booking.request} />}
       </div>
@@ -222,18 +223,17 @@ function BookingJourneySummary({ booking, role, trackingPath, onStart, onFailure
   );
 }
 
-function ServiceDestination({ request, primary = false }) {
+function ServiceDestination({ request }) {
   const [showMap, setShowMap] = useState(false);
   const point = savedServicePoint(request);
-  const mapVisible = primary || showMap;
-  if (!primary && !request.detailedAddress && !request.landmark && !point) return null;
+  if (!request.detailedAddress && !request.landmark && !point) return null;
   return (
-    <section className={`space-y-3 text-sm ${primary ? panel : 'border-t border-line pt-4'}`}>
-      <h3 className={`font-semibold text-navy ${primary ? 'text-lg' : ''}`}>Service destination</h3>
-      {point && mapVisible && <ServiceMap serviceArea={request.serviceArea} point={point} />}
+    <section className="space-y-3 border-t border-line pt-4 text-sm">
+      <h3 className="font-semibold text-navy">Service destination</h3>
+      {point && showMap && <ServiceMap serviceArea={request.serviceArea} point={point} />}
       {request.detailedAddress && <p className="whitespace-pre-wrap wrap-break-word">{request.detailedAddress}</p>}
       {request.landmark && <p className="wrap-break-word">Landmark: {request.landmark}</p>}
-      {point && !mapVisible && <button type="button" className={button} onClick={() => setShowMap(true)}>Show service location on map</button>}
+      {point && !showMap && <button type="button" className={button} onClick={() => setShowMap(true)}>Show service location on map</button>}
       {!point && <p className="text-muted">No map pin was saved for this address.</p>}
     </section>
   );
@@ -278,7 +278,7 @@ function BookingList({ data, status, detailRoute, setPage }) {
   );
 }
 
-function BookingContent({ role, bookingId, tracking }) {
+function BookingContent({ role, bookingId, tracking, userId }) {
   const navigate = useNavigate();
   const heading = useRef(null);
   const dispatch = useDispatch();
@@ -385,7 +385,7 @@ function BookingContent({ role, bookingId, tracking }) {
               <p>{denied ? 'Your booking access could not be confirmed.' : 'Unable to load bookings. Please try again.'}</p>
               {!denied && <button type="button" className={button} onClick={() => setAttempt(value => value + 1)}>Retry</button>}
             </div>
-          ) : tracking ? <BookingTracking booking={result.data} role={role} onStart={handleStarted} onFailure={handleStartFailure}
+          ) : tracking ? <BookingTracking booking={result.data} role={role} userId={userId} onStart={handleStarted} onFailure={handleStartFailure}
             onRefresh={() => setRefresh(value => value + 1)} refreshing={result.refresh !== refresh}
             refreshFailed={result.refreshFailed} />
             : detail ? <BookingDetails booking={result.data} role={role} trackingPath={trackingPath}
@@ -398,5 +398,5 @@ function BookingContent({ role, bookingId, tracking }) {
 export default function BookingsPage({ role, tracking = false }) {
   const { bookingId } = useParams();
   const userId = useSelector(selectCurrentUser)?.id;
-  return userId && <BookingContent key={`${role}:${userId}:${bookingId ?? ''}`} role={role} bookingId={bookingId} tracking={tracking} />;
+  return userId && <BookingContent key={`${role}:${userId}:${bookingId ?? ''}`} role={role} bookingId={bookingId} tracking={tracking} userId={userId} />;
 }

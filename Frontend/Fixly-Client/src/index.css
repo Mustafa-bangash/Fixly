@@ -69,3 +69,15 @@
   from { transform: scale(.92); }
   to { transform: scale(1); }
 }
+
+.booking-map-marker {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 2px solid white;
+  border-radius: 50%;
+  color: white;
+  font: 700 13px/1 system-ui, sans-serif;
+  box-shadow: 0 1px 5px #0b2a4a66;
+}

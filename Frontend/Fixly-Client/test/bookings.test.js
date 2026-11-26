@@ -27,7 +27,8 @@ const progressUrl = url(progress.code.replace(/from (["'])react\/jsx-runtime\1/g
 
 const mocks = {
   '../../components/ProgressSteps.jsx': progressUrl,
-  react: url(`export const useState = (...args) => globalThis.bookingUI.useState(...args);
+  react: url(`export const useMemo = callback => callback();
+    export const useState = (...args) => globalThis.bookingUI.useState(...args);
     export const useRef = (...args) => globalThis.bookingUI.useRef(...args);
     export const useEffect = (...args) => globalThis.bookingUI.useEffect(...args);`),
   'react-redux': url(`export const useSelector = select => select(globalThis.bookingUI.store);
@@ -45,13 +46,22 @@ const mocks = {
     export const restoreSession = () => 'restore-session';`),
 };
 
-let source = await read('../src/pages/bookings/BookingsPage.jsx');
-for (const [specifier, target] of Object.entries(mocks)) {
-  source = source.replace(`'${specifier}'`, JSON.stringify(target));
+async function componentUrl(name, replacements) {
+  let source = await read(`../src/pages/bookings/${name}`);
+  for (const [specifier, target] of Object.entries(replacements)) {
+    source = source.replace(`'${specifier}'`, JSON.stringify(target));
+  }
+  const { code } = await transformWithOxc(source, name, { jsx: { runtime: 'automatic' } });
+  return url(code.replace(/from (["'])react\/jsx-runtime\1/g,
+    `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`));
 }
-const { code } = await transformWithOxc(source, 'BookingsPage.jsx', { jsx: { runtime: 'automatic' } });
-const { default: Page } = await import(url(code.replace(/from (["'])react\/jsx-runtime\1/g,
-  `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)));
+const trackingUrl = await componentUrl('LiveServiceTracking.jsx', {
+  ...mocks,
+  '../../hooks/useLiveBookingLocation.js': url(`export const useLiveBookingLocation = (...args) => globalThis.bookingUI.location(...args);`),
+});
+const { default: Page } = await import(await componentUrl('BookingsPage.jsx', {
+  ...mocks, './LiveServiceTracking.jsx': trackingUrl,
+}));
 
 const bookingId = '40f02ecb-17bf-454d-8d4e-4c2561bf9a45';
 const bidId = '86f02ecb-17bf-454d-8d4e-4c2561bf9a45';
@@ -113,6 +123,7 @@ function harness(role, path, answer) {
     slots = [];
   }
   const ui = {
+    location: () => ({ live: [], eligible: true, connection: 'connected' }),
     store: { user: { id: 'account', role: role.toUpperCase() } },
     dispatch: action => actions.push(action),
     navigate: path => router.navigate(path),
@@ -605,3 +616,43 @@ for (const status of [401, 403, 404]) {
     assert.deepEqual(h.actions, status === 401 ? ['restore-session'] : []);
   });
 }
+
+test('route, estimated ETA and location accuracy display separately from the saved destination', async t => {
+  const data = journeyDetail('customer', true);
+  const h = harness('customer', `/bookings/${bookingId}/tracking`, () => data);
+  t.after(h.unmount);
+  await h.settle();
+  assert.match(h.text, /Road route and ETA unavailable/);
+  assert(h.element('button', 'Share My Location'));
+  h.ui.location = () => ({ eligible: true, connection: 'connected', route: { distanceMetres: 2400, durationSeconds: 600 },
+    live: [{ role: 'PROVIDER', sharing: true, position: { accuracy: 125, capturedAt: Date.parse(date) } }] });
+  h.render();
+  assert.match(h.text, /Confirmed service destinationFixture address/);
+  assert.match(h.text, /2.4 km · about 10 min.*Estimated travel time without live traffic/);
+  assert.match(h.text, /Live · ±125 m · Low accuracy/);
+  const live = h.ui.location();
+  h.ui.location = () => ({ ...live, route: null, active: true, retry: () => {} });
+  h.render();
+  assert.match(h.text, /Road route and ETA need a more accurate provider location/);
+  assert(h.element('button', 'Retry Location'));
+  h.ui.location = () => ({ ...live, connection: 'reconnecting', feedback: 'Sharing paused while offline.', active: true });
+  h.render();
+  assert.match(h.text, /Last known · ±125 m/);
+  assert.match(h.text, /Road route and ETA unavailable/);
+  assert(h.element('button', 'Stop Sharing'));
+});
+
+
+test('customer tracking labels stale and temporarily unavailable positions while connected', async t => {
+  const h = harness('customer', `/bookings/${bookingId}/tracking`, () => journeyDetail('customer', true));
+  t.after(h.unmount);
+  await h.settle();
+  const provider = { role: 'PROVIDER', sharing: true, stale: true, position: { accuracy: 8, capturedAt: Date.parse(date) } };
+  h.ui.location = () => ({ eligible: true, connection: 'connected', live: [provider] });
+  h.render();
+  assert.match(h.text, /Last known · ±8 m/);
+  assert.match(h.text, /Road route and ETA unavailable/);
+  h.ui.location = () => ({ eligible: true, connection: 'connected', live: [{ ...provider, position: null }] });
+  h.render();
+  assert.match(h.text, /Location temporarily unavailable/);
+});

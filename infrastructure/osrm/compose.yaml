@@ -1,0 +1,30 @@
+name: fixly-osrm
+
+services:
+  osrm:
+    image: ghcr.io/project-osrm/osrm-backend:v6.0.0@sha256:729461bcc9ae9e6aafa92c0f93db9b060a32e85d5e72092c01ae4a4a9f1eb564
+    command: ["osrm-routed", "--algorithm", "mld", "--mmap", "--threads", "2", "--verbosity", "ERROR", "/routing/pakistan.osrm"]
+    environment:
+      DISABLE_ACCESS_LOGGING: "1"
+    ports:
+      - "127.0.0.1:5001:5000"
+    volumes:
+      - type: bind
+        source: ${OSRM_DATASET_DIR:-./data/current}
+        target: /routing
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+    cpus: 2
+    mem_limit: 2g
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: local
+      options:
+        max-size: "5m"
+        max-file: "2"

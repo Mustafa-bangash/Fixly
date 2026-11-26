@@ -437,6 +437,7 @@ model Job {
   followUpSentAt   DateTime?
   followUpResolved Boolean?
 
+  liveLocations BookingLiveLocation[]
   locationPings ProviderLocationPing[]
   messages      Message[]
   rating        Rating?
@@ -460,6 +461,22 @@ enum JobStatus {
   IN_PROGRESS
   COMPLETED
   DISPUTED
+}
+
+model BookingLiveLocation {
+  jobId        String
+  job          Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  role         String
+  lease        String
+  consentAt    DateTime
+  expiresAt    DateTime
+  tokenVersion Int
+  position     Json?
+  receivedAt   DateTime?
+
+  @@id([jobId, role])
+  @@index([expiresAt])
+  @@index([receivedAt])
 }
 
 model ProviderLocationPing {

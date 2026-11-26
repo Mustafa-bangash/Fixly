@@ -1,4 +1,5 @@
 import api from './axiosInstance.js';
+import { stopLocationSharingOnLogout } from './liveLocationApi.js';
 
 /**
  * Centralized Authentication API service for Fixly
@@ -64,6 +65,7 @@ export async function resendUserOtp(role, email) {
  * Logout (Clears auth cookie)
  */
 export async function logoutUser() {
+  stopLocationSharingOnLogout();
   const response = await api.post('/auth/logout');
   return response.data;
 }

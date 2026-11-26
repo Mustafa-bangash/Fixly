@@ -82,7 +82,7 @@ The frontend tests mock map and geolocation dependencies and cover explicit pin 
 4. Add media and submit. In a separate provider session, check that discovery shows the service area. Bid and accept as the customer. Confirm that the assigned provider's booking detail shows the address and landmark and can show the confirmed pin. Try a manual-only booking to verify the address appears without a marker.
 5. Try the booking detail as another provider and verify it is unavailable. Reopen the submitted customer request and verify location editing is unavailable.
 
-Coverage varies with OpenStreetMap data. WebGL, a compatible browser, and tile availability affect map rendering. Manual entry is available independently. Routing, ETA, live tracking, arrival verification, and native apps are outside this phase.
+Coverage varies with OpenStreetMap data. WebGL, a compatible browser, and tile availability affect map rendering. Manual entry is available independently. The [live tracking page](live-location-tracking.md) uses the confirmed destination for road routing, when available. Live customer coordinates remain separate from service location selection. Arrival verification and native apps remain deferred.
 
 ## Files
 

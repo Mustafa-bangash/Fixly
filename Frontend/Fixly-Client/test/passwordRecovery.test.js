@@ -8,7 +8,7 @@ const moduleUrl=code=>`data:text/javascript,${encodeURIComponent(code)}`;
 const apiUrl=moduleUrl((await readFile(new URL('../src/api/axiosInstance.js',import.meta.url),'utf8'))
  .replace("'axios'",JSON.stringify(import.meta.resolve('axios'))).replace('import.meta.env.VITE_API_URL','undefined'));
 const {default:api}=await import(apiUrl);
-const authApiUrl=moduleUrl((await readFile(new URL('../src/api/authApi.js',import.meta.url),'utf8')).replace("'./axiosInstance.js'",JSON.stringify(apiUrl)));
+const authApiUrl=moduleUrl((await readFile(new URL('../src/api/authApi.js',import.meta.url),'utf8')).replace("'./axiosInstance.js'",JSON.stringify(apiUrl)).replace("'./liveLocationApi.js'", JSON.stringify('data:text/javascript,export function stopLocationSharingOnLogout() {}')));
 const hooks=moduleUrl(`export const useState=v=>globalThis.recoveryUI.useState(v);export const useRef=v=>globalThis.recoveryUI.useRef(v);`);
 const forms=moduleUrl(`export const useForm=o=>globalThis.recoveryUI.useForm(o);export const useWatch=()=>globalThis.recoveryUI.email;`);
 const router=moduleUrl(`export const Link='a';export const useLocation=()=>globalThis.recoveryUI.location;export const useNavigate=()=>globalThis.recoveryUI.navigate;`);

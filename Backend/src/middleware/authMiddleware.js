@@ -74,6 +74,7 @@ export async function requireAuth(req, res, next) {
       role: user.role,
     };
 
+    req.authSession = { tokenVersion: decoded.tokenVersion, expiresAt: decoded.exp === undefined ? undefined : decoded.exp * 1000 };
     req.customerRestricted = user.role === "CUSTOMER" && user.customerRestricted === true;
     return next();
   } catch (error) {
