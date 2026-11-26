@@ -4,6 +4,8 @@ import { AppError } from "../utils/apperror.js";
 import { positiveInteger } from "../utils/pagination.js";
 import { isRepairRequestId } from "./providerRequestEligibility.js";
 
+import { serviceLocationSelect } from "./serviceLocation.js";
+
 const requestSummary = {
   id: true,
   customerId: true,
@@ -96,7 +98,7 @@ export async function getBooking({ userId, role, bookingId, query = {} }) {
       request: { select: {
         ...requestSummary,
         description: true,
-        ...(role === "CUSTOMER" && { detailedAddress: true }),
+        ...serviceLocationSelect,
         media: {
           where: { cleanupStatus: "NOT_REQUIRED" },
           orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -113,13 +115,13 @@ export async function getBooking({ userId, role, bookingId, query = {} }) {
 
   if (!job || !hasAlignedRelations(job)) throw new AppError("Booking not found", 404);
   const booking = serializeBooking(job);
-  const { description, detailedAddress, media } = job.request;
+  const { description, detailedAddress, landmark, latitude, longitude, locationSource, media } = job.request;
   const { id, status, note, etaMinutes, createdAt } = job.acceptedBid;
   return { booking: {
     ...booking,
     request: {
       ...booking.request, description, media,
-      ...(role === "CUSTOMER" && { detailedAddress }),
+      detailedAddress, landmark, latitude, longitude, locationSource,
     },
     acceptedBid: { id, status, note, etaMinutes, createdAt },
     ...(role === "CUSTOMER" ? { provider: job.provider.user } : { customer: job.customer }),

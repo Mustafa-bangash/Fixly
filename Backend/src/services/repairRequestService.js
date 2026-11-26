@@ -3,7 +3,7 @@ import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
 import { isRepairRequestId } from "./providerRequestEligibility.js";
 
-const ALLOWED_SERVICE_AREAS = ["Islamabad", "Rawalpindi"];
+import { serviceAreas, serviceLocationSelect, validateServiceLocation } from "./serviceLocation.js";
 
 const ALLOWED_EMERGENCY_TYPES = [
   "GAS_LEAK",
@@ -50,7 +50,7 @@ function validateSubmissionFields(request) {
 
   if (
     typeof request.serviceArea !== "string" ||
-    !ALLOWED_SERVICE_AREAS.includes(request.serviceArea)
+    !serviceAreas.includes(request.serviceArea)
   ) {
     throw new AppError(
       "Service area must be Islamabad or Rawalpindi",
@@ -97,6 +97,7 @@ export async function createRepairRequestDraft({
   emergencyType = null,
   serviceArea,
   detailedAddress,
+  landmark, latitude, longitude, locationSource,
 }) {
   if (!userId) {
     throw new AppError("Authentication required", 401);
@@ -133,40 +134,9 @@ export async function createRepairRequestDraft({
     throw new AppError("isEmergency must be true or false", 400);
   }
 
-  if (
-    typeof serviceArea !== "string" ||
-    !serviceArea.trim()
-  ) {
-    throw new AppError("Service area is required", 400);
-  }
-
-  const normalizedServiceArea = ALLOWED_SERVICE_AREAS.find(
-    (area) =>
-      area.toLowerCase() === serviceArea.trim().toLowerCase(),
-  );
-
-  if (!normalizedServiceArea) {
-    throw new AppError(
-      "Service area must be Islamabad or Rawalpindi",
-      400,
-    );
-  }
-
-  if (
-    typeof detailedAddress !== "string" ||
-    !detailedAddress.trim()
-  ) {
-    throw new AppError("Detailed address is required", 400);
-  }
-
-  const cleanedAddress = detailedAddress.trim();
-
-  if (cleanedAddress.length > 500) {
-    throw new AppError(
-      "Detailed address cannot exceed 500 characters",
-      400,
-    );
-  }
+  const location = validateServiceLocation({
+    serviceArea, detailedAddress, landmark, latitude, longitude, locationSource,
+  });
 
   let validatedEmergencyType = null;
 
@@ -210,8 +180,7 @@ export async function createRepairRequestDraft({
       isComplexJob,
       isEmergency,
       emergencyType: validatedEmergencyType,
-      serviceArea: normalizedServiceArea,
-      detailedAddress: cleanedAddress,
+      ...location,
       status: "DRAFT",
       submittedAt: null,
       biddingDurationMinutes: null,
@@ -227,13 +196,40 @@ export async function createRepairRequestDraft({
       emergencyType: true,
       status: true,
       createdAt: true,
-      serviceArea: true,
-      detailedAddress: true,
+      ...serviceLocationSelect,
       submittedAt: true,
       biddingDurationMinutes: true,
       biddingDeadline: true,
     },
   });
+}
+
+export async function updateDraftServiceLocation({ userId, requestId, input }) {
+  if (!userId) throw new AppError("Authentication required", 401);
+  if (!isRepairRequestId(requestId)) throw new AppError("Invalid repair request ID", 400);
+  if (!input || typeof input !== "object" || Array.isArray(input) ||
+      Object.keys(input).some(key => !Object.hasOwn(serviceLocationSelect, key))) {
+    throw new AppError("Invalid service location fields", 400);
+  }
+  const location = validateServiceLocation(input);
+  const now = new Date();
+  const cutoff = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  const owner = { id: requestId, customerId: userId };
+  const [draft] = await prisma.repairRequest.updateManyAndReturn({
+    where: { ...owner, status: "DRAFT", lastActivityAt: { gt: cutoff } },
+    data: { ...location, lastActivityAt: now },
+    select: { id: true, status: true, ...serviceLocationSelect },
+  });
+  if (draft) return { draft };
+
+  const current = await prisma.repairRequest.findFirst({
+    where: owner, select: { status: true, lastActivityAt: true },
+  });
+  if (!current) throw new AppError("Repair request not found", 404);
+  if (current.status === "EXPIRED" || (current.status === "DRAFT" && current.lastActivityAt <= cutoff)) {
+    throw new AppError("This draft has expired", 410);
+  }
+  throw new AppError("Only active drafts can change the service location", 409);
 }
 
 /**
@@ -274,8 +270,7 @@ export async function submitRepairRequest({ userId, requestId }) {
         isEmergency: true,
         emergencyType: true,
         status: true,
-        serviceArea: true,
-        detailedAddress: true,
+        ...serviceLocationSelect,
         lastActivityAt: true,
         submittedAt: true,
         biddingDurationMinutes: true,
@@ -491,8 +486,7 @@ export async function submitRepairRequest({ userId, requestId }) {
         isEmergency: true,
         emergencyType: true,
         status: true,
-        serviceArea: true,
-        detailedAddress: true,
+        ...serviceLocationSelect,
         submittedAt: true,
         biddingDurationMinutes: true,
         biddingDeadline: true,
@@ -551,6 +545,7 @@ const publicRequestSelect = {
 const availableMediaWhere = { cleanupStatus: "NOT_REQUIRED" };
 const requestDetailSelect = {
   ...publicRequestSelect,
+  ...serviceLocationSelect,
   media: {
     where: availableMediaWhere,
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],

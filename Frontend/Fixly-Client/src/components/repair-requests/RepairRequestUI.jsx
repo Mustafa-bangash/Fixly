@@ -31,6 +31,7 @@ export function RepairSummary({ request, categoryName, submitted = false }) {
         <div><dt className="text-xs text-muted">Service</dt><dd className="mt-1 font-semibold text-navy">{categoryName}</dd></div>
         <div><dt className="text-xs text-muted">Service area</dt><dd className="mt-1 text-ink">{request.serviceArea}</dd></div>
         <div className="min-w-0 sm:col-span-2"><dt className="text-xs text-muted">Service address</dt><dd className="mt-1 whitespace-pre-wrap break-words text-ink">{request.detailedAddress}</dd></div>
+        {request.landmark && <div className="min-w-0 sm:col-span-2"><dt className="text-xs text-muted">Landmark</dt><dd className="mt-1 wrap-break-word text-ink">{request.landmark}</dd></div>}
         <div><dt className="text-xs text-muted">Emergency</dt><dd className={`mt-1 font-medium ${request.isEmergency ? 'text-danger' : 'text-ink'}`}>{request.isEmergency ? 'Yes — urgent help requested' : 'No'}</dd></div>
       </dl>
     </section>

@@ -226,6 +226,8 @@ model RepairRequest {
   // Service location
   serviceArea     String?
   detailedAddress String?
+  landmark        String?
+  locationSource  ServiceLocationSource?
 
   // Draft lifecycle
   lastActivityAt DateTime  @default(now())
@@ -239,6 +241,12 @@ model RepairRequest {
   @@index([customerId])
   @@index([status, lastActivityAt])
   @@index([status, biddingDeadline])
+}
+
+enum ServiceLocationSource {
+  MANUAL
+  MAP_PIN
+  GPS
 }
 
 enum EmergencyType {

@@ -25,6 +25,7 @@ globalThis.repairUpload={
 const serviceCode=(await readFile(new URL('../src/services/repairRequestService.js',import.meta.url),'utf8'))
  .replace('import { prisma } from "../config/prisma.js";','const prisma=globalThis.repairDatabase;')
  .replace('"../utils/apperror.js"',JSON.stringify(import.meta.resolve('../src/utils/apperror.js')))
+ .replace('"./serviceLocation.js"',JSON.stringify(import.meta.resolve('../src/services/serviceLocation.js')))
  .replace('"./providerRequestEligibility.js"',JSON.stringify(import.meta.resolve('../src/services/providerRequestEligibility.js')));
 const service=await import(moduleUrl(serviceCode));
 const uploadCode=(await readFile(new URL('../src/controllers/uploadController.js',import.meta.url),'utf8'))

@@ -31,6 +31,8 @@ const mocks = {
   '../../api/bookingApi.js': bookingApi,
   '../../api/providerRequestApi.js': requestApi,
   '../../utils/customerRequests.js': dates,
+  '../../components/location/ServiceMap.jsx': url(`export default function Map({point}) { return {type:'div',props:{children:'Mock service map',point}}; }`),
+  '../../utils/serviceLocation.js': import.meta.resolve('../src/utils/serviceLocation.js'),
   '../../utils/routes.js': import.meta.resolve('../src/utils/routes.js'),
   '../../store/authSlice.js': url(`export const selectCurrentUser = state => state.user;
     export const restoreSession = () => 'restore-session';`),
@@ -163,7 +165,8 @@ for (const role of ['customer', 'provider']) {
     assert.equal(h.calls[1].url, `${endpoint}/${bookingId}`);
     assert.match(h.text, /Booking statusCompleted.*Fixture counterpart.*Started on.*Completed on.*Replace the seal/);
     assert.match(h.text, /Repair the leaking tap/);
-    assert.equal(h.text.includes('Fixture address'), role === 'customer');
+    assert.match(h.text, /Fixture address/);
+    assert.equal(h.element('button', 'Show service location on map'), undefined);
     assert.doesNotMatch(h.text, /private-phone|private-attachment|Start Job|Complete Job|Cancel Booking|Record Payment/);
     assert(h.calls.every(call => call.method === 'get'));
 
@@ -363,4 +366,19 @@ test('a provider losing authorization on Start Job sees the session error and no
   assert.match(h.text, /booking access could not be confirmed/);
   assert.doesNotMatch(h.text, /Fixture counterpart|Job started\./);
   assert.deepEqual(h.actions, ['restore-session']);
+});
+
+test('assigned provider can open the saved destination with the shared map', async t => {
+  const data = detail('provider');
+  Object.assign(data.booking.request, { latitude: 33.7, longitude: 73.05, locationSource: 'GPS', landmark: 'Fixture park' });
+  const h = harness('provider', `/provider/bookings/${bookingId}`, () => data);
+  t.after(h.unmount);
+  await h.settle();
+  assert.match(h.text, /Service destination.*Fixture address.*Fixture park/);
+  assert.doesNotMatch(h.text, /Mock service map/);
+  h.element('button', 'Show service location on map').props.onClick();
+  h.render();
+  assert.deepEqual(h.element('div', 'Mock service map').props.point, {
+    latitude: 33.7, longitude: 73.05, source: 'GPS', confirmed: true,
+  });
 });

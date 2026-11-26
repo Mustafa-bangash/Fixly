@@ -22,6 +22,10 @@ export async function createRepairRequestDraft({
   emergencyType = null,
   serviceArea,
   detailedAddress,
+  latitude,
+  longitude,
+  landmark,
+  locationSource,
 }) {
   const response = await api.post("/repair-requests/drafts", {
     categoryId,
@@ -31,9 +35,18 @@ export async function createRepairRequestDraft({
     emergencyType,
     serviceArea,
     detailedAddress,
+    latitude,
+    longitude,
+    landmark,
+    locationSource,
   });
 
   return response.data;
+}
+
+export async function updateDraftServiceLocation(requestId, location) {
+  const { data } = await api.patch(`/repair-requests/${encodeURIComponent(requestId)}/location`, location);
+  return data;
 }
 
 /**

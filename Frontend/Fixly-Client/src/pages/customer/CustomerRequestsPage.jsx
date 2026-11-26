@@ -91,6 +91,7 @@ export default function CustomerRequestsPage() {
     };
   }, []);
   const requestGroups = groupCustomerRequests(requests);
+  const drafts = requests.filter(request => request.status === 'DRAFT');
   const currentRequest = detailMatches ? requestPresentation(detail.request) : null;
   const unsupportedAction = () => window.alert('This action is not available yet. No changes have been made.');
 
@@ -310,6 +311,20 @@ export default function CustomerRequestsPage() {
               + Request New Service
             </Link>
           </div>
+
+          {!listLoading && !listError && drafts.length > 0 && (
+            <section className="space-y-2 rounded-xl border border-line bg-white p-4" aria-labelledby="saved-drafts-heading">
+              <h2 id="saved-drafts-heading" className="font-bold text-navy">Saved drafts</h2>
+              <ul className="space-y-2">
+                {drafts.map(draft => <li key={draft.id}>
+                  <Link className="text-sm font-semibold text-brand hover:underline"
+                    to={`${ROUTES.createRepairRequest}?draft=${encodeURIComponent(draft.id)}`}>
+                    Continue draft · {draft.category?.name || 'Repair request'} · {requestDate(draft.createdAt)}
+                  </Link>
+                </li>)}
+              </ul>
+            </section>
+          )}
 
           {/* Filter Tabs */}
           <div className="flex border-b border-line gap-4 flex-wrap">
