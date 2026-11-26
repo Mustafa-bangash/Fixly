@@ -130,7 +130,10 @@ test("booking APIs with disposable PostgreSQL", {
       assert.equal(detail.request.media.length, 1);
       assert.deepEqual(Object.keys(detail.request.media[0]).sort(), ["createdAt", "id", "mediaType", "stage"]);
       assert.equal(detail.request.serviceArea, primary.serviceArea);
-      assert.equal(detail.request.detailedAddress, role === "customer" ? primary.detailedAddress : undefined);
+      assert.equal(detail.request.detailedAddress, primary.detailedAddress);
+      assert.equal(detail.request.latitude, null);
+      assert.equal(detail.request.longitude, null);
+      assert.equal(detail.request.locationSource, null);
       const counterpartKey = role === "customer" ? "provider" : "customer";
       assert.deepEqual(detail[counterpartKey], { id: wrongRole.id, fullName: wrongRole.fullName });
       assert.equal(detail[role], undefined);
@@ -273,5 +276,72 @@ test("booking APIs with disposable PostgreSQL", {
     assert.equal((await send(bookedConversation, provider)).status, 201);
     assert.equal((await send(bookedConversation, customer)).status, 201);
     assert.equal((await send(losingConversation, emptyProvider)).status, 403);
+  });
+
+  await t.test("confirmed locations persist through draft edits, submission and authorized booking details", async () => {
+    const destination = {
+      serviceArea: "Islamabad", detailedAddress: "Fixture building, Street 8",
+      landmark: "Fixture park", latitude: 33.7, longitude: 73.05, locationSource: "MAP_PIN",
+    };
+    const create = input => api("/repair-requests/drafts", otherCustomer, "POST", false, {
+      categoryId: category.id, description: "Replace a fixture light", ...input,
+    });
+    for (const invalid of [
+      { latitude: 91 }, { longitude: 181 }, { latitude: "33.7" }, { longitude: null },
+      { locationSource: "MANUAL" }, { locationSource: "UNKNOWN" }, { serviceArea: "Lahore" },
+      { detailedAddress: "  " }, { landmark: 12 },
+    ]) assert.equal((await create({ ...destination, ...invalid })).status, 400);
+    const created = await create(destination);
+    assert.equal(created.status, 201);
+    const draftId = created.body.draft.id;
+    const readPath = `/repair-requests/${draftId}`;
+    const editPath = `${readPath}/location`;
+    const update = (actor, data) => api(editPath, actor, "PATCH", false, data);
+    assert.equal((await update(null, destination)).status, 401);
+    assert.equal((await update(emptyProvider, destination)).status, 403);
+    assert.equal((await update(emptyCustomer, destination)).status, 404);
+    assert.equal((await update(otherCustomer, { ...destination, status: "OPEN" })).status, 400);
+    const restore = await api(readPath, otherCustomer);
+    assert.equal(restore.cache, "private, no-store");
+    for (const [field, value] of Object.entries(destination)) assert.equal(restore.body.request[field], value);
+    const manual = await update(otherCustomer, { serviceArea: "Rawalpindi", detailedAddress: "Updated fixture address" });
+    assert.equal(manual.status, 200);
+    assert.equal(manual.body.draft.latitude, null);
+    assert.equal(manual.body.draft.longitude, null);
+    assert.equal(manual.body.draft.landmark, null);
+    assert.equal(manual.body.draft.locationSource, "MANUAL");
+    assert.equal((await update(otherCustomer, { ...destination, locationSource: "GPS" })).status, 200);
+    await prisma.requestMedia.create({ data: {
+      requestId: draftId, mediaType: "PHOTO", stage: "BEFORE", fileUrl: "https://example.invalid/fixture",
+    } });
+    const submitted = await api(`${readPath}/submit`, otherCustomer, "POST");
+    assert.equal(submitted.status, 200);
+    assert.equal(submitted.body.request.locationSource, "GPS");
+    assert.equal((await update(otherCustomer, destination)).status, 409);
+    const discovery = await api(`/provider/requests/${draftId}`, emptyProvider);
+    assert.equal(discovery.status, 200);
+    assert.equal(discovery.body.request.serviceArea, "Islamabad");
+    for (const key of ["detailedAddress", "landmark", "latitude", "longitude", "locationSource"]) {
+      assert.equal(Object.hasOwn(discovery.body.request, key), false);
+    }
+    const offer = await bid(draftId, emptyProvider.id);
+    const accepted = await api(`${readPath}/offers/${offer.id}/accept`, otherCustomer, "POST");
+    assert.equal(accepted.status, 201);
+    const jobId = accepted.body.job.id;
+    const providerPath = `/provider/bookings/${jobId}`;
+    assert.equal((await api(providerPath)).status, 401);
+    assert.equal((await api(providerPath, otherProvider)).status, 404);
+    assert.equal((await api(providerPath, otherCustomer)).status, 403);
+    assert.equal((await update(otherCustomer, destination)).status, 409);
+    for (const [path, actor] of [[providerPath, emptyProvider], [`/customer/bookings/${jobId}`, otherCustomer]]) {
+      const assigned = await api(path, actor);
+      assert.equal(assigned.status, 200);
+      assert.equal(assigned.cache, "private, no-store");
+      for (const [field, value] of Object.entries({ ...destination, locationSource: "GPS" })) {
+        assert.equal(assigned.body.booking.request[field], value);
+      }
+    }
+    const list = await api("/provider/bookings", emptyProvider);
+    assert.equal(Object.hasOwn(list.body.bookings.find(row => row.id === jobId).request, "latitude"), false);
   });
 });

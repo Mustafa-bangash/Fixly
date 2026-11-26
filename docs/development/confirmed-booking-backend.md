@@ -93,7 +93,7 @@ Provider detail example.
 }
 ```
 
-Customer detail includes `provider: { id, fullName }` and the customer's own `request.detailedAddress`. Provider detail exposes the service area. The agreed price is the accepted bid's Decimal serialized as a string. The bid UI uses PKR, and the schema has no per-booking currency or request title field.
+Customer detail includes `provider: { id, fullName }`. Both participants' booking details expose the authorized [service destination](service-location-selection.md). The agreed price is the accepted bid's Decimal serialized as a string. The bid UI uses PKR, and the schema has no per-booking currency or request title field.
 
 ## Authorization and privacy
 

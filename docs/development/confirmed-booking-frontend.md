@@ -22,7 +22,7 @@ The shared booking page replaces the unreachable simulated tracking, payment, ra
 | `agreedPrice` | PKR amount displayed with the existing decimal-string formatter |
 | `status` | Confirmed, In progress, Completed, or Disputed |
 | `confirmedAt`, `startedAt`, `completedAt` | Local display of confirmation and available lifecycle timestamps |
-| `request.description`, `request.detailedAddress` | Description on detail and address only on customer detail |
+| `request.description`, `request.detailedAddress` | Description and [service destination](service-location-selection.md) on authorized detail |
 | `provider.fullName` or `customer.fullName` | Counterpart on the appropriate role's detail |
 | `acceptedBid.createdAt`, `acceptedBid.etaMinutes`, `acceptedBid.note` | Accepted offer on detail |
 | `pagination.page`, `limit`, `total`, `totalPages` | Previous/Next controls and empty results |

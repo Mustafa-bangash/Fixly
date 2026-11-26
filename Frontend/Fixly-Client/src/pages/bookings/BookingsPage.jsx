@@ -6,6 +6,8 @@ import { isProviderRequestId, PROVIDER_REQUEST_MAX_PAGE } from '../../api/provid
 import { restoreSession, selectCurrentUser } from '../../store/authSlice.js';
 import { formatDecimalPrice, requestDate } from '../../utils/customerRequests.js';
 import { ROUTES } from '../../utils/routes.js';
+import { savedServicePoint } from '../../utils/serviceLocation.js';
+import ServiceMap from '../../components/location/ServiceMap.jsx';
 
 const panel = 'min-w-0 rounded-xl border border-line bg-white p-5 shadow-2xs';
 const link = 'text-sm font-semibold text-brand hover:underline';
@@ -82,10 +84,10 @@ function BookingDetails({ booking, role, onStart, onFailure }) {
       <BookingFacts booking={booking} />
       <dl className="grid gap-3 text-sm sm:grid-cols-2">
         <div><dt className="font-semibold text-navy">{isCustomer ? 'Selected provider' : 'Customer'}</dt><dd>{isCustomer ? booking.provider.fullName : booking.customer.fullName}</dd></div>
-        {isCustomer && request.detailedAddress && <div><dt className="font-semibold text-navy">Service address</dt><dd>{request.detailedAddress}</dd></div>}
         {booking.startedAt && <div><dt className="font-semibold text-navy">Started on</dt><dd>{requestDate(booking.startedAt)}</dd></div>}
         {booking.completedAt && <div><dt className="font-semibold text-navy">Completed on</dt><dd>{requestDate(booking.completedAt)}</dd></div>}
       </dl>
+      <ServiceDestination request={request} />
       <section className="border-t border-line pt-4 text-sm">
         <h3 className="font-semibold text-navy">Accepted offer</h3>
         <p className="mt-1">Submitted on {requestDate(acceptedBid.createdAt)}</p>
@@ -97,6 +99,21 @@ function BookingDetails({ booking, role, onStart, onFailure }) {
           <StartJobAction booking={booking} onStart={onStart} onFailure={onFailure} />
       )}
     </article>
+  );
+}
+
+function ServiceDestination({ request }) {
+  const [showMap, setShowMap] = useState(false);
+  const point = savedServicePoint(request);
+  if (!request.detailedAddress && !request.landmark && !point) return null;
+  return (
+    <section className="space-y-2 border-t border-line pt-4 text-sm">
+      <h3 className="font-semibold text-navy">Service destination</h3>
+      {request.detailedAddress && <p className="whitespace-pre-wrap wrap-break-word">{request.detailedAddress}</p>}
+      {request.landmark && <p className="wrap-break-word">Landmark: {request.landmark}</p>}
+      {point && !showMap && <button type="button" className={button} onClick={() => setShowMap(true)}>Show service location on map</button>}
+      {point && showMap && <ServiceMap serviceArea={request.serviceArea} point={point} />}
+    </section>
   );
 }
 

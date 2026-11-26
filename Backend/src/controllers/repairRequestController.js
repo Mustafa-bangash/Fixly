@@ -4,6 +4,7 @@ import {
   listMyRepairRequests,
   getMyRepairRequest,
   createRepairRequestDraft,
+  updateDraftServiceLocation,
   getServiceCategories,
   submitRepairRequest,
   cancelRepairRequest,
@@ -36,6 +37,7 @@ function handleError(res, error) {
  * POST /api/repair-requests/drafts
  */
 export async function createRepairRequestDraftController(req, res) {
+  res.set("Cache-Control", "private, no-store");
   try {
     const {
       categoryId,
@@ -45,7 +47,8 @@ export async function createRepairRequestDraftController(req, res) {
       emergencyType,
       serviceArea,
       detailedAddress,
-    } = req.body;
+      landmark, latitude, longitude, locationSource,
+    } = req.body ?? {};
 
     const draft = await createRepairRequestDraft({
       userId: req.user.id,
@@ -56,6 +59,7 @@ export async function createRepairRequestDraftController(req, res) {
       emergencyType,
       serviceArea,
       detailedAddress,
+      landmark, latitude, longitude, locationSource,
     });
 
     return res.status(201).json({
@@ -67,10 +71,22 @@ export async function createRepairRequestDraftController(req, res) {
   }
 }
 
+export async function updateDraftServiceLocationController(req, res) {
+  res.set("Cache-Control", "private, no-store");
+  try {
+    return res.json(await updateDraftServiceLocation({
+      userId: req.user.id, requestId: req.params.requestId, input: req.body,
+    }));
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+
 /**
  * POST /api/repair-requests/:requestId/submit
  */
 export async function submitRepairRequestController(req, res) {
+  res.set("Cache-Control", "private, no-store");
   try {
     const submittedRequest = await submitRepairRequest({
       userId: req.user.id,
@@ -92,6 +108,10 @@ export async function submitRepairRequestController(req, res) {
         status: submittedRequest.status,
         serviceArea: submittedRequest.serviceArea,
         detailedAddress: submittedRequest.detailedAddress,
+        landmark: submittedRequest.landmark,
+        latitude: submittedRequest.latitude,
+        longitude: submittedRequest.longitude,
+        locationSource: submittedRequest.locationSource,
         submittedAt: submittedRequest.submittedAt,
         biddingDurationMinutes:
           submittedRequest.biddingDurationMinutes,
@@ -117,6 +137,7 @@ export async function getServiceCategoriesController(req, res) {
 }
 
 export async function listMyRepairRequestsController(req, res) {
+  res.set("Cache-Control", "private, no-store");
   try {
     return res.status(200).json(await listMyRepairRequests({
       userId: req.user.id, query: req.query,
@@ -127,6 +148,7 @@ export async function listMyRepairRequestsController(req, res) {
 }
 
 export async function getMyRepairRequestController(req, res) {
+  res.set("Cache-Control", "private, no-store");
   try {
     return res.status(200).json(await getMyRepairRequest({
       userId: req.user.id, requestId: req.params.requestId, query: req.query,
@@ -148,6 +170,7 @@ export async function getMyRepairRequestOffersController(req, res) {
 }
 
 export async function cancelRepairRequestController(req, res) {
+  res.set("Cache-Control", "private, no-store");
   try {
     const result = await cancelRepairRequest({
       userId: req.user.id, requestId: req.params.requestId,

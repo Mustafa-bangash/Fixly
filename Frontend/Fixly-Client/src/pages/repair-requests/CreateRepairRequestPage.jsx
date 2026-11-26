@@ -2,17 +2,22 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   createRepairRequestDraft,
+  getMyRepairRequest,
+  updateDraftServiceLocation,
   getServiceCategories,
   uploadRepairRequestMedia,
   submitRepairRequest,
 } from '../../api/repairRequestApi.js';
 
 import { approvedServiceCategories } from '../../utils/serviceCategories.js';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { selectCurrentUser } from '../../store/authSlice.js';
 import { ROUTES } from '../../utils/routes.js';
 import { RepairSteps, RepairSummary, RequestReference, UploadIcon, MediaPreview } from '../../components/repair-requests/RepairRequestUI.jsx';
+import ServiceLocationFields from '../../components/location/ServiceLocationFields.jsx';
+import { savedServicePoint, serviceLocationPayload } from '../../utils/serviceLocation.js';
+import { isProviderRequestId } from '../../api/providerRequestApi.js';
 import { getMyProfile } from '../../api/profileApi.js';
 import {
   MAX_IMAGES, MAX_FILE_SIZE, MAX_VIDEO_DURATION, EMERGENCY_TYPES,
@@ -80,10 +85,15 @@ function checkVideoDuration(file) {
 }
 
 export default function CreateRepairRequestPage() {
+  const { search } = useLocation();
+  const userId = useSelector(selectCurrentUser)?.id;
+  const resumeId = new URLSearchParams(search).get('draft');
+  return userId && <RepairRequestForm key={`${userId}:${resumeId ?? ''}`} userId={userId} resumeId={resumeId} />;
+}
+
+function RepairRequestForm({ userId, resumeId }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const user = useSelector(selectCurrentUser);
-  const userId = user?.id;
   const initialContext = useRef(location.search);
   const locks = useRef({ draft: false, upload: false, submit: false, video: false, draftDone: false, mediaDone: false, submitted: false });
   const headingRef = useRef(null);
@@ -102,6 +112,13 @@ export default function CreateRepairRequestPage() {
 
   const [serviceArea, setServiceArea] = useState('');
   const [detailedAddress, setDetailedAddress] = useState('');
+  const [landmark, setLandmark] = useState('');
+  const [point, setPoint] = useState(null);
+  const [editingLocation, setEditingLocation] = useState(false);
+  const [locationSaving, setLocationSaving] = useState(false);
+  const locationWrite = useRef(false);
+  const [resumeResult, setResumeResult] = useState(null);
+  const [resumeAttempt, setResumeAttempt] = useState(0);
   const [isEmergency, setIsEmergency] = useState(() => !!emergencyFromContext(location.search));
   const [emergencyType, setEmergencyType] = useState(() => emergencyFromContext(location.search));
 
@@ -122,6 +139,39 @@ export default function CreateRepairRequestPage() {
   const [mediaUploaded, setMediaUploaded] = useState(false);
   const [uploadedMediaResult, setUploadedMediaResult] = useState(null);
   const [uploadProgress, setUploadProgress] = useState(null);
+
+  useEffect(() => {
+    if (!resumeId || !userId || !isProviderRequestId(resumeId)) return;
+    const controller = new AbortController();
+    async function resume() {
+      try {
+        const { request } = await getMyRepairRequest(resumeId, controller.signal);
+        if (controller.signal.aborted) return;
+        if (request?.id !== resumeId || request.status !== 'DRAFT') {
+          setResumeResult({ id: resumeId, attempt: resumeAttempt, message: 'This draft is no longer available to edit.' });
+          return;
+        }
+        const media = Array.isArray(request.media) ? request.media : [];
+        const images = media.filter(item => item.mediaType === 'PHOTO');
+        const video = media.find(item => item.mediaType === 'VIDEO') ?? null;
+        setEditingLocation(false);
+        setSavedDraft(request);
+        locks.current.draftDone = true;
+        locks.current.mediaDone = Boolean(images.length || video);
+        setUploadedMediaResult({ images, video });
+        setMediaUploaded(locks.current.mediaDone);
+        setResumeResult({ id: resumeId, attempt: resumeAttempt });
+        writeDraftMarker(userId, { stage: locks.current.mediaDone ? 'media' : 'draft', requestId: request.id });
+      } catch (failure) {
+        if (!controller.signal.aborted) setResumeResult({
+          id: resumeId, attempt: resumeAttempt,
+          message: [403, 404].includes(failure.response?.status) ? 'This draft could not be found or accessed.' : 'Unable to load the draft. Please try again.',
+        });
+      }
+    }
+    resume();
+    return () => controller.abort();
+  }, [resumeAttempt, resumeId, userId]);
 
   useEffect(() => {
     headingRef.current?.focus();
@@ -266,11 +316,55 @@ export default function CreateRepairRequestPage() {
     setVideoFile((current) => (current?.id === id ? null : current));
   }
 
+  function changeAddress(value) {
+    if (value !== detailedAddress) setPoint(null);
+    setDetailedAddress(value);
+  }
+
+  function changeArea(value) {
+    if (value !== serviceArea) setPoint(null);
+    setServiceArea(value);
+  }
+
+  function openLocationEditor() {
+    setServiceArea(savedDraft.serviceArea || '');
+    setDetailedAddress(savedDraft.detailedAddress || '');
+    setLandmark(savedDraft.landmark || '');
+    setPoint(savedServicePoint(savedDraft));
+    setError('');
+    setEditingLocation(true);
+  }
+
+  async function saveDraftLocation(event) {
+    event.preventDefault();
+    if (locationWrite.current || locks.current.submit || locks.current.upload || expired) return;
+    if (!detailedAddress.trim() || !serviceArea || (point && !point.confirmed)) {
+      setError('Enter the service area and address, then confirm the pin or choose address only.');
+      return;
+    }
+    locationWrite.current = true;
+    setLocationSaving(true);
+    setError('');
+    try {
+      const { draft } = await updateDraftServiceLocation(savedDraft.id, serviceLocationPayload({ serviceArea, detailedAddress, landmark, point }));
+      if (draft?.id !== savedDraft.id || draft.status !== 'DRAFT') throw new Error('Unconfirmed location update');
+      setSavedDraft(current => current?.id === draft.id ? { ...current, ...draft } : current);
+      setEditingLocation(false);
+    } catch (failure) {
+      if (failure.response?.status === 410) setExpired(true);
+      setError('Unable to save the service location. The last saved location is still shown in the draft summary.');
+    } finally {
+      locationWrite.current = false;
+      setLocationSaving(false);
+    }
+  }
+
   async function handleSaveDraft(event) {
     event.preventDefault();
     setError('');
 
     if (savingDraft || savedDraft || locks.current.draft || locks.current.draftDone || draftUncertain) return;
+    if (point && !point.confirmed) { setError('Confirm the service pin or choose address only.'); return; }
     try { validateDraft({ categoryId, description, serviceArea, detailedAddress, isEmergency, emergencyType }, categories); }
     catch (failure) { setError(failure.message); return; }
 
@@ -285,8 +379,7 @@ export default function CreateRepairRequestPage() {
         isComplexJob,
         isEmergency,
         emergencyType: isEmergency ? emergencyType : null,
-        serviceArea,
-        detailedAddress: detailedAddress.trim(),
+        ...serviceLocationPayload({ serviceArea, detailedAddress, landmark, point }),
       });
 
       const draft = result?.draft;
@@ -316,6 +409,7 @@ export default function CreateRepairRequestPage() {
   }
 
   async function handleMediaUpload() {
+    if (editingLocation || locationWrite.current) return;
     if (!savedDraft?.id) {
       setMediaError('Please save the repair-request draft first.');
       return;
@@ -368,6 +462,7 @@ export default function CreateRepairRequestPage() {
   }
 
   async function handleFinalSubmission() {
+    if (editingLocation || locationWrite.current) return;
     if (!savedDraft?.id || !mediaUploaded || submittingRequest || locks.current.submit || locks.current.submitted || expired) return;
     locks.current.submit = true;
 
@@ -415,6 +510,10 @@ export default function CreateRepairRequestPage() {
     setIsComplexJob(false);
     setServiceArea('');
     setDetailedAddress('');
+    setLandmark('');
+    setPoint(null);
+    setEditingLocation(false);
+    if (resumeId) navigate(ROUTES.createRepairRequest, { replace: true });
     setIsEmergency(false);
     setEmergencyType('');
 
@@ -440,6 +539,12 @@ export default function CreateRepairRequestPage() {
   const selectedCategory = categories.find(item => item.id === (submissionResult?.request.categoryId || savedDraft?.categoryId || categoryId))?.name || 'Selected service';
   const currentStep = submissionResult ? 4 : mediaUploaded ? 3 : savedDraft ? 2 : 1;
   const failure = error || mediaError;
+  const resumeMessage = resumeId && (!isProviderRequestId(resumeId) ? 'Invalid draft link.'
+    : (resumeResult?.id === resumeId && resumeResult.attempt === resumeAttempt ? resumeResult.message : 'Loading saved draft…'));
+  const locationFields = <ServiceLocationFields serviceArea={serviceArea} address={detailedAddress}
+    changeAddress={changeAddress} landmark={landmark} setLandmark={setLandmark} point={point} setPoint={setPoint}
+    disabled={savingDraft || locationSaving} savedAddress={savedAddress} addressError={addressError} />;
+
 
   return (
     <section className="mx-auto max-w-3xl space-y-6 py-4 sm:py-6" aria-labelledby="repair-title">
@@ -454,7 +559,13 @@ export default function CreateRepairRequestPage() {
       </header>
       <RepairSteps current={currentStep} />
 
-      {submissionResult ? (
+      {resumeMessage ? (
+        <div className="space-y-3 rounded-xl border border-line bg-white p-5">
+          <p role={resumeMessage === 'Loading saved draft…' ? 'status' : 'alert'}>{resumeMessage}</p>
+          {resumeMessage.startsWith('Unable') && <button type="button" className={secondary} onClick={() => setResumeAttempt(value => value + 1)}>Retry draft</button>}
+          <Link className={secondary} to={ROUTES.createRepairRequest}>Create a new request</Link>
+        </div>
+      ) : submissionResult ? (
         <div className="space-y-6 rounded-2xl border border-line bg-white p-5 shadow-2xs sm:p-8">
           <div role="status" className="flex items-center gap-3 text-green-800">
             <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-green-50 text-xl">✓</span>
@@ -467,7 +578,20 @@ export default function CreateRepairRequestPage() {
       ) : savedDraft ? (
         <div className="space-y-6 rounded-2xl border border-line bg-white p-5 shadow-2xs sm:p-8" aria-busy={uploadingMedia || submittingRequest}>
           <RepairSummary request={savedDraft} categoryName={selectedCategory} />
-          <p className="text-xs leading-relaxed text-muted">Please finish this request before leaving this page. You won’t be able to continue it after a refresh.</p>
+          {!editingLocation && !expired && <button type="button" disabled={uploadingMedia || submittingRequest} className={secondary} onClick={openLocationEditor}>Edit service location</button>}
+          {editingLocation && <form className="space-y-4" onSubmit={saveDraftLocation}>
+            <label className="block text-sm font-semibold text-navy">Service area
+              <select required className={input} disabled={locationSaving} value={serviceArea} onChange={event => changeArea(event.target.value)}>
+                <option value="">Select your area</option><option value="Islamabad">Islamabad</option><option value="Rawalpindi">Rawalpindi</option>
+              </select>
+            </label>
+            {locationFields}
+            <div className="flex flex-wrap gap-2">
+              <button type="submit" disabled={locationSaving || expired} className={secondary}>{locationSaving ? 'Saving location…' : 'Save service location'}</button>
+              <button type="button" disabled={locationSaving} className={secondary} onClick={() => { setEditingLocation(false); setError(''); }}>Cancel location edit</button>
+            </div>
+          </form>}
+          <p className="text-xs leading-relaxed text-muted">You can reopen this draft while it is active.</p>
           {failure && <div role="alert" className="rounded-xl border border-danger/20 bg-red-50 p-4 text-sm text-danger">{failure}</div>}
           {expired && <p role="alert" className="text-sm text-danger">This request has expired. Please start a new request to continue.</p>}
           {mediaUncertain && !expired && <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-relaxed text-amber-900">We couldn’t confirm that your photos or video were saved. Some files may already be stored. To avoid adding them twice, please start a new request instead of uploading again.</p>}
@@ -512,14 +636,14 @@ export default function CreateRepairRequestPage() {
                   <p className="text-xs">{uploadProgress === null ? 'Please keep this page open.' : `${uploadProgress}% transferred`}</p>
                 </div>
               )}
-              <button type="button" className={primary} disabled={mediaLocked || (!imageFiles.length && !videoFile)} onClick={handleMediaUpload}>{uploadingMedia ? 'Uploading...' : 'Upload & Continue'}</button>
+              <button type="button" className={primary} disabled={editingLocation || mediaLocked || (!imageFiles.length && !videoFile)} onClick={handleMediaUpload}>{uploadingMedia ? 'Uploading...' : 'Upload & Continue'}</button>
             </section>
           ) : (
             <section aria-labelledby="submit-title" className="space-y-4">
               <div role="status" className="rounded-xl border border-green-200 bg-green-50 p-4 text-sm font-medium text-green-800">Your files are saved: {uploadedMediaResult?.images.length || 0} photos{uploadedMediaResult?.video ? ' and 1 video' : ''}.</div>
               <h2 id="submit-title" className="text-lg font-bold text-navy">Ready to send your request?</h2>
               <p className="text-sm leading-relaxed text-muted">Submitting makes your repair request available for service providers to review.</p>
-              <button type="button" onClick={handleFinalSubmission} disabled={submittingRequest || expired} className={primary}>{submittingRequest ? 'Submitting...' : 'Submit Request'}</button>
+              <button type="button" onClick={handleFinalSubmission} disabled={editingLocation || submittingRequest || expired} className={primary}>{submittingRequest ? 'Submitting...' : 'Submit Request'}</button>
             </section>
           )}
           {(expired || mediaUncertain) && <button type="button" onClick={resetForm} disabled={uploadingMedia || submittingRequest || checkingVideo} className={secondary}>Start a new request</button>}
@@ -528,7 +652,12 @@ export default function CreateRepairRequestPage() {
       ) : (
         <div className="space-y-5 rounded-2xl border border-line bg-white p-5 shadow-2xs sm:p-8">
           {error && <div role="alert" className="rounded-xl border border-danger/20 bg-red-50 p-4 text-sm text-danger">{error}</div>}
-          {interrupted && <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-relaxed text-amber-900">We couldn’t restore your previous request. Please enter the details again. If you already submitted it, it may still be available to providers.{interrupted.requestId && <RequestReference id={interrupted.requestId} />}</div>}
+          {interrupted && <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-relaxed text-amber-900">
+            {isProviderRequestId(interrupted.requestId)
+              ? <Link className={secondary} to={`${ROUTES.createRepairRequest}?draft=${encodeURIComponent(interrupted.requestId)}`}>Reopen saved draft</Link>
+              : 'We couldn’t restore your previous request. Please enter the details again. If you already submitted it, it may still be available to providers.'}
+            {interrupted.requestId && <RequestReference id={interrupted.requestId} />}
+          </div>}
           {draftUncertain && <div role="alert" className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"><p>We couldn’t confirm that your repair details were saved. A request may already exist. Please start a new request if you wish to try again.</p><button type="button" onClick={resetForm} className={secondary}>Start a new request</button></div>}
           {categoryError && <p role="alert" className="text-sm text-danger">{categoryError}</p>}
           {loadingCategories ? <p role="status" className="py-6 text-center text-sm text-muted">Loading service categories...</p> : !categories.length ? (
@@ -550,7 +679,7 @@ export default function CreateRepairRequestPage() {
               <div className="grid gap-5 sm:grid-cols-2">
                 <div>
                   <label htmlFor="serviceArea" className="text-sm font-semibold text-navy">Service area <span className="text-danger" aria-hidden="true">*</span></label>
-                  <select id="serviceArea" required disabled={savingDraft} value={serviceArea} onChange={event => setServiceArea(event.target.value)} className={input}><option value="">Select your area</option><option value="Islamabad">Islamabad</option><option value="Rawalpindi">Rawalpindi</option></select>
+                  <select id="serviceArea" required disabled={savingDraft} value={serviceArea} onChange={event => changeArea(event.target.value)} className={input}><option value="">Select your area</option><option value="Islamabad">Islamabad</option><option value="Rawalpindi">Rawalpindi</option></select>
                 </div>
                 <fieldset className="rounded-xl border border-line px-4 pb-3 pt-1">
                   <legend className="px-1 text-sm font-semibold text-navy">Is this urgent?</legend>
@@ -561,11 +690,7 @@ export default function CreateRepairRequestPage() {
                 </fieldset>
               </div>
               {isEmergency && <div><label htmlFor="emergencyType" className="text-sm font-semibold text-navy">Emergency type</label><select id="emergencyType" required disabled={savingDraft} value={emergencyType} onChange={event => setEmergencyType(event.target.value)} className={input}><option value="">Select an emergency type</option>{EMERGENCY_TYPES.map(type => <option key={type.value} value={type.value}>{type.label}</option>)}</select></div>}
-              <div>
-                <div className="flex flex-wrap items-center justify-between gap-2"><label htmlFor="detailedAddress" className="text-sm font-semibold text-navy">Service address <span className="text-danger" aria-hidden="true">*</span></label>{savedAddress && savedAddress.length <= 500 && <button type="button" disabled={savingDraft} onClick={() => setDetailedAddress(savedAddress)} className="rounded text-xs font-semibold text-brand outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand">Use my saved address</button>}</div>
-                <textarea id="detailedAddress" required disabled={savingDraft} rows={3} maxLength={500} value={detailedAddress} onChange={event => setDetailedAddress(event.target.value)} placeholder="House or building number, street, and nearby landmark" className={input} />
-                {addressError && <p className="mt-1 text-xs text-muted">{addressError}</p>}{savedAddress.length > 500 && <p className="mt-1 text-xs text-muted">Enter a shorter version of your saved address (up to 500 characters).</p>}
-              </div>
+              {locationFields}
               <label className="flex items-start gap-3 rounded-xl bg-page p-4"><input type="checkbox" checked={isComplexJob} disabled={savingDraft} onChange={event => setIsComplexJob(event.target.checked)} className="mt-1 accent-brand" /><span><span className="block text-sm font-semibold text-navy">This may be a complex repair</span><span className="mt-1 block text-xs text-muted">It may need several steps or specialist work.</span></span></label>
               <button type="submit" disabled={savingDraft || loadingCategories || draftUncertain} className={primary}>{savingDraft ? 'Saving your details...' : 'Save & Continue'}</button>
               <p className="text-center text-xs text-muted">You’ll add photos or video before submitting. Please complete all steps before leaving this page.</p>
