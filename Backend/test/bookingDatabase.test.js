@@ -13,6 +13,7 @@ test("booking APIs with disposable PostgreSQL", {
   process.env.DATABASE_URL = databaseUrl;
   process.env.JWT_SECRET = randomUUID();
   process.env.PROVIDER_BID_VERIFICATION_REQUIRED = "false";
+  process.env.JOB_JOURNEY_PREVIEW_ENABLED = "false";
 
   const { prisma } = await import("../src/config/prisma.js");
   const { createApp } = await import("../src/createApp.js");
@@ -344,4 +345,127 @@ test("booking APIs with disposable PostgreSQL", {
     const list = await api("/provider/bookings", emptyProvider);
     assert.equal(Object.hasOwn(list.body.bookings.find(row => row.id === jobId).request, "latitude"), false);
   });
+  await t.test("journey enrollment, authorization and atomic start on PostgreSQL", async t => {
+    const originalEnvironment = process.env.NODE_ENV;
+    t.after(() => {
+      if (originalEnvironment === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = originalEnvironment;
+      process.env.JOB_JOURNEY_PREVIEW_ENABLED = "false";
+    });
+    async function acceptNewBooking() {
+      const repair = await request(customer.id);
+      const offer = await bid(repair.id, emptyProvider.id);
+      // Customer restrictions apply to bid acceptance as well as request creation.
+      const selected = await api(`/repair-requests/${repair.id}/offers/${offer.id}/accept`, customer, "POST");
+      assert.equal(selected.status, 201);
+      return prisma.job.findUniqueOrThrow({ where: { id: selected.body.job.id } });
+    }
+
+    await prisma.user.update({ where: { id: customer.id }, data: { customerRestricted: false } });
+    process.env.JOB_JOURNEY_PREVIEW_ENABLED = "true";
+    process.env.NODE_ENV = "production";
+    const legacy = await acceptNewBooking();
+    assert.equal(legacy.journeyStage, null);
+    process.env.NODE_ENV = "development";
+    const enrolled = await acceptNewBooking();
+    const path = `/provider/bookings/${enrolled.id}`;
+    const journey = (id = enrolled.id, actor = emptyProvider, input) =>
+      api(`/provider/bookings/${id}/start-journey`, actor, "POST", false, input);
+    const read = () => prisma.job.findUniqueOrThrow({
+      where: { id: enrolled.id }, include: { request: true, acceptedBid: true },
+    });
+    const initial = await read();
+    assert.equal(initial.journeyStage, "CONFIRMED");
+    assert.equal(initial.journeyStartedAt, null);
+
+    await t.test("only enrolled bookings and verified assigned providers can start", async () => {
+      assert.equal((await api(path, emptyProvider)).body.booking.canStartJourney, true);
+      assert.equal((await journey(enrolled.id, null)).status, 401);
+      assert.equal((await journey(enrolled.id, customer)).status, 403);
+      const foreignStart = await journey(enrolled.id, otherProvider);
+      assert.equal(foreignStart.status, 404);
+      assert.deepEqual(foreignStart, await journey(randomUUID(), otherProvider));
+      assert.equal((await journey("invalid")).status, 400);
+      assert.equal((await journey(enrolled.id, emptyProvider, { journeyStartedAt: new Date() })).status, 400);
+      assert.equal((await api(path + "/start-journey?journeyStage=ON_THE_WAY", emptyProvider, "POST")).status, 400);
+      await prisma.user.update({ where: { id: emptyProvider.id }, data: { isVerified: false } });
+      try {
+        assert.equal((await journey()).status, 401);
+      } finally {
+        await prisma.user.update({ where: { id: emptyProvider.id }, data: { isVerified: true } });
+      }
+      assert.equal((await journey(legacy.id)).status, 409);
+      assert.equal((await start(legacy.id, emptyProvider)).status, 200);
+      assert.equal((await journey(legacy.id)).status, 409);
+      assert.equal((await start(enrolled.id, emptyProvider)).status, 409);
+      process.env.JOB_JOURNEY_PREVIEW_ENABLED = "false";
+      assert.equal((await api(path, emptyProvider)).body.booking.canStartJourney, false);
+      assert.equal((await journey()).status, 409);
+      assert.equal((await start(enrolled.id, emptyProvider)).status, 409);
+      process.env.JOB_JOURNEY_PREVIEW_ENABLED = "true";
+      assert.deepEqual(await read(), initial);
+    });
+
+    await t.test("inconsistent request or accepted bid leaves the job untouched", async () => {
+      await prisma.repairRequest.update({ where: { id: enrolled.requestId }, data: { status: "IN_PROGRESS" } });
+      assert.equal((await journey()).status, 409);
+      assert.equal((await read()).request.status, "IN_PROGRESS");
+      await prisma.repairRequest.update({ where: { id: enrolled.requestId }, data: { status: "CONFIRMED" } });
+      await prisma.bid.update({ where: { id: enrolled.acceptedBidId }, data: { providerId: otherProvider.id } });
+      assert.equal((await journey()).status, 409);
+      assert.equal((await read()).acceptedBid.providerId, otherProvider.id);
+      await prisma.bid.update({ where: { id: enrolled.acceptedBidId }, data: { providerId: emptyProvider.id } });
+      assert.deepEqual(await read(), initial);
+    });
+
+    await t.test("deferred database failure rolls back the journey transition at commit", async () => {
+      await prisma.$executeRaw`CREATE FUNCTION fixly_test_rollback_journey() RETURNS trigger
+        LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture rejects journey update'; END; $$`;
+      try {
+        await prisma.$executeRaw`CREATE CONSTRAINT TRIGGER fixly_test_rollback_journey
+          AFTER UPDATE ON "Job" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+          WHEN (NEW."journeyStage" = 'ON_THE_WAY') EXECUTE FUNCTION fixly_test_rollback_journey()`;
+        assert.equal((await journey()).status, 500);
+        assert.deepEqual(await read(), initial);
+      } finally {
+        await prisma.$executeRaw`DROP TRIGGER IF EXISTS fixly_test_rollback_journey ON "Job"`;
+        await prisma.$executeRaw`DROP FUNCTION fixly_test_rollback_journey()`;
+      }
+    });
+
+    await t.test("concurrent starts produce one timestamp and preserve the confirmed repair", async () => {
+      const [directStart, ...results] = await Promise.all([
+        start(enrolled.id, emptyProvider), journey(), journey(enrolled.id, emptyProvider, {}), journey(),
+      ]);
+      assert.equal(directStart.status, 409);
+      assert(results.every(result => result.status === 200));
+      assert.equal(results.filter(result => !result.body.replayed).length, 1);
+      const outcome = results[0].body.booking;
+      assert.equal(outcome.journeyStage, "ON_THE_WAY");
+      assert(Date.parse(outcome.journeyStartedAt) >= initial.confirmedAt.getTime());
+      assert.equal(outcome.status, "CONFIRMED");
+      assert.equal(outcome.request.status, "CONFIRMED");
+      assert.equal(outcome.startedAt, null);
+      for (const result of results) assert.deepEqual(result.body.booking, outcome);
+      assert.deepEqual(await read(), {
+        ...initial, journeyStage: "ON_THE_WAY", journeyStartedAt: new Date(outcome.journeyStartedAt),
+      });
+      process.env.JOB_JOURNEY_PREVIEW_ENABLED = "false";
+      assert.deepEqual((await journey()).body, { replayed: true, booking: outcome });
+      assert.equal((await start(enrolled.id, emptyProvider)).status, 409);
+      for (const [role, actor] of [["provider", emptyProvider], ["customer", customer]]) {
+        const list = `/${role}/bookings`;
+        const detail = (await api(`${list}/${enrolled.id}`, actor)).body.booking;
+        const listed = (await api(list + "?status=CONFIRMED", actor)).body.bookings.find(row => row.id === enrolled.id);
+        for (const booking of [detail, listed]) {
+          assert.equal(booking.journeyStartedAt, outcome.journeyStartedAt);
+          assert.equal(booking.journeyStage, "ON_THE_WAY");
+          assert.equal(booking.startedAt, null);
+          assert.equal(booking.agreedPrice, "2500.01");
+        }
+        assert.equal(detail.canStartJourney, role === "provider" ? false : undefined);
+      }
+    });
+  });
+
 });

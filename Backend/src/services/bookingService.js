@@ -4,6 +4,7 @@ import { AppError } from "../utils/apperror.js";
 import { positiveInteger } from "../utils/pagination.js";
 import { isRepairRequestId } from "./providerRequestEligibility.js";
 
+import { journeyPreviewEnabled } from "./journeyPreview.js";
 import { serviceLocationSelect } from "./serviceLocation.js";
 
 const requestSummary = {
@@ -23,6 +24,8 @@ const bookingSummary = {
   acceptedBidId: true,
   status: true,
   confirmedAt: true,
+  journeyStage: true,
+  journeyStartedAt: true,
   startedAt: true,
   completedAt: true,
   customerId: true,
@@ -51,6 +54,7 @@ function serializeBooking(job) {
 
   return {
     id, requestId, acceptedBidId, status, confirmedAt, startedAt, completedAt,
+    journeyStage: job.journeyStage, journeyStartedAt: job.journeyStartedAt,
     agreedPrice: job.acceptedBid.price.toFixed(),
     request: { id: repairId, status: requestStatus, serviceArea, category },
   };
@@ -124,18 +128,27 @@ export async function getBooking({ userId, role, bookingId, query = {} }) {
       detailedAddress, landmark, latitude, longitude, locationSource,
     },
     acceptedBid: { id, status, note, etaMinutes, createdAt },
-    ...(role === "CUSTOMER" ? { provider: job.provider.user } : { customer: job.customer }),
+    ...(role === "CUSTOMER" ? { provider: job.provider.user } : {
+      customer: job.customer,
+      canStartJourney: journeyPreviewEnabled() && job.journeyStage === "CONFIRMED" &&
+        job.status === "CONFIRMED" && job.request.status === "CONFIRMED" &&
+        job.startedAt === null && job.completedAt === null && job.journeyStartedAt === null,
+    }),
   } };
 }
 
 const startConflict = "This booking cannot be started in its current state.";
 
-export async function startBooking({ userId, bookingId, input, query = {} }) {
+export const startBooking = args => startBookingTransition(args, false);
+export const startJourney = args => startBookingTransition(args, true);
+
+async function startBookingTransition({ userId, bookingId, input, query = {} }, journey) {
+  const action = journey ? "Start Journey" : "Start Job";
   const { providerId } = scope(userId, "PROVIDER");
   if (!isRepairRequestId(bookingId)) throw new AppError("Invalid booking ID", 400);
   if (Object.keys(query).length || (input !== undefined &&
       (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).length))) {
-    throw new AppError("Start Job does not take any request fields.", 400);
+    throw new AppError(`${action} does not take any request fields.`, 400);
   }
 
   try {
@@ -149,7 +162,7 @@ export async function startBooking({ userId, bookingId, input, query = {} }) {
 
       const [job] = await tx.$queryRaw`
         SELECT id, "requestId", "customerId", "providerId", "acceptedBidId",
-          status, "confirmedAt", "startedAt", "completedAt"
+          status, "confirmedAt", "startedAt", "completedAt", "journeyStage", "journeyStartedAt"
         FROM "Job" WHERE id = ${bookingId} AND "providerId" = ${providerId} AND "requestId" = ${request.id}
         FOR UPDATE`;
       if (!job) throw new AppError("Booking not found", 404);
@@ -166,12 +179,15 @@ export async function startBooking({ userId, bookingId, input, query = {} }) {
         throw new AppError(startConflict, 409);
       }
 
+      if (journey) return recordJourneyStart(tx, { job, request, providerId });
+      if (job.journeyStage !== null || job.journeyStartedAt !== null) {
+        throw new AppError("This booking requires the journey workflow before repair can start.", 409);
+      }
+
       const replayed = job.status === "IN_PROGRESS";
       let startedAt = job.startedAt;
       if (!replayed) {
-        const [clock] = await tx.$queryRaw`SELECT (clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3) AS "startedAt"`;
-        startedAt = clock.startedAt;
-        if (startedAt < job.confirmedAt) throw new AppError(startConflict, 409);
+        startedAt = await transitionTime(tx, job.confirmedAt);
         await tx.job.update({
           where: { id: job.id }, data: { status: "IN_PROGRESS", startedAt }, select: { id: true },
         });
@@ -186,7 +202,43 @@ export async function startBooking({ userId, bookingId, input, query = {} }) {
       } };
     }, { isolationLevel: "ReadCommitted" });
   } catch (error) {
-    if (error?.code === "P2034") throw new AppError("Start Job was interrupted. Please try again.", 409);
+    if (error?.code === "P2034") throw new AppError(`${action} was interrupted. Please try again.`, 409);
     throw error;
   }
+}
+
+async function transitionTime(tx, confirmedAt) {
+  const [clock] = await tx.$queryRaw`SELECT (clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3) AS "startedAt"`;
+  if (clock.startedAt < confirmedAt) throw new AppError(startConflict, 409);
+  return clock.startedAt;
+}
+
+async function recordJourneyStart(tx, { job, request, providerId }) {
+  if (job.status !== "CONFIRMED" || !["CONFIRMED", "ON_THE_WAY"].includes(job.journeyStage) ||
+      (job.journeyStage === "CONFIRMED" ? job.journeyStartedAt !== null :
+        !job.journeyStartedAt || job.journeyStartedAt < job.confirmedAt)) {
+    throw new AppError(startConflict, 409);
+  }
+
+  // Bidding eligibility applies to new offers. Here the account must still be active
+  // and verified, regardless of changes to the provider's skills after assignment.
+  const [account] = await tx.$queryRaw`
+    SELECT id FROM "User" WHERE id = ${providerId} AND role = 'PROVIDER' AND "isVerified" FOR SHARE`;
+  if (!account) throw new AppError("Authentication required", 401);
+
+  const replayed = job.journeyStage === "ON_THE_WAY";
+  let persisted = job;
+  if (!replayed) {
+    if (!journeyPreviewEnabled()) throw new AppError("Journey start is currently unavailable.", 409);
+    persisted = await tx.job.update({
+      where: { id: job.id },
+      data: { journeyStage: "ON_THE_WAY", journeyStartedAt: await transitionTime(tx, job.confirmedAt) },
+      select: { journeyStage: true, journeyStartedAt: true },
+    });
+  }
+  return { replayed, booking: {
+    id: job.id, status: job.status, startedAt: job.startedAt,
+    journeyStage: persisted.journeyStage, journeyStartedAt: persisted.journeyStartedAt,
+    request: { id: request.id, status: request.status },
+  } };
 }

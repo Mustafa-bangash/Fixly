@@ -432,6 +432,8 @@ model Job {
   confirmedAt      DateTime        @default(now())
   startedAt        DateTime?
   completedAt      DateTime?
+  journeyStage     JobJourneyStage?
+  journeyStartedAt DateTime?
   followUpSentAt   DateTime?
   followUpResolved Boolean?
 
@@ -446,6 +448,11 @@ model Job {
   @@index([customerId])
   @@index([providerId])
   @@index([status])
+}
+
+enum JobJourneyStage {
+  CONFIRMED
+  ON_THE_WAY
 }
 
 enum JobStatus {

@@ -2,6 +2,8 @@ import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
 import { isRepairRequestId, lockEligibleBidProvider } from "./providerRequestEligibility.js";
 
+import { journeyPreviewEnabled } from "./journeyPreview.js";
+
 const jobSummary = { id: true, status: true, confirmedAt: true };
 const conflict = "This request already has a selection or booking conflict.";
 
@@ -84,7 +86,10 @@ export async function acceptCustomerBid({ userId, requestId, bidId, input, query
         data: { status: "REJECTED" },
       });
       const newJob = await tx.job.create({
-        data: { requestId, acceptedBidId: bidId, customerId: request.customerId, providerId: bid.providerId, status: "CONFIRMED" },
+        data: {
+          requestId, acceptedBidId: bidId, customerId: request.customerId, providerId: bid.providerId,
+          status: "CONFIRMED", journeyStage: journeyPreviewEnabled() ? "CONFIRMED" : null,
+        },
         select: jobSummary,
       });
       await tx.repairRequest.update({

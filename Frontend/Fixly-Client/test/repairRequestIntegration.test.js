@@ -15,7 +15,9 @@ const hooks=url(`export const useState=v=>globalThis.repairUI.useState(v);export
 const router=url(`export const useLocation=()=>globalThis.repairUI.location;export const useNavigate=()=>globalThis.repairUI.navigate;export const Link='a';`);
 const redux=url(`const dispatch=()=>{};export const useDispatch=()=>dispatch;export const useSelector=fn=>fn({auth:{user:{id:'customer-1',role:'CUSTOMER',fullName:'Customer'}}});`);
 const auth=url(`export const selectCurrentUser=s=>s.auth.user;export const restoreSession=()=>({type:'restoreSession'});`);
-const uiSource=(await source('../src/components/repair-requests/RepairRequestUI.jsx')).replace("'react'",JSON.stringify(import.meta.resolve('react')));
+const progressTransformed=await transformWithOxc(await source('../src/components/ProgressSteps.jsx'),'ProgressSteps.jsx',{jsx:{runtime:'automatic'}});
+const progressUrl=url(progressTransformed.code.replace(/from (["'])react\/jsx-runtime\1/g,`from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`));
+const uiSource=(await source('../src/components/repair-requests/RepairRequestUI.jsx')).replace("'react'",JSON.stringify(import.meta.resolve('react'))).replace("'../ProgressSteps.jsx'",JSON.stringify(progressUrl));
 const uiTransformed=await transformWithOxc(uiSource,'RepairRequestUI.jsx',{jsx:{runtime:'automatic'}});
 const uiUrl=url(uiTransformed.code.replace(/from (["'])react\/jsx-runtime\1/g,`from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`));
 const presentation=await import(uiUrl);
@@ -57,7 +59,7 @@ const categories=[{id:'plumbing-id',name:'Plumbing',description:'Pipes and leaks
 const fields={categoryId:'plumbing-id',description:'Leaking kitchen pipe',serviceArea:'Islamabad',detailedAddress:'House 10',isComplexJob:false,isEmergency:false,emergencyType:null};
 const draft={id:'draft-1',status:'DRAFT',...fields};
 const submitted={...draft,status:'OPEN',submittedAt:'2026-10-28T00:00:00Z',biddingDeadline:'2026-10-30T00:00:00Z',biddingDurationMinutes:2880};
-const children=node=>['RepairSteps','RepairSummary','RequestReference','UploadIcon','ServiceLocationFields'].includes(node?.type?.name)?node.type(node.props):node?.props?.children;
+const children=node=>['ProgressSteps','RepairSteps','RepairSummary','RequestReference','UploadIcon','ServiceLocationFields'].includes(node?.type?.name)?node.type(node.props):node?.props?.children;
 const text=node=>['string','number'].includes(typeof node)?String(node):Array.isArray(node)?node.map(text).join(' '):node?.props?text(children(node)):'';
 function all(node,predicate){if(Array.isArray(node))return node.flatMap(child=>all(child,predicate));if(!node||typeof node!=='object')return [];return [...(predicate(node)?[node]:[]),...all(children(node),predicate)];}
 const storage=new Map();globalThis.sessionStorage={getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)};

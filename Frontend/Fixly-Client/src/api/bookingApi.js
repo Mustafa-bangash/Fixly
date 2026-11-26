@@ -13,9 +13,17 @@ function bookingEndpoint(role) {
   return `/${role}/bookings`;
 }
 
+function validJourney(booking) {
+  if (booking.journeyStage == null) return booking.journeyStartedAt == null;
+  if (booking.journeyStage === 'CONFIRMED') return booking.journeyStartedAt === null;
+  return booking.journeyStage === 'ON_THE_WAY' &&
+    typeof booking.journeyStartedAt === 'string' && Number.isFinite(Date.parse(booking.journeyStartedAt));
+}
+
 function validSummary(booking) {
   return isProviderRequestId(booking?.id) &&
     Object.hasOwn(bookingStatuses, booking.status) &&
+    validJourney(booking) &&
     typeof booking.agreedPrice === 'string' && /^\d+(\.\d+)?$/.test(booking.agreedPrice) &&
     Number.isFinite(Date.parse(booking.confirmedAt)) &&
     typeof booking.request?.category?.name === 'string';
@@ -56,6 +64,18 @@ export async function startBooking(bookingId, requestId, signal) {
       booking.request?.id !== requestId || booking.request.status !== 'IN_PROGRESS' ||
       !Number.isFinite(Date.parse(booking.startedAt))) {
     throw new Error('Invalid Start Job response');
+  }
+  return booking;
+}
+
+export async function startJourney(bookingId, requestId, signal) {
+  if (!isProviderRequestId(bookingId)) throw new Error('Invalid booking ID');
+  const { data } = await api.post(`${bookingEndpoint('provider')}/${encodeURIComponent(bookingId)}/start-journey`, {}, { signal });
+  const booking = data?.booking;
+  if (typeof data?.replayed !== 'boolean' || booking?.id !== bookingId || booking.status !== 'CONFIRMED' ||
+      booking.startedAt !== null || booking.request?.id !== requestId || booking.request.status !== 'CONFIRMED' ||
+      booking.journeyStage !== 'ON_THE_WAY' || !validJourney(booking)) {
+    throw new Error('Invalid Start Journey response');
   }
   return booking;
 }

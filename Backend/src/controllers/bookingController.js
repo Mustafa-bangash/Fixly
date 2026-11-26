@@ -1,15 +1,20 @@
-import { getBooking, listBookings, startBooking } from "../services/bookingService.js";
+import { getBooking, listBookings, startBooking, startJourney } from "../services/bookingService.js";
 import { AppError } from "../utils/apperror.js";
 
 export const listBookingsController = bookingOperation(listBookings);
 export const getBookingController = bookingOperation(getBooking);
-export const startBookingController = bookingOperation(startBooking, req => {
-  const hasPayload = req.get("transfer-encoding") || Number(req.get("content-length")) > 0;
-  if (hasPayload && !req.is("application/json")) {
-    throw new AppError("Start Job requires an empty JSON body or no body.", 400);
-  }
-  return req.body;
-});
+export const startBookingController = bookingOperation(startBooking, emptyJsonBody("Start Job"));
+export const startJourneyController = bookingOperation(startJourney, emptyJsonBody("Start Journey"));
+
+function emptyJsonBody(action) {
+  return req => {
+    const hasPayload = req.get("transfer-encoding") || Number(req.get("content-length")) > 0;
+    if (hasPayload && !req.is("application/json")) {
+      throw new AppError(`${action} requires an empty JSON body or no body.`, 400);
+    }
+    return req.body;
+  };
+}
 
 function bookingOperation(operation, getInput) {
   return async (req, res) => {

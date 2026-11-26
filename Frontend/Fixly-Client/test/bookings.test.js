@@ -20,13 +20,20 @@ const bookingApi = url((await read('../src/api/bookingApi.js'))
 const repairApi = url((await read('../src/api/repairRequestApi.js')).replace('"./axiosInstance.js"', JSON.stringify(axiosUrl)));
 const dates = url((await read('../src/utils/customerRequests.js')).replace("'../api/repairRequestApi.js'", JSON.stringify(repairApi)));
 
+const progress = await transformWithOxc(await read('../src/components/ProgressSteps.jsx'),
+  'ProgressSteps.jsx', { jsx: { runtime: 'automatic' } });
+const progressUrl = url(progress.code.replace(/from (["'])react\/jsx-runtime\1/g,
+  `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`));
+
 const mocks = {
+  '../../components/ProgressSteps.jsx': progressUrl,
   react: url(`export const useState = (...args) => globalThis.bookingUI.useState(...args);
     export const useRef = (...args) => globalThis.bookingUI.useRef(...args);
     export const useEffect = (...args) => globalThis.bookingUI.useEffect(...args);`),
   'react-redux': url(`export const useSelector = select => select(globalThis.bookingUI.store);
     export const useDispatch = () => globalThis.bookingUI.dispatch;`),
   'react-router-dom': url(`export const Link = 'a'; export const useParams = () => globalThis.bookingUI.params;
+    export const useNavigate = () => globalThis.bookingUI.navigate;
     export { generatePath } from ${JSON.stringify(import.meta.resolve('react-router-dom'))};`),
   '../../api/bookingApi.js': bookingApi,
   '../../api/providerRequestApi.js': requestApi,
@@ -89,7 +96,11 @@ function expand(node) {
 
 function harness(role, path, answer) {
   const listPath = role === 'customer' ? ROUTES.customerBookings : ROUTES.providerBookings;
-  const router = createMemoryRouter([{ path: listPath }, { path: `${listPath}/:bookingId` }], { initialEntries: [path] });
+  const router = createMemoryRouter([
+    { path: listPath },
+    { path: `${listPath}/:bookingId` },
+    { path: `${listPath}/:bookingId/tracking`, id: 'tracking' },
+  ], { initialEntries: [path] });
   let slots = [], effects, cursor, tree, key;
   const calls = [], actions = [];
   const dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
@@ -104,6 +115,7 @@ function harness(role, path, answer) {
   const ui = {
     store: { user: { id: 'account', role: role.toUpperCase() } },
     dispatch: action => actions.push(action),
+    navigate: path => router.navigate(path),
     useRef(initial) { return slots[cursor++] ||= { current: initial }; },
     useState(initial) {
       const scope = slots, i = cursor++;
@@ -123,7 +135,7 @@ function harness(role, path, answer) {
   function render() {
     globalThis.bookingUI = ui;
     ui.params = router.state.matches.at(-1).params;
-    const wrapper = Page({ role });
+    const wrapper = Page({ role, tracking: router.state.matches.at(-1).route.id === 'tracking' });
     if (wrapper?.key !== key) reset();
     key = wrapper?.key;
     cursor = 0;
@@ -139,6 +151,7 @@ function harness(role, path, answer) {
     unmount() { reset(); router.dispose(); },
     async settle() { await flush(); render(); },
     get text() { return text(tree); },
+    get steps() { return find(tree, node => node.props['aria-label'] === 'Service journey progress')?.props.children.props.children; },
     element: (type, label) => find(tree, node => node.type === type && (!label || text(node) === label)),
   };
 }
@@ -382,3 +395,213 @@ test('assigned provider can open the saved destination with the shared map', asy
     latitude: 33.7, longitude: 73.05, source: 'GPS', confirmed: true,
   });
 });
+
+const journeyDetail = (role, travelling = false) => {
+  const { booking } = confirmedDetail(role);
+  return { booking: {
+    ...booking,
+    journeyStage: travelling ? 'ON_THE_WAY' : 'CONFIRMED',
+    journeyStartedAt: travelling ? actualStart : null,
+    ...(role === 'provider' && { canStartJourney: !travelling }),
+  } };
+};
+const journeyOutcome = {
+  replayed: false,
+  booking: { id: bookingId, status: 'CONFIRMED', startedAt: null, journeyStage: 'ON_THE_WAY',
+    journeyStartedAt: actualStart, request: { id: requestId, status: 'CONFIRMED' } },
+};
+
+test('provider navigates only after the server confirms departure and sees the persisted travel time', async t => {
+  const response = Promise.withResolvers();
+  const refresh = Promise.withResolvers();
+  let reads = 0;
+  const h = harness('provider', `/provider/bookings/${bookingId}`, config =>
+    config.method === 'post' ? response.promise : ++reads === 1 ? journeyDetail('provider') : refresh.promise);
+  t.after(h.unmount);
+  await h.settle();
+  assert.equal(h.element('button', 'Start Job'), undefined);
+  h.element('button', 'Start Journey').props.onClick();
+  assert.equal(h.dialog.open, true);
+  assert.match(h.text, /Start travelling to the customer/);
+  const confirm = h.element('button', 'Confirm Start').props.onClick;
+  const submission = confirm();
+  await confirm();
+  h.render();
+  assert.equal(h.element('button', 'Starting…').props.disabled, true);
+  assert.equal(h.calls.filter(call => call.method === 'post').length, 1);
+  assert.equal(h.calls[1].url, `/provider/bookings/${bookingId}/start-journey`);
+  assert.equal(h.steps, undefined);
+  assert.equal(h.router.state.location.pathname, `/provider/bookings/${bookingId}`);
+  response.resolve(journeyOutcome);
+  await submission;
+  await h.settle();
+  assert.equal(h.router.state.location.pathname, `/provider/bookings/${bookingId}/tracking`);
+  assert.match(h.text, /Service Tracking/);
+  assert.equal(h.steps[1].props['aria-current'], 'step');
+  assert.match(h.text, /Your departure has been recorded/);
+  assert.match(h.steps[1].props.children[0].props.children.props.className, /bg-brand/);
+  refresh.resolve(journeyDetail('provider', true));
+  await h.settle();
+  assert.equal(h.steps[1].props['aria-current'], 'step');
+  assert.equal(h.element('time', new Date(actualStart).toLocaleString()).props.dateTime, actualStart);
+  assert.equal(h.element('button', 'Start Journey'), undefined);
+  assert.equal(h.element('button', 'Start Job'), undefined);
+  await h.router.navigate(h.element('a', '← Back to Booking Details').props.to);
+  await h.settle();
+  assert.equal(h.steps, undefined);
+  const continuePath = h.element('a', 'Continue Tracking').props.to;
+  assert.equal(continuePath, `/provider/bookings/${bookingId}/tracking`);
+  await h.router.navigate(continuePath);
+  await h.settle();
+  assert.equal(h.steps[1].props['aria-current'], 'step');
+});
+
+test('customer refreshes and reopens persisted tracking with a manual destination', async t => {
+  let travelling = false;
+  let failRefresh = false;
+  const detailPath = `/bookings/${bookingId}`;
+  const url = `${detailPath}/tracking`;
+  const answer = () => {
+    if (failRefresh) throw httpError(500);
+    const data = journeyDetail('customer', travelling);
+    Object.assign(data.booking.request, { latitude: 33.7, longitude: 73.05, locationSource: 'MANUAL', landmark: 'Fixture park' });
+    return data;
+  };
+  const h = harness('customer', detailPath, answer);
+  t.after(h.unmount);
+  await h.settle();
+  assert.equal(h.steps, undefined);
+  assert.equal(h.element('a', 'Track Service').props.to, url);
+  await h.router.navigate(url);
+  await h.settle();
+  assert.equal(h.element('a', '← Back to Booking Details').props.to, detailPath);
+  assert.match(h.text, /Booking ConfirmedCurrent step/);
+  assert.match(h.text, /On the WayUpcoming/);
+  assert.match(h.text, /Fixture address.*Fixture park.*No map pin was saved/);
+  assert.equal(h.element('button', 'Show service location on map'), undefined);
+  assert.equal(h.element('button', 'Start Journey'), undefined);
+
+  failRefresh = true;
+  h.element('button', 'Refresh tracking').props.onClick();
+  h.render();
+  assert.equal(h.element('button', 'Refreshing…').props.disabled, true);
+  await h.settle();
+  assert.match(h.text, /Unable to refresh tracking/);
+  assert.match(h.text, /Booking ConfirmedCurrent step/);
+  failRefresh = false;
+  travelling = true;
+  h.element('button', 'Refresh tracking').props.onClick();
+  h.render();
+  assert.equal(h.element('button', 'Refreshing…').props.disabled, true);
+  await h.settle();
+  assert.match(h.text, /On the WayCurrent step.*ArrivalUnavailable.*Identity VerificationUnavailable.*Provider On the Way/);
+  assert.equal(h.element('time', new Date(actualStart).toLocaleString()).props.dateTime, actualStart);
+  assert.doesNotMatch(h.text, /Unable to refresh tracking/);
+  assert(h.calls.every(call => call.method === 'get'));
+
+  const reopened = harness('customer', url, answer);
+  t.after(reopened.unmount);
+  await reopened.settle();
+  assert.match(reopened.text, /Provider On the Way/);
+  await reopened.router.navigate(detailPath);
+  await reopened.settle();
+  assert.match(reopened.text, /On the Way/);
+  assert.equal(reopened.element('a', 'Track Service').props.to, url);
+});
+
+test('provider journey errors preserve tracking and refresh a paused booking on conflict', async t => {
+  let reads = 0, writes = 0;
+  const h = harness('provider', `/provider/bookings/${bookingId}`, config => {
+    if (config.method === 'post') throw httpError(++writes === 1 ? 500 : 409);
+    const data = journeyDetail('provider');
+    data.booking.canStartJourney = ++reads === 1;
+    return data;
+  });
+  t.after(h.unmount);
+  await h.settle();
+  h.element('button', 'Start Journey').props.onClick();
+  await h.element('button', 'Confirm Start').props.onClick();
+  await h.settle();
+  assert.match(h.text, /Unable to confirm that the journey started/);
+  assert.match(h.text, /Booking Confirmed/);
+  assert.equal(h.router.state.location.pathname, `/provider/bookings/${bookingId}`);
+  h.element('button', 'Start Journey').props.onClick();
+  await h.element('button', 'Confirm Start').props.onClick();
+  await h.settle();
+  assert.match(h.text, /The journey could not be started\. Check the refreshed booking status/);
+  assert.equal(h.element('button', 'Start Journey'), undefined);
+  assert.equal(h.element('button', 'Start Job'), undefined);
+  assert.equal(h.router.state.location.pathname, `/provider/bookings/${bookingId}`);
+});
+
+test('customer tracking shows the saved map pin without a device or provider location', async t => {
+  const data = journeyDetail('customer', true);
+  Object.assign(data.booking.request, { latitude: 33.7, longitude: 73.05, locationSource: 'MAP_PIN' });
+  const h = harness('customer', `/bookings/${bookingId}/tracking`, () => data);
+  t.after(h.unmount);
+  await h.settle();
+  assert(h.text.indexOf('Mock service map') < h.text.indexOf('Provider On the Way'));
+  assert.deepEqual(h.element('div', 'Mock service map').props.point, {
+    latitude: 33.7, longitude: 73.05, source: 'MAP_PIN', confirmed: true,
+  });
+  assert.equal(h.element('button', 'Start Job'), undefined);
+});
+
+test('disputed legacy booking shows its recorded repair start and no travel or completion', async t => {
+  const data = startedDetail('customer');
+  data.booking.status = 'DISPUTED';
+  const h = harness('customer', `/bookings/${bookingId}/tracking`, () => data);
+  t.after(h.unmount);
+  await h.settle();
+  assert.match(h.text, /Booking Disputed.*Travel tracking is unavailable/);
+  assert.match(h.text, /On the WayUnavailable/);
+  assert.match(h.text, /Repair in ProgressRecorded/);
+  assert.match(h.text, /Service CompletedUnavailable/);
+});
+
+test('all seven progress milestones stay visible and read-only for both roles', async t => {
+  for (const role of ['customer', 'provider']) {
+    const path = role === 'customer' ? '/bookings' : '/provider/bookings';
+    const h = harness(role, `${path}/${bookingId}/tracking`, () => journeyDetail(role));
+    t.after(h.unmount);
+    await h.settle();
+    assert.deepEqual(h.steps.map(step => text(step.props.children[2])), [
+      'Booking ConfirmedCurrent step', 'On the WayUpcoming', 'ArrivalUnavailable',
+      'Identity VerificationUnavailable', 'Repair in ProgressUnavailable',
+      'Service OutcomeUnavailable', 'Service CompletedUnavailable',
+    ]);
+    for (const step of h.steps) {
+      assert.equal(step.type, 'li');
+      assert.equal(step.props.onClick, undefined);
+      assert.equal(find(step, node => ['button', 'a'].includes(node.type)), undefined);
+    }
+    assert.equal(Boolean(h.element('button', 'Start Journey')), role === 'provider');
+    assert.equal(h.element('button', 'Start Job'), undefined);
+    assert.match(h.text, role === 'provider' ? /Your offer was accepted/ : /Your provider has been booked/);
+    assert(h.calls.every(call => call.method === 'get'));
+  }
+});
+
+test('completed legacy repairs use persisted checkmarks without filling in missing milestones', async t => {
+  const h = harness('customer', `/bookings/${bookingId}/tracking`, () => detail('customer'));
+  t.after(h.unmount);
+  await h.settle();
+  assert.deepEqual(h.steps.map(step => text(step.props.children[1])), ['✓', '2', '3', '4', '✓', '6', '✓']);
+  assert.match(text(h.steps[5]), /Service OutcomeUnavailable/);
+  assert.equal(h.element('h2', 'Service Completed').type, 'h2');
+  assert.equal(h.element('time').props.dateTime, date);
+});
+
+for (const status of [401, 403, 404]) {
+  test(`direct tracking URL handles HTTP ${status} without showing booking data`, async t => {
+    const h = harness('provider', `/provider/bookings/${bookingId}/tracking`, () => { throw httpError(status); });
+    t.after(h.unmount);
+    assert.match(h.text, /Loading service tracking/);
+    await h.settle();
+    assert.equal(h.calls[0].url, `/provider/bookings/${bookingId}`);
+    assert.equal(h.steps, undefined);
+    assert.equal(h.element('button', 'Refresh tracking'), undefined);
+    assert.match(h.text, status === 404 ? /could not be found or accessed/ : /access could not be confirmed/);
+    assert.deepEqual(h.actions, status === 401 ? ['restore-session'] : []);
+  });
+}
