@@ -42,7 +42,7 @@ export async function getMyProfileController(req, res) {
 /** PATCH /api/profile/me */
 export async function updateMyProfileController(req, res) {
   try {
-    const profile = await updateMyProfile(req.user.id, req.body);
+    const profile = await updateMyProfile(req.user.id, req.body, req.authSession?.tokenVersion, req.authSession?.expiresAt);
 
     return res.status(200).json({
       message: "Profile updated successfully",
@@ -62,7 +62,7 @@ export async function changeMyProfilePhotoController(req, res) {
   try {
     if (Object.keys(req.body || {}).length) throw new AppError("Photo endpoint does not accept extra fields", 400);
     const remove = req.method === "DELETE";
-    const profile = await changeMyProfilePhoto(req.user.id, req.file, remove);
+    const profile = await changeMyProfilePhoto(req.user.id, req.file, remove, req.authSession?.tokenVersion, req.authSession?.expiresAt);
     return res.status(200).json({ message: remove ? "Profile photo removed successfully" : "Profile photo updated successfully", profile });
   } catch (error) {
     if (error instanceof AppError) return res.status(error.status).json({ message: error.message });

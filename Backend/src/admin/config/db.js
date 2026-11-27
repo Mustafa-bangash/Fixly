@@ -1,6 +1,6 @@
 import pg from "pg";
 
-export function createAuthDatabase(config) {
+export function createAuthDatabase(config, { requireSafeTelemetry = false } = {}) {
   const pool = new pg.Pool({
     connectionString: config.databaseUrl,
     ssl: config.databaseTls ? { rejectUnauthorized: true } : false,
@@ -8,6 +8,15 @@ export function createAuthDatabase(config) {
     connectionTimeoutMillis: 3000,
     statement_timeout: 5000,
     idle_in_transaction_session_timeout: 5000,
+    async onConnect(client) {
+      if (!requireSafeTelemetry) return;
+      const { rows: [logging] } = await client.query(`
+        SELECT current_setting('log_parameter_max_length') AS parameters,
+          current_setting('log_statement') AS statements
+      `);
+      if (logging.parameters !== "0" || logging.statements !== "none") throw new Error("Unsafe Admin database logging configuration");
+      await client.query("SET log_parameter_max_length_on_error = 0");
+    },
   });
   pool.on("error", () => console.error("Admin authentication database connection error"));
 
@@ -16,10 +25,19 @@ export function createAuthDatabase(config) {
     async transaction(callback) {
       const client = await pool.connect();
       let discard = false;
+      const onClientError = () => { discard = true; };
+      client.on("error", onClientError);
       try {
-        await client.query("BEGIN");
+        await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+        await client.query("SET LOCAL synchronous_commit = on");
         const result = await callback(client);
-        await client.query("COMMIT");
+        try {
+          const commit = await client.query("COMMIT");
+          if (commit.command !== "COMMIT") throw new Error("Admin transaction did not commit");
+        } catch (error) {
+          discard = true;
+          throw error;
+        }
         return result;
       } catch (error) {
         try {
@@ -29,6 +47,7 @@ export function createAuthDatabase(config) {
         }
         throw error;
       } finally {
+        client.removeListener("error", onClientError);
         client.release(discard);
       }
     },

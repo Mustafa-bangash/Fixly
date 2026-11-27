@@ -22,7 +22,9 @@ test("restricted provider runtime can select skills and synchronize assessments"
     END $$;
     GRANT USAGE ON SCHEMA public TO ${providerRole};
     GRANT SELECT (id, role, "fullName", email, phone, "isVerified", "profilePhotoUrl",
-      "createdAt", "updatedAt", "tokenVersion", "customerRestricted", "customerSuspended") ON public."User" TO ${providerRole};
+      "createdAt", "updatedAt", "tokenVersion", "customerRestricted", "customerSuspended", "providerModerationState")
+      ON public."User" TO ${providerRole};
+    GRANT EXECUTE ON FUNCTION public.fixly_lock_provider_marketplace(text,integer,boolean) TO ${providerRole};
     GRANT SELECT ON public."CustomerProfile", public."ServiceCategory",
       public."ProviderVerificationState", public."ProviderDocument", public."ProviderInterview" TO ${providerRole};
     GRANT SELECT ("userId", bio, "workingRadiusKm", "isVerified", "reliabilityScore",

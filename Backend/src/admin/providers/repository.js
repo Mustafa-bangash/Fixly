@@ -1,21 +1,29 @@
 
 import { PAGE_SIZE } from "../customers/pagination.js";
 
+async function interviewQuery(db, sql, params) {
+  try {
+    const { rows: [row] } = await db.query(sql, params);
+    return row.result;
+  } catch (error) {
+    if (error.code === "FI409") return { error: "INTERVIEWER_INELIGIBLE" };
+    throw error;
+  }
+}
+
 export function createProviderRepository(db) {
   return {
     async approval(providerId, skillId, staffId, operation, input, assessment) {
       const query = assessment
         ? "SELECT public.fixly_admin_provider_skill_assessment($1, $2, $3, $4, $5) AS result"
         : "SELECT public.fixly_admin_provider_approval($1, $2, $3, $4, $5) AS result";
-      const { rows: [row] } = await db.query(query, [providerId, skillId, staffId, operation, input]);
-      return row.result;
+      return interviewQuery(db, query, [providerId, skillId, staffId, operation, input]);
     },
     async interview(providerId, staffId, operation, input) {
-      const { rows: [row] } = await db.query(
+      return interviewQuery(db,
         "SELECT public.fixly_admin_provider_interview($1, $2, $3, $4) AS result",
         [providerId, staffId, operation, input],
       );
-      return row.result;
     },
     async review(providerId, documentId, staffId, reason) {
       const { rows: [row] } = await db.query(

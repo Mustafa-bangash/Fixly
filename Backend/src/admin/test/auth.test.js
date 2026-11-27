@@ -62,6 +62,7 @@ async function setup(t) {
     VALUES ($1, 'staff', $2, $3, $4)
   `, [digest(oldToken), now, new Date(+now + 15 * MINUTE), new Date(+now + 480 * MINUTE)]);
   await db.exec(await readFile(new URL("20261121000000_remove_admin_mfa/migration.sql", migrations), "utf8"));
+  await db.exec(await readFile(new URL("20261201000100_admin_session_boundary/migration.sql", migrations), "utf8"));
   await db.exec(await readFile(grants, "utf8"));
 
   // The application executes real SQL under the same grants as production.
@@ -154,7 +155,7 @@ test("password login, session rotation, logout and least-privilege grants", asyn
     "csrfToken", "expiresAt", "idleExpiresAt", "permissions", "role", "staffId",
   ]);
   assert.equal(localSession.payload.role, "ADMIN");
-  const { rows } = await ctx.runtime.query('SELECT 1 FROM public."AdminSession" WHERE digest = $1',
+  const { rows } = await ctx.db.query('SELECT 1 FROM public."AdminSession" WHERE digest = $1',
     [digest(session.split("=")[1])]);
   assert.equal(rows.length, 1);
 

@@ -12,6 +12,7 @@ import { AUTH_COOKIE_NAME } from '../src/utils/cookieOptions.js';
 
 let server, base, users, deleted, uploads, failDelete, failUpdate, conflict, failUpload, failAfterCommit;
 const original = { find: prisma.user.findUnique, update: prisma.user.update, upload: cloudinary.uploader.upload_stream, destroy: cloudinary.uploader.destroy };
+const originalTransaction = prisma.$transaction;
 const secret = process.env.JWT_SECRET;
 const cloud = { ...cloudinary.config() };
 const project = { id: true, role: true, fullName: true, email: true, phone: true, isVerified: true, profilePhotoUrl: true, createdAt: true, updatedAt: true, customerProfile: true, providerProfile: true };
@@ -48,8 +49,12 @@ before(async () => {
     if (data.phone==='9999999999') throw {code:'P2002'};
     for (const [k,v] of Object.entries(data)) u[k]=v?.upsert ? {...u[k],...v.upsert.update} : v;
     if (failAfterCommit) throw new Error("ambiguous commit");
-    return pick(u, select);
+    return select ? pick(u, select) : u;
   };
+  prisma.$transaction = async callback => callback({
+    user: prisma.user,
+    $queryRaw: async ([sql]) => sql.includes('fixly_lock_provider_marketplace') ? [{ state: 'ACTIVE' }] : [],
+  });
   cloudinary.uploader.upload_stream=(options, cb) => new Writable({write(chunk, enc, done){done();},final(done){uploads.push(options.public_id);cb(failUpload ? new Error('mock upload failure') : null,{public_id:options.public_id});done();}});
   cloudinary.uploader.destroy=async id => {deleted.push(id);if(failDelete) throw new Error('mock failure');return {result:'ok'};};
   const app=express(); app.use(express.json(),cookieParser());app.use('/api/profile',routes);
@@ -58,6 +63,7 @@ before(async () => {
 after(async()=>{
   await new Promise(resolve=>server.close(resolve));
   prisma.user.findUnique=original.find;prisma.user.update=original.update;cloudinary.uploader.upload_stream=original.upload;cloudinary.uploader.destroy=original.destroy;
+  prisma.$transaction = originalTransaction;
   if(secret===undefined)delete process.env.JWT_SECRET;else process.env.JWT_SECRET=secret;
   cloudinary.config(cloud);await prisma.$disconnect();
 });

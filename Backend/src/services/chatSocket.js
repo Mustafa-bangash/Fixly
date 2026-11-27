@@ -1,4 +1,4 @@
-import { canUseCustomerSocket, socketAuth } from "../middleware/socketAuth.js";
+import { canUseMarketplaceSocket, socketAuth } from "../middleware/socketAuth.js";
 import { getAccessibleConversation } from "./conversationService.js";
 import { sendMessage } from "./messageService.js";
 import { AppError } from "../utils/apperror.js";
@@ -8,16 +8,12 @@ export function registerChatSocket(io) {
 
   io.on("connection", (socket) => {
     const user = socket.data.user;
-    if (user.role === "CUSTOMER") {
+    if (["CUSTOMER", "PROVIDER"].includes(user.role)) {
       socket.use(async (_packet, next) => {
-        if (await canUseCustomerSocket(socket)) return next();
+        if (await canUseMarketplaceSocket(socket)) return next();
         socket.disconnect(true);
       });
     }
-
-    console.log(
-      `Authenticated socket connected: ${socket.id}, user: ${user.id}, role: ${user.role}`
-    );
 
     // Join a conversation only after checking participant permissions.
     socket.on("conversation:join", async (payload = {}) => {
@@ -37,10 +33,12 @@ export function registerChatSocket(io) {
           role: user.role,
         });
 
+        if (!(await canUseMarketplaceSocket(socket))) return socket.disconnect(true);
         socket.join(`conversation:${conversationId}`);
 
         socket.emit("conversation:joined", { conversationId });
       } catch (error) {
+        if (!(await canUseMarketplaceSocket(socket))) return socket.disconnect(true);
         socket.emit("chat:error", {
           event: "conversation:join",
           message:
@@ -78,14 +76,17 @@ export function registerChatSocket(io) {
           userId: user.id,
           role: user.role,
           content,
+          tokenVersion: socket.data.marketplaceSession?.tokenVersion,
+          expiresAt: socket.data.marketplaceSession?.expiresAt,
         });
 
         const recipients = await io.in(room).fetchSockets();
         await Promise.all(recipients.map(async (recipient) => {
-          if (await canUseCustomerSocket(recipient)) recipient.emit("message:new", message);
+          if (await canUseMarketplaceSocket(recipient)) recipient.emit("message:new", message);
           else recipient.disconnect(true);
         }));
       } catch (error) {
+        if (!(await canUseMarketplaceSocket(socket))) return socket.disconnect(true);
         const submissionId = payload?.submissionId;
         const confirmedRejection = error instanceof AppError &&
           Number.isSafeInteger(submissionId) && submissionId > 0;
@@ -109,8 +110,5 @@ export function registerChatSocket(io) {
       }
     });
 
-    socket.on("disconnect", () => {
-      console.log(`Socket disconnected: ${socket.id}`);
-    });
   });
 }

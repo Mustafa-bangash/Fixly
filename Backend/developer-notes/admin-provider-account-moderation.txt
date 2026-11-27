@@ -1,0 +1,59 @@
+Fixly Module 4.2 Feature 06 — Provider Account Moderation
+
+The API, frontend behavior, deployment steps and operations handoff are in
+docs/Module-4.2-Service-Provider-Management/Feature-06-Provider-Account-Moderation.md.
+
+The Feature 6 base migration follows the journey and booking location
+migrations. The forward migrations add booking and delivery guards, protected interview
+metadata, scoped Admin session routines and the commitment isolation contract. Apply SQL
+provisioning with marketplace_role set to the normal marketplace login.
+The read-only verifier checks the resulting privileges. Admin pools require safe statement and parameter logging settings.
+Admin transactions explicitly begin at Read Committed, enable synchronous
+commit and require a COMMIT acknowledgment before returning a command result.
+
+User is the common serialization point. Booking resources and conversation
+resources are locked before the provider row. Profile, document, bid and
+interviewer operations that need both identity and qualification locks acquire
+the provider User lock before the profile lock. Moderation holds User and reads
+committed active bookings, without taking booking or appointment row locks.
+The commitment-isolation migration rejects non-Read-Committed transactions
+with SQLSTATE 0A000 at the moderation entry point and protected Job, Bid,
+RepairRequest and Dispute writes. Core booking, bid and request cancellation
+services explicitly select Read Committed. Dispute writes lock affected jobs and
+participants, including both jobs for a move. For providers outside ACTIVE,
+the guard blocks new or reopened unresolved disputes, incoming unresolved
+moves and removal or relocation of the last resolved dispute from a disputed
+job. Deferred checks enforce booking links at commit. Dispute writer grants
+are unchanged. Fixed search paths and narrow grants protect Admin commands.
+Layered restore fields and monotonically increasing revision and location
+epoch preserve prior sanctions and revoke both participants' leases.
+
+The command ID is the event primary key. Audit and follow-up rows are
+immutable. Delivery uses expiring claims, retry backoff and a stable Brevo
+idempotency UUID. A failed notice never reverses an account decision.
+
+Emergency use requires explicit operational activation after sign-off.
+The read-only case list carries booking and request IDs and notification
+status. Case assignment and changes to commitments, payments and disputes
+remain in the operational workflow.
+
+Use disposable PostgreSQL and node --test with the opt-in suite URLs.
+The focused suites are src/admin/test/providerModerationDatabase.test.js
+and src/admin/test/optionalStartupDatabase.test.js.
+
+Correction deployment
+
+Apply all four Feature 6 migrations, through
+20261202000000_provider_commitment_isolation. Provision auth grants first,
+then scoped moderation and notice grants. Optional startup failures isolate
+the affected pool. Missing moderation routes return 404. Mounted endpoints
+return 503 MODERATION_UNAVAILABLE for unexpected database failures. Retry an
+ambiguous command with the same command ID and body. The notice worker needs
+its own healthy pool. Base Admin auth and other routes remain available when
+either optional pool fails. Emergency conflicts return 409 with ACTIVE_BOOKINGS,
+INCONSISTENT_BOOKING, OVERRIDE_REQUIRES_BOOKINGS or OVERRIDE_DISABLED.
+Treat the versioned ACL check and fleet enforcement probes as separate gates.
+The follow-up interface uses persisted cases and exposes delivery state
+independently of any email outcome. Keep emergency activation disabled until
+operational ownership and handling procedures are approved. Use isolated
+combined integration instructions before adding Feature 5 to a release.

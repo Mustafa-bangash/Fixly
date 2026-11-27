@@ -1,3 +1,4 @@
+import { lockProviderAccess } from "./providerModerationPolicy.js";
 import { prisma } from "../config/prisma.js";
 import { JobStatus } from "../generated/prisma/enums.ts";
 import { AppError } from "../utils/apperror.js";
@@ -142,7 +143,7 @@ const startConflict = "This booking cannot be started in its current state.";
 export const startBooking = args => startBookingTransition(args, false);
 export const startJourney = args => startBookingTransition(args, true);
 
-async function startBookingTransition({ userId, bookingId, input, query = {} }, journey) {
+async function startBookingTransition({ userId, bookingId, input, query = {}, tokenVersion, expiresAt }, journey) {
   const action = journey ? "Start Journey" : "Start Job";
   const { providerId } = scope(userId, "PROVIDER");
   if (!isRepairRequestId(bookingId)) throw new AppError("Invalid booking ID", 400);
@@ -179,6 +180,7 @@ async function startBookingTransition({ userId, bookingId, input, query = {} }, 
         throw new AppError(startConflict, 409);
       }
 
+      await lockProviderAccess(tx, providerId, tokenVersion, { expiresAt });
       if (journey) return recordJourneyStart(tx, { job, request, providerId });
       if (job.journeyStage !== null || job.journeyStartedAt !== null) {
         throw new AppError("This booking requires the journey workflow before repair can start.", 409);

@@ -362,7 +362,7 @@ Prices are exact Decimal strings, with database numeric ordering and no floating
 
 Provider fields come from explicit public projections. isVerified is ProviderProfile verification, not email verification or an added background-check claim. completedJobsCount is the persisted count. rating averages all stored provider ratings without invented defaults or rounding; unrated providers return average null/count 0. Aggregation is batched over unique providers on the selected page. verifiedSkills is an array of APPROVED category names ordered by category name then skill ID; pending/rejected skills and verification documents are excluded.
 
-No provider email, phone, password, tokens, private coordinates, verification documents, moderation data, commission/payout information or private reviewer identities are selected or returned. No distance, warranty, site-visit, appointment or hiring fields are synthesized.
+The response excludes provider email, phone, passwords, tokens, private coordinates, verification documents, private moderation details, commission or payout information and reviewer identities. A pending offer from a sanctioned provider carries the neutral `availability: "UNAVAILABLE"` indication defined by [Feature 6](Module-4.2-Service-Provider-Management/Feature-06-Provider-Account-Moderation.md). No distance, warranty, site-visit or appointment fields are synthesized.
 
 For zero visible offers, offers is [] and total/totalPages are 0. For an out-of-range page, offers is [] while the real total/totalPages remain populated. Requested page and limit are retained in both cases.
 

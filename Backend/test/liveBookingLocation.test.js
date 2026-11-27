@@ -63,12 +63,14 @@ test("booking consent, location, invalidation and routing on PostgreSQL", {
       serviceArea: "Islamabad", detailedAddress: "Fixture address", biddingDeadline: new Date(),
       latitude: 33.72, longitude: 73.08, locationSource: "MAP_PIN",
     } });
-    const bid = await prisma.bid.create({ data: {
-      requestId: request.id, providerId: provider.id, price: "1200", etaMinutes: 12, status: "ACCEPTED",
-    } });
-    return prisma.job.create({ data: { requestId: request.id, acceptedBidId: bid.id, providerId: provider.id,
-      customerId: customer.id, confirmedAt, journeyStage: stage, journeyStartedAt: stage === "ON_THE_WAY" ? confirmedAt : null,
-    } });
+    return prisma.$transaction(async tx => {
+      const bid = await tx.bid.create({ data: {
+        requestId: request.id, providerId: provider.id, price: "1200", etaMinutes: 12, status: "ACCEPTED",
+      } });
+      return tx.job.create({ data: { requestId: request.id, acceptedBidId: bid.id, providerId: provider.id,
+        customerId: customer.id, confirmedAt, journeyStage: stage, journeyStartedAt: stage === "ON_THE_WAY" ? confirmedAt : null,
+      } });
+    });
   }
   const [job, pending] = await Promise.all([createJob("ON_THE_WAY"), createJob("CONFIRMED")]);
   const token = (actor, expiresIn = 120) => jwt.sign({ id: actor.id, role: actor.role, tokenVersion: actor.tokenVersion }, secret, { expiresIn });

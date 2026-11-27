@@ -22,6 +22,8 @@ function bookingOperation(operation, getInput) {
       return res.status(200).json(await operation({
         userId: req.user.id,
         role: req.user.role,
+        tokenVersion: req.authSession?.tokenVersion,
+        expiresAt: req.authSession?.expiresAt,
         bookingId: req.params.bookingId,
         query: req.query,
         input: getInput?.(req),

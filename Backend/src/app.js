@@ -2,6 +2,7 @@ import http from "http";
 import { Server } from "socket.io";
 import { createApp } from "./createApp.js";
 import { startCustomerModerationNotifications } from "./admin/customers/notifications.js";
+import { startProviderModerationNotifications } from "./admin/providers/notifications.js";
 import { initializeAdmin } from "./admin/index.js";
 import { registerChatSocket } from "./services/chatSocket.js";
 import { registerLiveLocationSocket } from "./services/liveLocationSocket.js";
@@ -9,7 +10,8 @@ import { cleanBookingLocations } from "./services/liveLocationService.js";
 import { pruneBookingRoutes } from "./services/bookingRouting.js";
 import { runDraftCleanup } from "./services/draftCleanupService.js";
 
-const app = createApp({ admin: await initializeAdmin() });
+const admin = await initializeAdmin();
+const app = createApp({ admin });
 
 const PORT = process.env.PORT || 5000;
 
@@ -31,6 +33,7 @@ function cleanTracking() {
 cleanTracking();
 setInterval(cleanTracking, 30_000).unref();
 startCustomerModerationNotifications();
+startProviderModerationNotifications(admin?.noticeDb);
 
 let cleanupRunning = false;
 

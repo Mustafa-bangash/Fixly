@@ -72,7 +72,7 @@ test("bid submission against disposable PostgreSQL", {
     fetchAs(`/api/provider/requests/${request.id}/bids`, actor, input);
   const submit = (request, actor = first) =>
     submitProviderBid({ requestId: request.id, userId: actor.id, input: quote });
-  const directBid = (request, status) => prisma.bid.create({ data: {
+  const directBid = (request, status, db = prisma) => db.bid.create({ data: {
     requestId: request.id, providerId: first.id, price: "100.00", etaMinutes: 15, status,
   } });
   const count = request => prisma.bid.count({ where: { requestId: request.id } });
@@ -90,15 +90,18 @@ test("bid submission against disposable PostgreSQL", {
     const note = "First line\nSecond line";
     const [pending, historical, rejected, accepted] = await Promise.all([
       [open, "PENDING"], [closed, "WITHDRAWN"], [expired, "REJECTED"], [booked, "ACCEPTED"],
-    ].map(([request, status], index) => prisma.bid.create({ data: {
-      requestId: request.id, providerId: actor.id, status, price: exact, note,
-      createdAt: index === 3 ? new Date(stamp.getTime() - 1000) : stamp,
-      etaMinutes: index === 3 ? 25 : null,
-    } })));
+    ].map(([request, status], index) => prisma.$transaction(async tx => {
+      const bid = await tx.bid.create({ data: {
+        requestId: request.id, providerId: actor.id, status, price: exact, note,
+        createdAt: index === 3 ? new Date(stamp.getTime() - 1000) : stamp,
+        etaMinutes: index === 3 ? 25 : null,
+      } });
+      if (status === "ACCEPTED") await tx.job.create({ data: {
+        requestId: request.id, acceptedBidId: bid.id, customerId: owner.id, providerId: actor.id,
+      } });
+      return bid;
+    })));
     await cancelRepairRequest({ requestId: closed.id, userId: owner.id });
-    await prisma.job.create({ data: {
-      requestId: booked.id, acceptedBidId: accepted.id, customerId: owner.id, providerId: actor.id,
-    } });
     const competitor = await directBid(open, "PENDING");
     const list = "/api/provider/bids";
     assert.equal((await fetchAs(list)).status, 401);
@@ -210,7 +213,11 @@ test("bid submission against disposable PostgreSQL", {
       assert.equal((await prisma.repairRequest.findUniqueOrThrow({ where: { id: request.id } })).status, "OPEN");
     }
     const accepted = await newRequest();
-    await directBid(accepted, "ACCEPTED");
+    await prisma.$transaction(async tx => {
+      const bid = await directBid(accepted, "ACCEPTED", tx);
+      await tx.job.create({ data: { requestId: accepted.id, acceptedBidId: bid.id,
+        customerId: owner.id, providerId: first.id } });
+    });
     assert.equal((await post(accepted, second)).status, 409);
     assert.equal(await count(accepted), 1);
   });
@@ -308,16 +315,23 @@ test("bid submission against disposable PostgreSQL", {
         await lockRequest(tx, request);
         submission = settled(submit(request, second));
         await waitForLock(bidLock);
+        // Seed one legacy inconsistency while keeping the live guards enabled elsewhere.
         if (book) {
+          await tx.$executeRaw`ALTER TABLE "Job" DISABLE TRIGGER provider_commitment_job_links`;
           await tx.job.create({ data: {
             requestId: request.id, acceptedBidId: original.id, customerId: owner.id, providerId: first.id,
           } });
+          await tx.$executeRaw`ALTER TABLE "Job" ENABLE TRIGGER provider_commitment_job_links`;
         } else {
+          await tx.$executeRaw`ALTER TABLE "Bid" DISABLE TRIGGER provider_commitment_bid_links`;
           await tx.bid.update({ where: { id: original.id }, data: { status: "ACCEPTED" } });
+          await tx.$executeRaw`ALTER TABLE "Bid" ENABLE TRIGGER provider_commitment_bid_links`;
         }
       });
       assert.equal((await submission).error?.status, 409);
       assert.equal(await count(request), 1);
+      assert.equal(await prisma.job.count({ where: { requestId: request.id } }), book ? 1 : 0);
+      assert.equal((await prisma.bid.findUnique({ where: { id: original.id } })).status, book ? "PENDING" : "ACCEPTED");
     }
   });
 
@@ -330,7 +344,7 @@ test("bid submission against disposable PostgreSQL", {
         data: { verificationStatus: "REJECTED" },
       });
       submission = settled(submit(request));
-      await waitForLock("%FOR SHARE OF account, profile, skill%");
+      await waitForLock('%FROM "ProviderSkill"%FOR SHARE%');
     });
     assert.equal((await submission).error?.status, 403);
     assert.equal(await count(request), 0);

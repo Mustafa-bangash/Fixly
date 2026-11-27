@@ -1,3 +1,4 @@
+import { lockProviderAccess } from "./providerModerationPolicy.js";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
 import {
@@ -17,6 +18,8 @@ export async function sendMessage({
   userId,
   role,
   content,
+  tokenVersion,
+  expiresAt,
 }) {
   if (!conversationId) {
     throw new AppError("Conversation ID is required", 400);
@@ -47,6 +50,9 @@ export async function sendMessage({
         await tx.$queryRaw`SELECT id FROM "Conversation" WHERE id = ${conversationId} FOR UPDATE`;
         const conversation = await getAccessibleConversation(access, tx);
         const booked = assertCanSendMessage(conversation);
+        const state = await lockProviderAccess(tx, conversation.providerId,
+          role === "PROVIDER" ? tokenVersion : undefined, { allowHard: role === "CUSTOMER" && booked, expiresAt });
+        if (!booked && state !== "ACTIVE") throw new AppError("This conversation is read-only", 403);
 
         if (!booked) {
           assertPreBidMessagePrivacy(cleanContent);

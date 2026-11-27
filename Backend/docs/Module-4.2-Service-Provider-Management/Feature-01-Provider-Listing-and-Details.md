@@ -152,3 +152,5 @@ A provider can have empty `skills` and `documents` arrays. Nullable profile and 
 Provider details list active skills only and include the skill review revision, rejection reason and assessment requirement used by [Feature 4](Feature-04-Provider-Skill-and-Final-Approval.md).
 
 For assessment status, load the skill assessment endpoint separately. It can return a cancelled appointment for a removed skill whose ID is already known.
+
+Use the separate [Feature 6 moderation endpoint](Feature-06-Provider-Account-Moderation.md) for account state, revision and history. The moderation read permission governs access to those endpoints.

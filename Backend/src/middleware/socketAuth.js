@@ -1,3 +1,4 @@
+import { providerAccessDenied } from "../services/providerModerationPolicy.js";
 
 import jwt from "jsonwebtoken";
 import { prisma } from "../config/prisma.js";
@@ -26,32 +27,33 @@ export function getCookieValue(cookieHeader, name) {
   return null;
 }
 
-export async function canUseCustomerSocket(socket) {
-  const user = socket.data.user;
+export async function canUseMarketplaceSession(user, session) {
   if (!user) return false;
-  if (user.role !== "CUSTOMER") return true;
-  const session = socket.data.customerSession;
+  if (!["CUSTOMER", "PROVIDER"].includes(user.role)) return true;
   if (!session || (session.expiresAt !== undefined && session.expiresAt <= Date.now())) return false;
 
   try {
     const current = await prisma.user.findUnique({
       where: { id: user.id },
-      select: { role: true, isVerified: true, tokenVersion: true, customerSuspended: true },
+      select: { role: true, isVerified: true, tokenVersion: true, customerSuspended: true, providerModerationState: true },
     });
-    return current?.role === "CUSTOMER" && current.isVerified && !current.customerSuspended
-      && current.tokenVersion === session.tokenVersion;
+    return current?.role === user.role && current.isVerified &&
+      !(user.role === "CUSTOMER" && current.customerSuspended) && !providerAccessDenied(current)
+      && current.tokenVersion === session.tokenVersion
+      && (session.expiresAt === undefined || session.expiresAt > Date.now());
   } catch {
     return false;
   }
 }
 
+export function canUseMarketplaceSocket(socket) {
+  return canUseMarketplaceSession(socket.data.user, socket.data.marketplaceSession);
+}
+
 export async function socketAuth(socket, next) {
   try {
     const cookieHeader = socket.handshake.headers.cookie;
-    const token = getCookieValue(cookieHeader, AUTH_COOKIE_NAME);
-
-    console.log("Socket authentication attempt received");
-    console.log("Authentication cookie present:", Boolean(token));
+    const token = socket.handshake.auth?.token ?? getCookieValue(cookieHeader, AUTH_COOKIE_NAME);
 
     if (!token || !process.env.JWT_SECRET) {
       return next(new Error("Authentication required"));
@@ -74,7 +76,7 @@ export async function socketAuth(socket, next) {
         role: true,
         isVerified: true,
         tokenVersion: true,
-        customerSuspended: true,
+        customerSuspended: true, providerModerationState: true,
       },
     });
     if (!user) {
@@ -88,8 +90,8 @@ export async function socketAuth(socket, next) {
       return next(new Error("Session expired. Please log in again."));
     }
 
-    if (!user.isVerified || user.role !== decoded.role ||
-        (user.role === "CUSTOMER" && user.customerSuspended)) {
+    if ((decoded.exp !== undefined && decoded.exp * 1000 <= Date.now()) || !user.isVerified || user.role !== decoded.role ||
+        (user.role === "CUSTOMER" && user.customerSuspended) || providerAccessDenied(user)) {
       return next(new Error("Invalid authentication token"));
     }
 
@@ -98,12 +100,11 @@ export async function socketAuth(socket, next) {
       role: user.role,
     };
 
-    if (user.role === "CUSTOMER") {
-      socket.data.customerSession = { tokenVersion: decoded.tokenVersion, expiresAt: decoded.exp === undefined ? undefined : decoded.exp * 1000 };
+    if (["CUSTOMER", "PROVIDER"].includes(user.role)) {
+      socket.data.marketplaceSession = { tokenVersion: decoded.tokenVersion, expiresAt: decoded.exp === undefined ? undefined : decoded.exp * 1000 };
     }
     next();
-  } catch (error) {
-    console.log("Socket authentication failed:", error.message);
+  } catch {
     return next(new Error("Authentication required"));
     }
 }

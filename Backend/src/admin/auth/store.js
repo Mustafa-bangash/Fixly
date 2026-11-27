@@ -26,24 +26,12 @@ export function authQueries(db) {
         RETURNING "attempts"
       `, [key, now, until, limit]));
     },
-    addSession: (hash, staffId, now, idleExpiresAt, expiresAt) => query(`
-      INSERT INTO public."AdminSession" ("digest", "staffId", "createdAt", "idleExpiresAt", "expiresAt")
-      VALUES ($1, $2, $3, $4, $5)
-    `, [hash, staffId, now, idleExpiresAt, expiresAt]),
-    session: (hash, now) => one(`
-      SELECT s."staffId", s."idleExpiresAt", s."expiresAt", a."permissions"
-      FROM public."AdminSession" s JOIN public."AdminStaff" a ON a."userId" = s."staffId"
-      WHERE s."digest" = $1 AND s."idleExpiresAt" > $2 AND s."expiresAt" > $2
-        AND a."enabled" AND public.fixly_admin_eligible(a."userId")
-    `, [hash, now]),
-    touch: (hash, now, until) => one(`
-      UPDATE public."AdminSession" s SET "idleExpiresAt" = LEAST(s."expiresAt", GREATEST(s."idleExpiresAt", $3))
-      FROM public."AdminStaff" a WHERE a."userId" = s."staffId" AND s."digest" = $1
-      AND s."idleExpiresAt" > $2 AND s."expiresAt" > $2
-      AND a."enabled" AND public.fixly_admin_eligible(a."userId")
-      RETURNING s."idleExpiresAt"
-    `, [hash, now, until]),
-    revoke: (hash) => query('DELETE FROM public."AdminSession" WHERE "digest" = $1', [hash]),
+    addSession: (hash, staffId, now, idleExpiresAt, expiresAt) => query(
+      "SELECT public.fixly_admin_session_insert($1,$2,$3,$4,$5)", [hash, staffId, now, idleExpiresAt, expiresAt],
+    ),
+    session: (hash, now) => one("SELECT * FROM public.fixly_admin_session_read($1,$2)", [hash, now]),
+    touch: (hash, now, until) => one("SELECT * FROM public.fixly_admin_session_touch($1,$2,$3)", [hash, now, until]),
+    revoke: (hash) => query("SELECT public.fixly_admin_session_revoke($1)", [hash]),
     audit: (event, staffId = null) => query(`
       INSERT INTO public."AdminAuthEvent" ("id", "event", "staffId") VALUES ($1, $2, $3)
     `, [randomUUID(), event, staffId]),

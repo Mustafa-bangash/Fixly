@@ -33,6 +33,8 @@ export async function createMessage(req, res) {
       userId: req.user.id,
       role: req.user.role,
       content: req.body?.content,
+      tokenVersion: req.authSession?.tokenVersion,
+      expiresAt: req.authSession?.expiresAt,
     });
 
     return res.status(201).json({

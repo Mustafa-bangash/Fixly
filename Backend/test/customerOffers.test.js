@@ -196,7 +196,9 @@ test('pagination maximum boundaries are accepted without loading all rows', asyn
 test('sensitive provider and financial fields never enter the public DTO', async () => {
   ratings = [{ providerId: 'provider-1', stars: 5, customerId: 'PRIVATE', writtenReview: 'PRIVATE' }]; const result = await get(); assert.equal(JSON.stringify(result.body).includes('PRIVATE'), false);
   assert.deepEqual(Object.keys(result.body.offers[0].provider).sort(), ['id', 'fullName', 'profilePhotoUrl', 'isVerified', 'completedJobsCount', 'rating', 'verifiedSkills'].sort());
-  const selection = queries.find(query => query.kind === 'list').select.provider.select; assert.deepEqual(selection.user.select, { fullName: true, profilePhotoUrl: true });
+  const selection = queries.find(query => query.kind === 'list').select.provider.select;
+  assert.deepEqual(selection.user.select, { fullName: true, profilePhotoUrl: true, providerModerationState: true });
+  assert.equal(JSON.stringify(result.body).includes('providerModerationState'), false);
 });
 test('GETs cannot write or create jobs: transaction exposes read operations only and fixtures remain unchanged', async () => {
   const before = JSON.stringify({ requests, bids, ratings }); await get(); assert.equal(JSON.stringify({ requests, bids, ratings }), before);

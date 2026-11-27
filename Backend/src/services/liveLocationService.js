@@ -33,9 +33,9 @@ async function bookingFor(db, actor, bookingId) {
   const [booking] = await db.$queryRaw`
     SELECT j."requestId", j.status, j."journeyStage", j."journeyStartedAt", j."startedAt", j."completedAt",
       j."customerId", j."providerId", r.status AS "requestStatus", r.latitude, r.longitude, r."locationSource",
-      c."tokenVersion" AS "customerVersion", p."tokenVersion" AS "providerVersion",
+      c."tokenVersion" AS "customerVersion", p."tokenVersion" AS "providerVersion", p."providerLocationEpoch" AS "providerEpoch",
       (c.role = 'CUSTOMER' AND c."isVerified" AND NOT c."customerSuspended") AS "customerAllowed",
-      (p.role = 'PROVIDER' AND p."isVerified") AS "providerAllowed"
+      (p.role = 'PROVIDER' AND p."isVerified" AND p."providerModerationState" IN ('ACTIVE','RESTRICTED')) AS "providerAllowed"
     FROM "Job" j JOIN "RepairRequest" r ON r.id = j."requestId" AND r."customerId" = j."customerId"
       JOIN "Bid" b ON b.id = j."acceptedBidId" AND b."requestId" = r.id AND b."providerId" = j."providerId" AND b.status = 'ACCEPTED'
       JOIN "User" c ON c.id = j."customerId" JOIN "User" p ON p.id = j."providerId"
@@ -54,7 +54,7 @@ async function bookingFor(db, actor, bookingId) {
 
 async function readState(db, bookingId) {
   return db.$queryRaw`
-    SELECT "role", "lease", "tokenVersion", "consentAt", "expiresAt", "receivedAt", "position"
+    SELECT "role", "lease", "tokenVersion", "consentAt", "expiresAt", "receivedAt", "position", "providerEpoch"
     FROM "BookingLiveLocation" WHERE "jobId" = ${bookingId}`;
 }
 
@@ -67,13 +67,15 @@ export async function getLocationSnapshot(actor, bookingId) {
   return prisma.$transaction(async tx => {
     const booking = await bookingFor(tx, actor, bookingId);
     if (!booking.eligible) return { eligible: false, participants: [] };
+    await lockParticipants(tx, booking);
     const rows = await readState(tx, bookingId);
     const now = Date.now();
+    if (actor.expiresAt != null && actor.expiresAt <= now) throw new AppError("Authentication required", 401);
     const participants = roles.map(role => {
       const customer = role === "CUSTOMER";
       const row = rows.find(value => value.role === role);
       const sharing = Boolean(row && +row.expiresAt > now &&
-        row.tokenVersion === (customer ? booking.customerVersion : booking.providerVersion) &&
+        row.providerEpoch === booking.providerEpoch && row.tokenVersion === (customer ? booking.customerVersion : booking.providerVersion) &&
         +row.consentAt >= +booking.journeyStartedAt);
       const position = sharing && row.position && row.position.capturedAt + visibleFor > now ? {
         ...row.position, receivedAt: row.receivedAt.toISOString(),
@@ -90,12 +92,17 @@ export async function getLocationSnapshot(actor, bookingId) {
   }, { isolationLevel: "RepeatableRead" });
 }
 
+function lockParticipants(tx, { customerId, providerId }) {
+  return tx.$queryRaw`SELECT id FROM "User" WHERE id IN (${customerId}, ${providerId}) ORDER BY id COLLATE "C" FOR SHARE`;
+}
+
 async function changeLocation(actor, bookingId, operation) {
   return prisma.$transaction(async tx => {
-    const { requestId } = await bookingFor(tx, actor, bookingId);
+    const current = await bookingFor(tx, actor, bookingId);
     // Match the request-first lock order used by booking lifecycle transitions.
-    await tx.$queryRaw`SELECT id FROM "RepairRequest" WHERE id = ${requestId} FOR SHARE`;
+    await tx.$queryRaw`SELECT id FROM "RepairRequest" WHERE id = ${current.requestId} FOR SHARE`;
     await tx.$queryRaw`SELECT id FROM "Job" WHERE id = ${bookingId} FOR UPDATE`;
+    await lockParticipants(tx, current);
     const booking = await bookingFor(tx, actor, bookingId);
     const row = (await readState(tx, bookingId)).find(value => value.role === actor.role);
     return operation(tx, booking, row, Date.now());
@@ -123,17 +130,17 @@ export async function setLocationSharing(actor, bookingId, body) {
     }
     if (!booking.eligible) throw invalidStage();
     if (row?.lease === lease) {
-      if (+row.expiresAt <= now || row.tokenVersion !== actor.tokenVersion) throw invalidStage();
+      if (row.providerEpoch !== booking.providerEpoch || +row.expiresAt <= now || row.tokenVersion !== actor.tokenVersion) throw invalidStage();
       return { sharing: true, changed: false, revision: +row.consentAt };
     }
     if (revision !== (row ? +row.consentAt : null)) throw new AppError("Sharing changed on another device", 409);
-    if (row && +row.expiresAt > now && now - +row.consentAt < 2000) throw new AppError("Please wait before starting sharing again", 429);
+    if (row && row.providerEpoch === booking.providerEpoch && +row.expiresAt > now && now - +row.consentAt < 2000) throw new AppError("Please wait before starting sharing again", 429);
     const consentAt = new Date(Math.max(now, +(row?.consentAt ?? 0) + 1));
     await tx.$executeRaw`
-      INSERT INTO "BookingLiveLocation" ("jobId", role, lease, "consentAt", "expiresAt", "tokenVersion")
-      VALUES (${bookingId}, ${actor.role}, ${lease}, ${consentAt}, ${expiry(actor, now)}, ${actor.tokenVersion})
+      INSERT INTO "BookingLiveLocation" ("jobId", role, lease, "consentAt", "expiresAt", "tokenVersion", "providerEpoch")
+      VALUES (${bookingId}, ${actor.role}, ${lease}, ${consentAt}, ${expiry(actor, now)}, ${actor.tokenVersion}, ${booking.providerEpoch})
       ON CONFLICT ("jobId", role) DO UPDATE SET lease = EXCLUDED.lease, "consentAt" = EXCLUDED."consentAt",
-        "expiresAt" = EXCLUDED."expiresAt", "tokenVersion" = EXCLUDED."tokenVersion", position = NULL, "receivedAt" = NULL`;
+        "expiresAt" = EXCLUDED."expiresAt", "tokenVersion" = EXCLUDED."tokenVersion", "providerEpoch" = EXCLUDED."providerEpoch", position = NULL, "receivedAt" = NULL`;
     return { sharing: true, changed: true, revision: +consentAt };
   });
 }
@@ -143,7 +150,7 @@ export async function recordLocation(actor, bookingId, body) {
   return changeLocation(actor, bookingId, async (tx, booking, row, now) => {
     if (!booking.eligible) throw invalidStage();
     if (position.capturedAt + freshFor <= now) return { accepted: false, changed: false };
-    if (!row || row.lease !== body.lease || +row.expiresAt <= now || row.tokenVersion !== actor.tokenVersion) {
+    if (!row || row.providerEpoch !== booking.providerEpoch || row.lease !== body.lease || +row.expiresAt <= now || row.tokenVersion !== actor.tokenVersion) {
       throw new AppError("Location sharing is inactive", 409);
     }
     if (position.capturedAt < +row.consentAt - 1000 || position.capturedAt <= row.position?.capturedAt) {
@@ -167,7 +174,7 @@ export async function cleanBookingLocations() {
       l."receivedAt" <= ${cutoff} OR l."expiresAt" <= ${new Date()} OR
       j."journeyStage" IS DISTINCT FROM 'ON_THE_WAY' OR j.status <> 'CONFIRMED' OR r.status <> 'CONFIRMED' OR
       j."startedAt" IS NOT NULL OR j."completedAt" IS NOT NULL OR
-      c."customerSuspended" OR NOT c."isVerified" OR NOT p."isVerified" OR
+      l."providerEpoch" <> p."providerLocationEpoch" OR c."customerSuspended" OR NOT c."isVerified" OR NOT p."isVerified" OR
       l."tokenVersion" <> CASE WHEN l.role = 'CUSTOMER' THEN c."tokenVersion" ELSE p."tokenVersion" END
     )`;
 }

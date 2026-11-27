@@ -36,7 +36,7 @@ test("booking APIs with disposable PostgreSQL", {
     customerId, categoryId: category.id, status: "OPEN", description: "Repair the leaking tap",
     serviceArea: "Fixture area", detailedAddress: "Private fixture address", biddingDeadline: new Date(Date.now() + 600_000),
   } });
-  const bid = (requestId, providerId, status = "PENDING") => prisma.bid.create({ data: {
+  const bid = (requestId, providerId, status = "PENDING", db = prisma) => db.bid.create({ data: {
     requestId, providerId, status, price: "2500.01", etaMinutes: 45, note: "Replace the worn seal",
   } });
   async function api(path, actor, method = "GET", cookie = false, input) {
@@ -74,11 +74,13 @@ test("booking APIs with disposable PostgreSQL", {
 
   async function createBooking(owner, assignee, status, confirmedAt) {
     const repair = await request(owner.id);
-    const accepted = await bid(repair.id, assignee.id, "ACCEPTED");
-    return prisma.job.create({ data: {
-      customerId: owner.id, providerId: assignee.id, requestId: repair.id, acceptedBidId: accepted.id, status, confirmedAt,
-      ...(status === "COMPLETED" && { startedAt: confirmedAt, completedAt: confirmedAt }),
-    } });
+    return prisma.$transaction(async tx => {
+      const accepted = await bid(repair.id, assignee.id, "ACCEPTED", tx);
+      return tx.job.create({ data: {
+        customerId: owner.id, providerId: assignee.id, requestId: repair.id, acceptedBidId: accepted.id, status, confirmedAt,
+        ...(status === "COMPLETED" && { startedAt: confirmedAt, completedAt: confirmedAt }),
+      } });
+    });
   }
   const foreign = await createBooking(otherCustomer, otherProvider, "IN_PROGRESS", new Date("2025-01-01"));
   const completed = await createBooking(customer, provider, "COMPLETED", new Date("2024-01-01"));
@@ -196,7 +198,11 @@ test("booking APIs with disposable PostgreSQL", {
     assert.equal((await start(foreign.id, otherProvider)).status, 409);
     const corrupt = await createBooking(otherCustomer, otherProvider, "CONFIRMED", new Date());
     await prisma.repairRequest.update({ where: { id: corrupt.requestId }, data: { status: "CONFIRMED" } });
-    await prisma.bid.update({ where: { id: corrupt.acceptedBidId }, data: { providerId: provider.id } });
+    await prisma.$transaction(async tx => {
+      await tx.$executeRaw`ALTER TABLE "Bid" DISABLE TRIGGER provider_commitment_bid_links`;
+      await tx.bid.update({ where: { id: corrupt.acceptedBidId }, data: { providerId: provider.id } });
+      await tx.$executeRaw`ALTER TABLE "Bid" ENABLE TRIGGER provider_commitment_bid_links`;
+    });
     assert.equal((await start(corrupt.id, otherProvider)).status, 409);
     const unchanged = await prisma.job.findUniqueOrThrow({ where: { id: corrupt.id }, include: { request: true } });
     assert.equal(unchanged.status, "CONFIRMED");
@@ -411,7 +417,11 @@ test("booking APIs with disposable PostgreSQL", {
       assert.equal((await journey()).status, 409);
       assert.equal((await read()).request.status, "IN_PROGRESS");
       await prisma.repairRequest.update({ where: { id: enrolled.requestId }, data: { status: "CONFIRMED" } });
-      await prisma.bid.update({ where: { id: enrolled.acceptedBidId }, data: { providerId: otherProvider.id } });
+      await prisma.$transaction(async tx => {
+        await tx.$executeRaw`ALTER TABLE "Bid" DISABLE TRIGGER provider_commitment_bid_links`;
+        await tx.bid.update({ where: { id: enrolled.acceptedBidId }, data: { providerId: otherProvider.id } });
+        await tx.$executeRaw`ALTER TABLE "Bid" ENABLE TRIGGER provider_commitment_bid_links`;
+      });
       assert.equal((await journey()).status, 409);
       assert.equal((await read()).acceptedBid.providerId, otherProvider.id);
       await prisma.bid.update({ where: { id: enrolled.acceptedBidId }, data: { providerId: emptyProvider.id } });
