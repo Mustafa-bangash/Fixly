@@ -798,3 +798,12 @@ model CustomerModerationDelivery {
 
   @@index([deliveredAt, nextAttemptAt])
 }
+
+model ProviderActivityAccessAudit {
+  id         String   @id
+  staffId    String
+  providerId String
+  endpoint   String
+  filters    Json
+  createdAt  DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+}

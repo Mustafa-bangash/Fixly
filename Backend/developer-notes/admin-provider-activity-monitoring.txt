@@ -1,0 +1,51 @@
+ADMIN PROVIDER ACTIVITY MONITORING
+==================================
+
+GET /api/admin/providers/:providerId/activity/{summary,bids,jobs} requires the
+existing Admin session, admin:access and providers:activity:read. Provider
+profile permissions are independent. HEAD returns 405. POST and PATCH return 404.
+
+Both reporting dates are inclusive Asia/Karachi dates. Send both selected dates
+unchanged. Only the calculated UTC upper bound is exclusive, at midnight in
+Karachi after the selected last date. The default covers the preceding 29 dates
+through today. Accept one through 365 dates.
+The raw query accepts up to 1,024 bytes and six parameters. Names must be unique
+after decoding and separators cannot repeat or appear at the ends.
+
+Starts require a recorded timestamp at or after confirmation. Completions
+require both terminal statuses and valid chronology. A missing legacy start is
+allowed. The jobs response returns raw stored times and dataQualityIssues.
+Booking counts are independent of the validity of later timestamps.
+
+src/admin/providers/activity.js normalizes HTTP filters and binds the activity
+function arguments. The owner-managed function enforces provider scoping,
+permissions, ranges, filters, projections and pagination and writes the audit.
+The runtime has only EXECUTE for activity; the projections and audit are private.
+The audit timestamps use clock_timestamp() at insertion. Audits contain the
+matched actor, provider, endpoint and effective filters. Read and audit commit
+together. The transaction requires a COMMIT tag before HTTP releases activity.
+
+Authorization locks AdminStaff, User eligibility and AdminSession, in that order.
+NOWAIT on User and a bounded retry avoid the existing role-loss trigger's
+inverse order. The wall-clock expiry check occurs after all locks are held.
+Conflicting revocations serialize through commit. HTTP delivery can outlast the
+transaction and a committed audit can remain after delivery fails. A trusted
+SQL runtime can read within its transaction and then roll the audit back.
+
+Apply migrations and existing Admin grants with the reviewed database owner.
+Run prisma/admin-provider-activity-grants.sql with psql ON_ERROR_STOP during
+intentional activation. It changes permissions by granting feature EXECUTE
+after validation. Then grant the activity capability to authorized staff.
+Use the guide's read-only effective EXECUTE query for scheduled drift checks.
+Keep PostgreSQL bind logging disabled on Admin connections. Deployment
+operators own telemetry redaction, WAL durability and
+audit backup/recovery. The data owner approves any retention schedule.
+Before rollback, suspend scheduled provisioning and wait for active runs.
+Withdraw the staff activity capability and feature EXECUTE, verify access
+denial and preserve audit records. Resume provisioning only during intentional
+reactivation.
+
+Use a real migrated PostgreSQL fixture and FIXLY_ACTIVITY_TEST_DATABASE_URL for
+src/admin/test/providerActivity.test.js. The test fails without a fixture. Enable
+FIXLY_ACTIVITY_EXPLAIN=1 for the optional long-history workload. See the feature
+guide for measured plans and deployment details.

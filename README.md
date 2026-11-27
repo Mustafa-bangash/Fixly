@@ -41,3 +41,8 @@ Fixly/
 │   └── Fixly-Client/
 ├── .gitignore
 └── README.md
+```
+
+## Admin provider activity monitoring
+
+The backend provides audited Admin reads for provider summaries, bids and jobs. The [Feature 5 guide](Backend/docs/Module-4.2-Service-Provider-Management/Feature-05-Provider-Activity-Monitoring.md) covers inclusive Karachi reporting dates, permissions, deployment and rollback.

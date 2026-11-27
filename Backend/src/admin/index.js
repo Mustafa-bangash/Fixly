@@ -7,7 +7,7 @@ export async function initializeAdmin() {
   try {
     const config = readAuthConfig();
     if (!config) return undefined;
-    db = createAuthDatabase(config);
+    db = createAuthDatabase(config, { requireSafeTelemetry: true });
     const { rows: [role] } = await db.query(`
       SELECT current_user = 'fixly_admin_auth_runtime'
         AND session_user = current_user
