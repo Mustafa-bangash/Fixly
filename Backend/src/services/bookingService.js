@@ -26,6 +26,8 @@ const bookingSummary = {
   confirmedAt: true,
   journeyStage: true,
   journeyStartedAt: true,
+  arrivedAt: true,
+  identityDecidedAt: true,
   startedAt: true,
   completedAt: true,
   customerId: true,
@@ -54,10 +56,18 @@ function serializeBooking(job) {
 
   return {
     id, requestId, acceptedBidId, status, confirmedAt, startedAt, completedAt,
-    journeyStage: job.journeyStage, journeyStartedAt: job.journeyStartedAt,
+    ...serializeJourney(job),
     agreedPrice: job.acceptedBid.price.toFixed(),
     request: { id: repairId, status: requestStatus, serviceArea, category },
   };
+}
+
+function serializeJourney(job) {
+  const { journeyStage, journeyStartedAt, arrivedAt, identityDecidedAt } = job;
+  return { journeyStage, journeyStartedAt, arrivedAt, identityDecidedAt,
+    identityDecision: identityDecidedAt
+      ? journeyStage === "IDENTITY_CONFIRMED" ? "CONFIRMED" : "MISMATCH"
+      : null };
 }
 
 export async function listBookings({ userId, role, query = {} }) {
@@ -112,7 +122,7 @@ export async function getBooking({ userId, role, bookingId, query = {} }) {
       } },
       acceptedBid: { select: { ...bidSummary, note: true, etaMinutes: true, createdAt: true } },
       ...(role === "CUSTOMER"
-        ? { provider: { select: { user: { select: participant } } } }
+        ? { provider: { select: { isVerified: true, user: { select: { ...participant, profilePhotoUrl: true } } } } }
         : { customer: { select: participant } }),
     },
   })], { isolationLevel: "RepeatableRead" });
@@ -128,7 +138,13 @@ export async function getBooking({ userId, role, bookingId, query = {} }) {
       detailedAddress, landmark, latitude, longitude, locationSource,
     },
     acceptedBid: { id, status, note, etaMinutes, createdAt },
-    ...(role === "CUSTOMER" ? { provider: job.provider.user } : {
+    ...(role === "CUSTOMER" ? { provider: {
+      id: job.provider.user.id, fullName: job.provider.user.fullName,
+      ...(job.journeyStage !== null && {
+        profilePhotoUrl: job.provider.user.profilePhotoUrl,
+        administrativelyVerified: job.provider.isVerified,
+      }),
+    } } : {
       customer: job.customer,
       canStartJourney: journeyPreviewEnabled() && job.journeyStage === "CONFIRMED" &&
         job.status === "CONFIRMED" && job.request.status === "CONFIRMED" &&
@@ -139,31 +155,55 @@ export async function getBooking({ userId, role, bookingId, query = {} }) {
 
 const startConflict = "This booking cannot be started in its current state.";
 
-export const startBooking = args => startBookingTransition(args, false);
-export const startJourney = args => startBookingTransition(args, true);
+export const startBooking = args => transitionBooking(args, "Start Job");
+export const startJourney = args => transitionBooking(args, "Start Journey");
+export const markArrival = args => transitionBooking(args, "Arrival");
+export const decideIdentity = args => transitionBooking(args, "Identity Verification");
 
-async function startBookingTransition({ userId, bookingId, input, query = {} }, journey) {
-  const action = journey ? "Start Journey" : "Start Job";
-  const { providerId } = scope(userId, "PROVIDER");
-  if (!isRepairRequestId(bookingId)) throw new AppError("Invalid booking ID", 400);
+function validateTransitionInput(action, input, query) {
   if (Object.keys(query).length || (input !== undefined &&
-      (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).length))) {
-    throw new AppError(`${action} does not take any request fields.`, 400);
+      (!input || typeof input !== "object" || Array.isArray(input)))) {
+    throw new AppError("Invalid booking transition input.", 400);
   }
+  if (action !== "Identity Verification") {
+    if (Object.keys(input ?? {}).length) throw new AppError(`${action} does not take any request fields.`, 400);
+    return;
+  }
+  const { decision, reason, description } = input ?? {};
+  if (decision === "CONFIRMED" && Object.keys(input).length === 1) return { decision };
+  if (decision !== "MISMATCH" || Object.keys(input).some(key => !["decision", "reason", "description"].includes(key)) ||
+      typeof reason !== "string" || !reason.trim() || reason.trim().length > 120 ||
+      (description !== undefined && (typeof description !== "string" || description.trim().length > 1000)) ||
+      reason.includes("\0") || description?.includes("\0")) {
+    throw new AppError("Provide a mismatch reason (up to 120 characters) and an optional description (up to 1000 characters).", 400);
+  }
+  return { decision, reason: reason.trim(), description: description?.trim() || null };
+}
+
+async function transitionBooking({ userId, bookingId, input, query = {} }, action) {
+  const role = action === "Identity Verification" ? "CUSTOMER" : "PROVIDER";
+  scope(userId, role);
+  if (!isRepairRequestId(bookingId)) throw new AppError("Invalid booking ID", 400);
+  const decision = validateTransitionInput(action, input, query);
 
   try {
     return await prisma.$transaction(async tx => {
       // Keep request-first ordering with cancellation, selection and messaging.
       const [request] = await tx.$queryRaw`
         SELECT r.id, r."customerId", r.status FROM "RepairRequest" r
-        WHERE r.id = (SELECT "requestId" FROM "Job" WHERE id = ${bookingId} AND "providerId" = ${providerId})
+        WHERE r.id = (
+          SELECT "requestId" FROM "Job" WHERE id = ${bookingId}
+            AND CASE WHEN ${role} = 'CUSTOMER' THEN "customerId" ELSE "providerId" END = ${userId}
+        )
         FOR UPDATE`;
       if (!request) throw new AppError("Booking not found", 404);
 
       const [job] = await tx.$queryRaw`
         SELECT id, "requestId", "customerId", "providerId", "acceptedBidId",
-          status, "confirmedAt", "startedAt", "completedAt", "journeyStage", "journeyStartedAt"
-        FROM "Job" WHERE id = ${bookingId} AND "providerId" = ${providerId} AND "requestId" = ${request.id}
+          status, "confirmedAt", "startedAt", "completedAt", "journeyStage", "journeyStartedAt",
+          "arrivedAt", "identityDecidedAt"
+        FROM "Job" WHERE id = ${bookingId} AND "requestId" = ${request.id}
+          AND CASE WHEN ${role} = 'CUSTOMER' THEN "customerId" ELSE "providerId" END = ${userId}
         FOR UPDATE`;
       if (!job) throw new AppError("Booking not found", 404);
 
@@ -179,15 +219,17 @@ async function startBookingTransition({ userId, bookingId, input, query = {} }, 
         throw new AppError(startConflict, 409);
       }
 
-      if (journey) return recordJourneyStart(tx, { job, request, providerId });
-      if (job.journeyStage !== null || job.journeyStartedAt !== null) {
+      if (action === "Start Journey") return recordJourneyStart(tx, { job, request, providerId: userId });
+      if (action === "Arrival") return recordArrival(tx, job, request);
+      if (action === "Identity Verification") return recordIdentity(tx, job, request, decision);
+      if (job.journeyStage !== "IDENTITY_CONFIRMED" && (job.journeyStage !== null || job.journeyStartedAt !== null)) {
         throw new AppError("This booking requires the journey workflow before repair can start.", 409);
       }
 
       const replayed = job.status === "IN_PROGRESS";
       let startedAt = job.startedAt;
       if (!replayed) {
-        startedAt = await transitionTime(tx, job.confirmedAt);
+        startedAt = await transitionTime(tx, job.identityDecidedAt ?? job.confirmedAt);
         await tx.job.update({
           where: { id: job.id }, data: { status: "IN_PROGRESS", startedAt }, select: { id: true },
         });
@@ -241,4 +283,51 @@ async function recordJourneyStart(tx, { job, request, providerId }) {
     journeyStage: persisted.journeyStage, journeyStartedAt: persisted.journeyStartedAt,
     request: { id: request.id, status: request.status },
   } };
+}
+
+function transitionResult(job, request, replayed) {
+  return { replayed, booking: {
+    id: job.id, status: job.status, startedAt: job.startedAt, ...serializeJourney(job),
+    request: { id: request.id, status: request.status },
+  } };
+}
+
+async function recordArrival(tx, job, request) {
+  if (job.arrivedAt) return transitionResult(job, request, true);
+  if (job.status !== "CONFIRMED" || job.journeyStage !== "ON_THE_WAY") {
+    throw new AppError("Arrival can only be recorded while on the way.", 409);
+  }
+  const arrivedAt = await transitionTime(tx, job.journeyStartedAt);
+  const journeyStage = "ARRIVED";
+  await tx.job.update({ where: { id: job.id }, data: { journeyStage, arrivedAt }, select: { id: true } });
+  await tx.bookingLiveLocation.deleteMany({ where: { jobId: job.id } });
+  return transitionResult({ ...job, journeyStage, arrivedAt }, request, false);
+}
+
+async function recordIdentity(tx, job, request, { decision, reason, description }) {
+  const journeyStage = decision === "CONFIRMED" ? "IDENTITY_CONFIRMED" : "IDENTITY_MISMATCH";
+  if (job.journeyStage === journeyStage) {
+    if (decision === "MISMATCH") {
+      const report = await tx.dispute.findUnique({
+        where: { jobId_kind: { jobId: job.id, kind: "PROVIDER_IDENTITY_MISMATCH" } },
+        select: { reason: true, description: true },
+      });
+      if (report?.reason !== reason || report.description !== description) {
+        throw new AppError("An identity mismatch report has already been submitted.", 409);
+      }
+    }
+    return transitionResult(job, request, true);
+  }
+  if (job.status !== "CONFIRMED" || job.journeyStage !== "ARRIVED") {
+    throw new AppError("Identity verification requires arrival and can only be decided once.", 409);
+  }
+  const identityDecidedAt = await transitionTime(tx, job.arrivedAt);
+  if (decision === "MISMATCH") {
+    await tx.dispute.create({ data: {
+      jobId: job.id, raisedById: job.customerId, kind: "PROVIDER_IDENTITY_MISMATCH",
+      reason, description, createdAt: identityDecidedAt,
+    }, select: { id: true } });
+  }
+  await tx.job.update({ where: { id: job.id }, data: { journeyStage, identityDecidedAt }, select: { id: true } });
+  return transitionResult({ ...job, journeyStage, identityDecidedAt }, request, false);
 }

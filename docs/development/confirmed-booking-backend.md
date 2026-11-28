@@ -42,6 +42,9 @@ Examples use fixture values. A list response is identical in shape for both role
       "completedAt": null,
       "journeyStage": null,
       "journeyStartedAt": null,
+      "arrivedAt": null,
+      "identityDecision": null,
+      "identityDecidedAt": null,
       "agreedPrice": "2500.01",
       "request": {
         "id": "4d4e29cc-0881-4d56-bfe4-8429c739551c",
@@ -69,6 +72,9 @@ Provider detail example.
     "completedAt": null,
     "journeyStage": null,
     "journeyStartedAt": null,
+    "arrivedAt": null,
+    "identityDecision": null,
+    "identityDecidedAt": null,
     "agreedPrice": "2500.01",
     "request": {
       "id": "4d4e29cc-0881-4d56-bfe4-8429c739551c",
@@ -119,7 +125,7 @@ The booking suite and six bidding, offer, acceptance, and cancellation regressio
 
 To verify manually, sign in with the customer and provider accounts for a known booking in separate browser sessions. Visit each role's list with `?page=1&limit=20&status=CONFIRMED`, then open the corresponding detail URL with the returned booking ID. Compare `agreedPrice` with the accepted offer. Sign in as an unrelated account of the same role and confirm detail returns 404. Use the existing session cookie and keep credentials out of logs and screenshots.
 
-The [confirmed booking frontend integration](confirmed-booking-frontend.md) uses the role-specific lists and opens customer detail with `job.id` from bid acceptance. It renders the persisted `booking.status` and formats the accepted bid's decimal string. The separate [Start Job endpoint](job-lifecycle-management.md) advances an eligible legacy booking to In progress. Provider detail includes `canStartJourney` for the [journey preview](job-journey-tracking.md). Attachment delivery, payment, and reviews are future phases.
+The [confirmed booking frontend integration](confirmed-booking-frontend.md) uses the role-specific lists and opens customer detail with `job.id` from bid acceptance. It renders the persisted `booking.status` and formats the accepted bid's decimal string. The separate [Start Job endpoint](job-lifecycle-management.md) advances an eligible legacy booking or an [identity-confirmed journey booking](provider-arrival-verification.md) to In progress. Provider detail includes `canStartJourney` for the [journey preview](job-journey-tracking.md). Attachment delivery, payment, and reviews are future phases.
 
 ## Files
 

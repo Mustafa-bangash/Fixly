@@ -14,10 +14,19 @@ function bookingEndpoint(role) {
 }
 
 function validJourney(booking) {
-  if (booking.journeyStage == null) return booking.journeyStartedAt == null;
-  if (booking.journeyStage === 'CONFIRMED') return booking.journeyStartedAt === null;
-  return booking.journeyStage === 'ON_THE_WAY' &&
-    typeof booking.journeyStartedAt === 'string' && Number.isFinite(Date.parse(booking.journeyStartedAt));
+  const { journeyStage, journeyStartedAt, arrivedAt, identityDecidedAt, identityDecision } = booking;
+  if (journeyStage == null || journeyStage === 'CONFIRMED') {
+    return journeyStartedAt == null && arrivedAt == null && identityDecidedAt == null && identityDecision == null;
+  }
+  const departed = Date.parse(journeyStartedAt);
+  if (!Number.isFinite(departed)) return false;
+  if (journeyStage === 'ON_THE_WAY') return arrivedAt == null && identityDecidedAt == null && identityDecision == null;
+  const arrival = Date.parse(arrivedAt);
+  if (!Number.isFinite(arrival) || arrival < departed) return false;
+  if (journeyStage === 'ARRIVED') return identityDecidedAt == null && identityDecision == null;
+  return Date.parse(identityDecidedAt) >= arrival &&
+    ((journeyStage === 'IDENTITY_CONFIRMED' && identityDecision === 'CONFIRMED') ||
+      (journeyStage === 'IDENTITY_MISMATCH' && identityDecision === 'MISMATCH'));
 }
 
 function validSummary(booking) {
@@ -76,6 +85,20 @@ export async function startJourney(bookingId, requestId, signal) {
       booking.startedAt !== null || booking.request?.id !== requestId || booking.request.status !== 'CONFIRMED' ||
       booking.journeyStage !== 'ON_THE_WAY' || !validJourney(booking)) {
     throw new Error('Invalid Start Journey response');
+  }
+  return booking;
+}
+
+export const markArrival = (bookingId, signal) => writeJourney('provider', bookingId, 'arrival', {}, signal);
+export const decideIdentity = (bookingId, input, signal) => writeJourney('customer', bookingId, 'identity', input, signal);
+
+async function writeJourney(role, bookingId, action, input, signal) {
+  if (!isProviderRequestId(bookingId)) throw new Error('Invalid booking ID');
+  const { data } = await api.post(`${bookingEndpoint(role)}/${encodeURIComponent(bookingId)}/${action}`, input, { signal });
+  const booking = data?.booking;
+  if (typeof data?.replayed !== 'boolean' || booking?.id !== bookingId || !booking.arrivedAt ||
+      !validJourney(booking) || (action === 'identity' && booking.identityDecision !== input.decision)) {
+    throw new Error('Invalid journey response');
   }
   return booking;
 }

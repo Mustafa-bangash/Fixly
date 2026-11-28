@@ -434,6 +434,8 @@ model Job {
   completedAt      DateTime?
   journeyStage     JobJourneyStage?
   journeyStartedAt DateTime?
+  arrivedAt        DateTime?
+  identityDecidedAt DateTime?
   followUpSentAt   DateTime?
   followUpResolved Boolean?
 
@@ -454,6 +456,9 @@ model Job {
 enum JobJourneyStage {
   CONFIRMED
   ON_THE_WAY
+  ARRIVED
+  IDENTITY_CONFIRMED
+  IDENTITY_MISMATCH
 }
 
 enum JobStatus {
@@ -694,10 +699,18 @@ model Dispute {
   raisedById String
   raisedBy   User          @relation(fields: [raisedById], references: [id])
   reason     String
+  kind       DisputeKind?
+  description String?
   status     DisputeStatus @default(OPEN)
   resolvedBy String?
   createdAt  DateTime      @default(now())
   resolvedAt DateTime?
+
+  @@unique([jobId, kind])
+}
+
+enum DisputeKind {
+  PROVIDER_IDENTITY_MISMATCH
 }
 
 enum DisputeStatus {

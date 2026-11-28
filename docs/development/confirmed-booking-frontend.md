@@ -2,7 +2,7 @@
 
 ## Scope and navigation
 
-Customers and providers can read persisted bookings using **My Bookings** in the Fixly header on desktop and mobile. The provider dashboard also has a shortcut. Both roles share the same list and detail page inside their existing protected portal routes. Booking reads use GET requests. Eligible legacy provider detail supports [Start Job](job-lifecycle-management.md). Both roles share the [service journey timeline](job-journey-tracking.md). Enrolled provider bookings use Start Journey when the local preview is enabled.
+Customers and providers can read persisted bookings using **My Bookings** in the Fixly header on desktop and mobile. The provider dashboard also has a shortcut. Both roles share the same list and detail page inside their existing protected portal routes. Booking reads use GET requests. Eligible legacy provider detail supports [Start Job](job-lifecycle-management.md). Both roles share the [service journey timeline](job-journey-tracking.md). Enrolled provider bookings use Start Journey when the local preview is enabled, then support [arrival and identity verification](provider-arrival-verification.md).
 
 | Portal | Browser list | Browser detail | Booking API |
 | --- | --- | --- | --- |
@@ -22,7 +22,7 @@ The shared booking page replaces the unreachable simulated tracking, payment, ra
 | `agreedPrice` | PKR amount displayed with the existing decimal-string formatter |
 | `status` | Confirmed, In progress, Completed, or Disputed |
 | `confirmedAt`, `startedAt`, `completedAt` | Local display of confirmation and available lifecycle timestamps |
-| `journeyStage`, `journeyStartedAt`, `canStartJourney` | Persisted journey timeline and the provider-only preview action |
+| `journeyStage`, `journeyStartedAt`, `arrivedAt`, `identityDecision`, `identityDecidedAt`, `canStartJourney` | Persisted journey timeline and the provider-only preview action |
 | `request.description`, `request.detailedAddress` | Description and [service destination](service-location-selection.md) on authorized detail |
 | `provider.fullName` or `customer.fullName` | Counterpart on the appropriate role's detail |
 | `acceptedBid.createdAt`, `acceptedBid.etaMinutes`, `acceptedBid.note` | Accepted offer on detail |

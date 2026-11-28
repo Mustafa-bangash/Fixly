@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { getBookingController, listBookingsController, startBookingController, startJourneyController } from "../controllers/bookingController.js";
+import { decideIdentityController, getBookingController, listBookingsController, markArrivalController, startBookingController, startJourneyController } from "../controllers/bookingController.js";
 import { consentLocation, getLocation, getRoadRoute, locationRateLimit, postLocation } from "../controllers/liveLocationController.js";
 import { requireAuth, requireRole } from "../middleware/authMiddleware.js";
 
@@ -19,6 +19,9 @@ export function createBookingRouter(role) {
   if (role === "PROVIDER") {
     router.post("/:bookingId/start", ...access, startBookingController);
     router.post("/:bookingId/start-journey", ...access, startJourneyController);
+    router.post("/:bookingId/arrival", ...access, markArrivalController);
+  } else {
+    router.post("/:bookingId/identity", ...access, decideIdentityController);
   }
   return router;
 }

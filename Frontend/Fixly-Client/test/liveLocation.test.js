@@ -760,3 +760,29 @@ for (const reason of ['expired', 'revoked', 'replaced', 'ineligible', 'different
     assert.equal(h.calls.filter(call => call.endpoint === 'sharing').length, 1);
   });
 }
+
+for (const role of ['customer', 'provider']) {
+  test(`${role} releases live tracking resources when the server closes location sharing at arrival`, async t => {
+    let released = 0;
+    const wakeLock = { async request() {
+      return { released: false, async release() { this.released = true; released++; } };
+    } };
+    const h = harness(t, role, true, { wakeLock });
+    await h.settle();
+    await h.state.start();
+    await h.settle();
+    assert.equal(h.watching, true);
+    assert.equal(h.storage.size, 1);
+    h.position(fixture());
+    await h.settle();
+    const upload = h.calls.find(call => call.endpoint === 'position');
+    h.invalidate();
+    await h.settle();
+    assert.equal(h.watching, false);
+    assert.equal(upload.signal.aborted, true);
+    assert.equal(h.storage.size, 0);
+    assert.equal(h.state.eligible, false);
+    assert.deepEqual(h.state.live, []);
+    assert.equal(released, role === 'provider' ? 1 : 0);
+  });
+}

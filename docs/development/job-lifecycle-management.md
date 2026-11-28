@@ -2,7 +2,7 @@
 
 ## Business rule
 
-The assigned verified provider can start a consistent confirmed legacy booking with null journey fields. Start Job changes the existing `Job` and its `RepairRequest` to `IN_PROGRESS` and records `Job.startedAt`. Bid acceptance continues to create the booking and select its bid. The direct legacy transition remains available for backwards compatibility. Enrolled bookings must follow the journey workflow and receive HTTP 409 from this endpoint in every preview flag configuration. See [Job journey tracking](job-journey-tracking.md).
+The assigned provider with a verified account can start a consistent confirmed legacy booking with null journey fields or an enrolled booking after the customer confirms provider identity. Start Job changes the existing `Job` and its `RepairRequest` to `IN_PROGRESS` and records `Job.startedAt`. Bid acceptance continues to create the booking and select its bid. The direct legacy transition remains available for backwards compatibility. Enrolled bookings receive HTTP 409 until arrival and customer identity confirmation are recorded. An identity mismatch blocks Start Job in every preview flag configuration. See [Job journey tracking](job-journey-tracking.md).
 
 The existing account checks apply. Losing eligibility to submit new bids does not affect an assigned booking. Customer restriction applies to new requests and bid acceptance. Suspension continues to prevent customer authenticated access. Start Job does not modify account or verification settings.
 
@@ -34,7 +34,7 @@ A successful response returns HTTP 200:
 | Invalid ID or unexpected input | 400 |
 | Missing or invalid session, or wrong authenticated role | 401 or 403 under existing middleware |
 | Missing or unrelated Job | Identical 404 responses |
-| Journey-enrolled, completed, disputed, or inconsistent lifecycle and relationship state | 409 |
+| Journey-enrolled without confirmed identity, completed, disputed, or inconsistent lifecycle and relationship state | 409 |
 | Unexpected database failure | Generic 500 and transaction rollback |
 
 ## Database and concurrency
@@ -45,9 +45,9 @@ The only fields written are `Job.status`, `Job.startedAt`, and `RepairRequest.st
 
 ## Frontend and compatibility
 
-Provider booking detail shows **Start Job** for a legacy confirmed booking with an aligned request and empty start and completion timestamps. A native confirmation dialog explains the transition and disables repeated submission while the request is pending. The view applies the server response, shows the recorded start time, and refreshes the detail. On a conflict it reloads the latest booking. On a network failure it reports that the outcome could not be confirmed. Retrying is safe even if the original request committed.
+Provider booking detail shows **Start Job** for an eligible legacy booking or an enrolled booking with customer identity confirmation. The provider tracking page also offers the action after identity confirmation. A native confirmation dialog explains the transition and disables repeated submission while the request is pending. The view applies the server response, shows the recorded start time, and refreshes the detail. On a conflict it reloads the latest booking. On a network failure it reports that the outcome could not be confirmed. Retrying is safe even if the original request committed.
 
-Customers see the persisted status on booking lists and details, and the actual start time on detail. Reopen or refresh to retrieve a provider's update. No realtime transport was added. Filtering uses the persisted Job status.
+Customers see the persisted status on booking lists and details, and the actual start time on detail. Reopen or refresh to retrieve a provider's update. The tracking views for enrolled bookings reconcile Start Job through Socket.IO and booking detail. Filtering uses the persisted Job status.
 
 The request remains visible in My Requests as In Progress. Compare Offers retains the selected provider. The accepted and rejected bid statuses and agreed price remain intact. My Bids preserves its selection labels for aligned in-progress bookings. Discovery still excludes the booking, pre-booking cancellation and reselection remain blocked, and post-booking messaging stays limited to the customer and the selected provider.
 

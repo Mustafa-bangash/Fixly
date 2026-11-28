@@ -1,6 +1,6 @@
 # Job journey tracking
 
-Customers and providers share a dedicated Service Tracking page, opened from Booking Details in My Bookings. In the local preview, the assigned provider can record departure while the booking and repair request both stay Confirmed. The customer sees the same persisted stage and time on refresh. Existing bookings retain their direct repair-start workflow.
+Customers and providers share a dedicated Service Tracking page, opened from Booking Details in My Bookings. In the local preview, the assigned provider can record departure while the booking and repair request both stay Confirmed. Both tracking views reconcile persisted stages and timestamps through Socket.IO and booking detail. Existing bookings retain their direct repair-start workflow.
 
 ## Lifecycle and compatibility
 
@@ -8,13 +8,16 @@ Customers and providers share a dedicated Service Tracking page, opened from Boo
 | --- | --- | --- |
 | `null` | Existing business lifecycle | Existing `/start` transition and replay for eligible legacy bookings |
 | `CONFIRMED` | Both `CONFIRMED`, no repair or journey start time | Start Journey while the development preview is enabled |
-| `ON_THE_WAY` | Both `CONFIRMED`, with a journey timestamp and no repair start time | Idempotent Start Journey replay |
+| `ON_THE_WAY` | Both `CONFIRMED`, with a journey timestamp and no repair start time | Confirm arrival or replay Start Journey |
+| `ARRIVED` | Both `CONFIRMED` | Customer identity decision |
+| `IDENTITY_CONFIRMED` | Both `CONFIRMED` until repair starts | Explicit Start Job |
+| `IDENTITY_MISMATCH` | Both `CONFIRMED` | Replay the same mismatch report |
 
-Arrival, identity verification, repair start and completion for enrolled bookings have no transition in this preview. Existing in-progress, completed and disputed bookings retain their persisted statuses and timestamps. A historical booking with no journey data shows travel and verification as unavailable. Filters still use the Job status, so a travelling booking appears under Confirmed.
+See the [arrival and identity verification guide](provider-arrival-verification.md) for the later preview stages and guarded repair start. Existing in-progress, completed and disputed bookings retain their persisted statuses and timestamps. A historical booking with no journey data shows travel and verification as unavailable. Filters still use the Job status, so a travelling booking appears under Confirmed.
 
 ## Database and activation
 
-The additive migration `20261128000000_add_job_journey` adds the nullable `JobJourneyStage` enum field and `journeyStartedAt` UTC timestamp to Job. Existing rows remain nullable without a backfill. The database requires a journey timestamp at or after confirmation for `ON_THE_WAY` and an empty timestamp for all other stages.
+The additive migration `20261128000000_add_job_journey` adds the nullable `JobJourneyStage` enum field and `journeyStartedAt` UTC timestamp to Job. Existing rows remain nullable without a backfill. The [arrival migration](provider-arrival-verification.md#deployment-and-schema) extends the timestamp constraints through identity verification and repair start.
 
 From `Backend`, with `DATABASE_URL` pointing to the intended database, apply the forward migration and regenerate Prisma Client before running the new backend.
 
@@ -27,7 +30,7 @@ The preview is disabled by default and hard-gated to `NODE_ENV=development`. To 
 
 Run only the journey-aware backend against preview data. Every instance serving Start Job must have the persisted guard before any enrollment. A rollback to older code requires a database without enrolled fixtures.
 
-Switching the preview off stops new enrollment and first-time journey starts. Recorded stages remain visible and valid journey replays still work. Direct `/start` stays blocked for enrolled bookings under either flag setting. Keep preview bookings in disposable test data. Production enrollment requires implemented arrival and identity verification and a guarded repair-start transition.
+Switching the preview off stops new enrollment and first-time journey starts. Recorded stages remain visible and valid journey replays still work. Direct `/start` requires customer identity confirmation for enrolled bookings under either flag setting. Keep preview bookings in disposable test data.
 
 ## REST contract
 
@@ -50,7 +53,7 @@ Use the same cookie or bearer session as the existing booking endpoints. The ass
 }
 ```
 
-An authorized valid retry returns the same booking payload with `replayed: true`. Both roles' booking detail and list GET responses include `journeyStage` and `journeyStartedAt`. Provider detail additionally returns `canStartJourney` for rendering the action. The POST performs its own validation. Clients should retrieve detail after reconnecting or when a mutation's outcome is uncertain.
+An authorized retry while On the Way returns the same booking payload with `replayed: true`. Both roles' booking detail and list GET responses include `journeyStage` and `journeyStartedAt`. Provider detail additionally returns `canStartJourney` for rendering the action. The POST performs its own validation. Clients should retrieve detail after reconnecting or when a mutation's outcome is uncertain.
 
 | Condition | HTTP response |
 | --- | --- |
@@ -80,9 +83,9 @@ Animations are scoped to tracking. Short CSS keyframes animate entrance, changed
 | --- | --- |
 | Booking Confirmed | `confirmedAt` records confirmation. This is the current step while the booking is Confirmed and departure has yet to be recorded. |
 | On the Way | `journeyStage: ON_THE_WAY` makes this the current step and shows `journeyStartedAt`. Upcoming for enrolled bookings awaiting departure and unavailable for legacy bookings. |
-| Arrival | Unavailable. The preview has no persisted arrival event. |
-| Identity Verification | Unavailable. The preview has no persisted identity verification event. |
-| Repair in Progress | `IN_PROGRESS` is current and shows `startedAt`. A historical start is recorded for disputed bookings and completed for completed bookings. Upcoming for confirmed legacy bookings. |
+| Arrival | Completes when the provider manually records `arrivedAt`. |
+| Identity Verification | Current after arrival, completed on confirmation, and recorded on mismatch. |
+| Repair in Progress | `IN_PROGRESS` is current and shows `startedAt`. A historical start is recorded for disputed bookings and completed for completed bookings. Upcoming for eligible legacy bookings and identity-confirmed journeys. |
 | Service Outcome | Unavailable. The booking contract has no separate service outcome record. |
 | Service Completed | `COMPLETED` shows a checkmark and uses `completedAt` when present. A completion timestamp on a disputed booking is shown as recorded. Upcoming for confirmed or in-progress legacy bookings. |
 
@@ -90,16 +93,16 @@ Both roles see the same milestone states and persisted times. The stage panel su
 
 ### Manual browser verification
 
-1. Apply the migration on a disposable local database. Enable the preview and run `npm run dev` in `Backend` and `Frontend/Fixly-Client`. Sign in as a customer and provider in separate browser sessions.
+1. Apply the migrations on a disposable local database. Enable the preview and run `npm run dev` in `Backend` and `Frontend/Fixly-Client`. Sign in as a customer and provider in separate browser sessions.
 2. Submit a request with a saved destination, place an eligible bid and accept it. Open **My Bookings → View Booking** in both sessions. Confirm Booking Details has a short journey summary and the customer can open **Track Service** before departure.
 3. On the provider's Booking Details, dismiss **Start Journey** once. Confirm the URL and stage stay unchanged. Reopen it and confirm. Check navigation to **Service Tracking**, the confirmation checkmark, the blue connector, the On the Way highlight, the recorded time and the destination map. Use **Back to Booking Details**, then **Continue Tracking**. The booking should remain under Confirmed.
-4. As the customer, choose **Refresh tracking**. Check **Provider On the Way** and the same timestamp. Reload both tracking URLs and confirm progress persists. The customer has no start action, and the remaining five milestones are visible and unavailable.
+4. As the customer, check **Provider On the Way** and the same timestamp without a manual refresh. Reload both tracking URLs and confirm progress persists. Continue with the [arrival and identity walkthrough](provider-arrival-verification.md#manual-browser-verification).
 5. Check narrow and desktop layouts for intact labels and no horizontal overflow. Tab through the page to confirm milestones are read-only. In browser developer tools, emulate reduced motion, reopen the tracking page and confirm that the links, status and connector still work with animations disabled.
 6. Repeat with a manual address and check the saved text. Open the tracking URL as an unrelated provider and confirm the unavailable message. Confirm that a legacy confirmed booking still offers **Start Job** from Booking Details.
 
 The destination map reuses MapLibre GL JS and OpenFreeMap Liberty. During On the Way, the [live location feature](live-location-tracking.md) adds consent-based sharing, snapshot refresh and private OSRM routing. A manual or legacy address still uses saved text. Any ETA quoted in an accepted bid remains labeled as a quote.
 
-Future mobile clients can use the same lifecycle REST contract with bearer authentication and UTC timestamps. The live location contract also supports native clients. Arrival, identity verification, repair evidence, completion, reviews and payment verification remain deferred.
+Future mobile clients can use the same lifecycle REST contract with bearer authentication and UTC timestamps. The live location contract also supports native clients. Repair evidence, completion, reviews and payment verification remain deferred.
 
 ## Automated verification
 

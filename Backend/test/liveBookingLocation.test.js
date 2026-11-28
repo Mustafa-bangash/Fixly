@@ -37,7 +37,7 @@ test("booking consent, location, invalidation and routing on PostgreSQL", {
   const app = createApp();
   const http = createServer(app);
   const sockets = new Server(http);
-  app.locals.publishBookingLocation = registerLiveLocationSocket(sockets);
+  Object.assign(app.locals, registerLiveLocationSocket(sockets));
   http.listen(0, "127.0.0.1");
   await once(http, "listening");
   const base = `http://127.0.0.1:${http.address().port}`;
@@ -52,8 +52,8 @@ test("booking consent, location, invalidation and routing on PostgreSQL", {
     role, email: `${randomUUID()}@example.invalid`, fullName: role, phone: randomUUID(), passwordHash: "fixture",
     isVerified: true, ...(role === "PROVIDER" && { providerProfile: { create: {} } }),
   } });
-  const [customer, provider, stranger, category] = await Promise.all([
-    createUser("CUSTOMER"), createUser("PROVIDER"), createUser("CUSTOMER"),
+  const [customer, provider, stranger, otherProvider, category] = await Promise.all([
+    createUser("CUSTOMER"), createUser("PROVIDER"), createUser("CUSTOMER"), createUser("PROVIDER"),
     prisma.serviceCategory.create({ data: { name: randomUUID() } }),
   ]);
   const confirmedAt = new Date(Date.now() - 10000);
@@ -213,6 +213,160 @@ test("booking consent, location, invalidation and routing on PostgreSQL", {
       else process.env.BOOKING_OSRM_URL = previousOsrm;
       await new Promise(resolve => osrm.close(resolve));
     }
+  });
+
+  async function bookingApi(actor, id, action = "", input, role = actor.role.toLowerCase()) {
+    const response = await fetch(`${base}/api/${role}/bookings/${id}${action}`, {
+      method: action ? "POST" : "GET",
+      headers: { Authorization: `Bearer ${token(actor)}`, "Content-Type": "application/json" },
+      body: input === undefined ? undefined : JSON.stringify(input),
+    });
+    return { status: response.status, data: await response.json() };
+  }
+
+  await t.test("arrival is atomic, manually confirmed and scoped to participants", async () => {
+    const { id } = await createJob("ON_THE_WAY");
+    const viewer = await connect(customer);
+    const technician = await connect(provider);
+    const outsider = await connect(stranger);
+    for (const socket of [viewer, technician]) {
+      assert.deepEqual(await socket.timeout(1000).emitWithAck("journey:subscribe", id), { ok: true });
+    }
+    assert.deepEqual(await outsider.timeout(1000).emitWithAck("journey:subscribe", id), { ok: false, status: 404 });
+    assert.equal((await bookingApi(customer, id, "/arrival", {}, "provider")).status, 403);
+    assert.equal((await bookingApi(otherProvider, id, "/arrival", {})).status, 404);
+    assert.equal((await bookingApi(otherProvider, id, "/start", {})).status, 404);
+    assert.equal((await bookingApi(provider, pending.id, "/arrival", {})).status, 409);
+    assert.equal((await bookingApi(provider, id, "/arrival", { arrivedAt: confirmedAt })).status, 400);
+    assert.equal((await bookingApi(customer, id, "/identity", { decision: "CONFIRMED" })).status, 409);
+    assert.equal((await bookingApi(provider, id, "/start", {})).status, 409);
+
+    for (const actor of [customer, provider]) {
+      assert.equal((await request(actor, "PUT", "/sharing", grant, id)).status, 200);
+      assert.equal((await request(actor, "POST", "", sample(), id)).status, 200);
+    }
+    const changed = Promise.all([once(viewer, "journey:changed"), once(technician, "journey:changed")]);
+    const results = await Promise.all([
+      bookingApi(provider, id, "/arrival", {}),
+      bookingApi(provider, id, "/arrival", {}),
+      request(customer, "POST", "", sample(), id),
+    ]);
+    assert.deepEqual(await changed, [[{ bookingId: id }], [{ bookingId: id }]]);
+    assert.deepEqual(results.slice(0, 2).map(result => result.status), [200, 200]);
+    assert.deepEqual(results.slice(0, 2).map(result => result.data.replayed).sort(), [false, true]);
+    const arrival = results[0].data.booking;
+    assert.equal(arrival.arrivedAt, results[1].data.booking.arrivedAt);
+    assert(Date.parse(arrival.arrivedAt) >= +confirmedAt);
+    assert.equal(arrival.journeyStage, "ARRIVED");
+    assert.equal(arrival.status, "CONFIRMED");
+    assert.equal(arrival.request.status, "CONFIRMED");
+    assert.equal(arrival.startedAt, null);
+    assert.equal(await prisma.bookingLiveLocation.count({ where: { jobId: id } }), 0);
+    assert.deepEqual((await request(customer, "GET", "", undefined, id)).data, { eligible: false, participants: [] });
+    assert.equal((await request(customer, "POST", "", sample(), id)).status, 409);
+    assert.equal((await request(provider, "PUT", "/sharing", grant, id)).status, 409);
+    assert.equal((await request(customer, "GET", "/route", undefined, id)).status, 409);
+    assert.equal((await bookingApi(provider, id, "/start", {})).status, 409);
+
+    const detail = (await bookingApi(customer, id)).data.booking;
+    assert.equal(detail.arrivedAt, arrival.arrivedAt);
+    assert.deepEqual(detail.provider, {
+      id: provider.id, fullName: provider.fullName, profilePhotoUrl: null, administrativelyVerified: false,
+    });
+    await prisma.providerProfile.update({ where: { userId: provider.id }, data: { isVerified: true } });
+    await prisma.user.update({ where: { id: provider.id }, data: { profilePhotoUrl: "https://example.invalid/photo" } });
+    const approved = (await bookingApi(customer, id)).data.booking.provider;
+    assert.equal(approved.administrativelyVerified, true);
+    assert.equal(approved.profilePhotoUrl, "https://example.invalid/photo");
+
+    const decision = { decision: "CONFIRMED" };
+    assert.equal((await bookingApi(provider, id, "/identity", decision, "customer")).status, 403);
+    assert.equal((await bookingApi(stranger, id, "/identity", decision)).status, 404);
+    const identityChanged = once(technician, "journey:changed");
+    const confirmed = await bookingApi(customer, id, "/identity", decision);
+    assert.deepEqual(await identityChanged, [{ bookingId: id }]);
+    assert.equal(confirmed.status, 200);
+    assert.equal(confirmed.data.booking.identityDecision, "CONFIRMED");
+    assert.equal(confirmed.data.booking.startedAt, null);
+    assert.equal(confirmed.data.booking.request.status, "CONFIRMED");
+    const replay = await bookingApi(customer, id, "/identity", decision);
+    assert.equal(replay.data.replayed, true);
+    assert.equal(replay.data.booking.identityDecidedAt, confirmed.data.booking.identityDecidedAt);
+    const started = await bookingApi(provider, id, "/start", {});
+    assert.equal(started.status, 200);
+    assert.equal(started.data.booking.request.status, "IN_PROGRESS");
+    assert(Date.parse(started.data.booking.startedAt) >= Date.parse(confirmed.data.booking.identityDecidedAt));
+  });
+
+  await t.test("a route already waiting on OSRM is rejected if arrival commits first", async () => {
+    const { id } = await createJob("ON_THE_WAY");
+    const started = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    const osrm = createServer(async (_req, res) => {
+      started.resolve();
+      await finish.promise;
+      res.end(JSON.stringify({ code: "Ok", routes: [{
+        distance: 2500, duration: 480,
+        geometry: { type: "LineString", coordinates: [[73.05, 33.7], [73.08, 33.72]] },
+      }] }));
+    });
+    osrm.listen(0, "127.0.0.1");
+    await once(osrm, "listening");
+    const previousUrl = process.env.BOOKING_OSRM_URL;
+    process.env.BOOKING_OSRM_URL = `http://127.0.0.1:${osrm.address().port}`;
+    try {
+      assert.equal((await request(provider, "PUT", "/sharing", grant, id)).status, 200);
+      assert.equal((await request(provider, "POST", "", sample(), id)).status, 200);
+      const route = request(customer, "GET", "/route", undefined, id);
+      await started.promise;
+      assert.equal((await bookingApi(provider, id, "/arrival")).status, 200);
+      finish.resolve();
+      assert.equal((await route).status, 409);
+    } finally {
+      finish.resolve();
+      await new Promise(resolve => osrm.close(resolve));
+      if (previousUrl === undefined) delete process.env.BOOKING_OSRM_URL;
+      else process.env.BOOKING_OSRM_URL = previousUrl;
+    }
+  });
+
+  await t.test("mismatch is immutable, private and blocks repair start", async () => {
+    const { id } = await createJob("ON_THE_WAY");
+    assert.equal((await bookingApi(provider, id, "/arrival")).status, 200);
+    assert.equal((await bookingApi(customer, id, "/identity", { decision: "MISMATCH", reason: " " })).status, 400);
+    const mismatch = { decision: "MISMATCH", reason: "Different person", description: "Private observation" };
+    const results = await Promise.all([
+      bookingApi(customer, id, "/identity", mismatch),
+      bookingApi(customer, id, "/identity", mismatch),
+    ]);
+    assert.deepEqual(results.map(result => result.status), [200, 200]);
+    assert.deepEqual(results.map(result => result.data.replayed).sort(), [false, true]);
+    const report = await prisma.dispute.findUniqueOrThrow({
+      where: { jobId_kind: { jobId: id, kind: "PROVIDER_IDENTITY_MISMATCH" } },
+    });
+    assert.equal(report.raisedById, customer.id);
+    assert.equal(report.status, "OPEN");
+    assert.equal(report.reason, mismatch.reason);
+    assert.equal(report.description, mismatch.description);
+    assert.equal(report.createdAt.toISOString(), results[0].data.booking.identityDecidedAt);
+    assert.equal((await bookingApi(customer, id, "/identity", { ...mismatch, reason: "Changed" })).status, 409);
+    assert.equal((await bookingApi(customer, id, "/identity", { decision: "CONFIRMED" })).status, 409);
+    assert.equal((await bookingApi(provider, id, "/start", {})).status, 409);
+    const detail = (await bookingApi(provider, id)).data.booking;
+    assert.equal(detail.identityDecision, "MISMATCH");
+    assert.equal(detail.status, "CONFIRMED");
+    assert.equal(detail.request.status, "CONFIRMED");
+    assert(!JSON.stringify(detail).includes(mismatch.description));
+    assert(!JSON.stringify(detail).includes(mismatch.reason));
+
+    const contested = await createJob("ON_THE_WAY");
+    await bookingApi(provider, contested.id, "/arrival");
+    const concurrent = await Promise.all([
+      bookingApi(customer, contested.id, "/identity", mismatch),
+      bookingApi(customer, contested.id, "/identity", { decision: "CONFIRMED" }),
+    ]);
+    assert.deepEqual(concurrent.map(result => result.status).sort(), [200, 409]);
+    assert.equal(await prisma.dispute.count({ where: { jobId: contested.id } }), Number(concurrent[0].status === 200));
   });
 
   await t.test("stop revokes before publication, delayed writes cannot revive, and expired coordinates are removed", async () => {

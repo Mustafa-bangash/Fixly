@@ -31,7 +31,7 @@ async function bookingFor(db, actor, bookingId) {
     throw new AppError("Authentication required", 401);
   }
   const [booking] = await db.$queryRaw`
-    SELECT j."requestId", j.status, j."journeyStage", j."journeyStartedAt", j."startedAt", j."completedAt",
+    SELECT j."requestId", j.status, j."journeyStage", j."journeyStartedAt", j."arrivedAt", j."startedAt", j."completedAt",
       j."customerId", j."providerId", r.status AS "requestStatus", r.latitude, r.longitude, r."locationSource",
       c."tokenVersion" AS "customerVersion", p."tokenVersion" AS "providerVersion",
       (c.role = 'CUSTOMER' AND c."isVerified" AND NOT c."customerSuspended") AS "customerAllowed",
@@ -62,10 +62,16 @@ function expiry(actor, now) {
   return new Date(Math.min(now + leaseFor, actor.expiresAt ?? Infinity));
 }
 
-export async function getLocationSnapshot(actor, bookingId) {
+export async function authorizeBookingSubscription(actor, bookingId) {
+  await bookingFor(prisma, actor, bookingId);
+  return true;
+}
+
+export async function getLocationSnapshot(actor, bookingId, { rejectAfterArrival = false } = {}) {
   // A single snapshot keeps the ownership, lifecycle and location reads consistent.
   return prisma.$transaction(async tx => {
     const booking = await bookingFor(tx, actor, bookingId);
+    if (rejectAfterArrival && booking.arrivedAt) throw invalidStage();
     if (!booking.eligible) return { eligible: false, participants: [] };
     const rows = await readState(tx, bookingId);
     const now = Date.now();

@@ -23,7 +23,7 @@ const io = new Server(server, {
   },
 });
 registerChatSocket(io);
-app.locals.publishBookingLocation = registerLiveLocationSocket(io);
+Object.assign(app.locals, registerLiveLocationSocket(io));
 function cleanTracking() {
   pruneBookingRoutes();
   void cleanBookingLocations().catch(() => console.error("Booking location cleanup failed"));

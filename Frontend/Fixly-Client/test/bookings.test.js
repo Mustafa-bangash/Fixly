@@ -59,8 +59,16 @@ const trackingUrl = await componentUrl('LiveServiceTracking.jsx', {
   ...mocks,
   '../../hooks/useLiveBookingLocation.js': url(`export const useLiveBookingLocation = (...args) => globalThis.bookingUI.location(...args);`),
 });
+const journeyUpdates = url((await read('../src/hooks/useBookingJourneyUpdates.js'))
+  .replace("'react'", JSON.stringify(mocks.react))
+  .replace("'socket.io-client'", JSON.stringify(url('export const io = (...args) => globalThis.bookingUI.socket(...args);')))
+  .replace("'../api/axiosInstance.js'", JSON.stringify(axiosUrl)));
 const { default: Page } = await import(await componentUrl('BookingsPage.jsx', {
   ...mocks, './LiveServiceTracking.jsx': trackingUrl,
+  './JourneyDecisionActions.jsx': await componentUrl('JourneyDecisionActions.jsx', mocks),
+  './ProviderIdentity.jsx': await componentUrl('ProviderIdentity.jsx', mocks),
+  '../../utils/locationConsentRecovery.js': import.meta.resolve('../src/utils/locationConsentRecovery.js'),
+  '../../hooks/useBookingJourneyUpdates.js': journeyUpdates,
 }));
 
 const bookingId = '40f02ecb-17bf-454d-8d4e-4c2561bf9a45';
@@ -97,13 +105,6 @@ function find(node, predicate) {
   return predicate(node) ? node : find(node.props.children, predicate);
 }
 
-function expand(node) {
-  if (Array.isArray(node)) return node.map(expand);
-  if (!node?.props) return node;
-  if (typeof node.type === 'function') return expand(node.type(node.props));
-  return { ...node, props: { ...node.props, children: expand(node.props.children) } };
-}
-
 function harness(role, path, answer) {
   const listPath = role === 'customer' ? ROUTES.customerBookings : ROUTES.providerBookings;
   const router = createMemoryRouter([
@@ -111,18 +112,46 @@ function harness(role, path, answer) {
     { path: `${listPath}/:bookingId` },
     { path: `${listPath}/:bookingId/tracking`, id: 'tracking' },
   ], { initialEntries: [path] });
-  let slots = [], effects, cursor, tree, key;
+  const scopes = new Map();
+  let slots, effects, cursor, tree, key, mounted;
+  function expand(node, path = 'root') {
+    if (Array.isArray(node)) return node.map((child, index) => expand(child, `${path}.${index}`));
+    if (!node?.props) return node;
+    if (typeof node.type === 'function') {
+      const id = `${path}:${node.type.name}:${node.key ?? ''}`;
+      mounted.add(id);
+      if (!scopes.has(id)) scopes.set(id, []);
+      slots = scopes.get(id);
+      cursor = 0;
+      return expand(node.type(node.props), id);
+    }
+    return { ...node, props: { ...node.props, children: expand(node.props.children, `${path}.${node.key ?? ''}`) } };
+  }
   const calls = [], actions = [];
+  const browser = Object.assign(new EventTarget(), { location: { origin: 'http://localhost:5173' } });
+  const document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  const socketEvents = new Map();
+  const subscriptions = [];
+  const socket = {
+    on(event, listener) { socketEvents.set(event, listener); return this; },
+    connect() { return this; },
+    timeout() { return this; },
+    emit(event, id, callback) { subscriptions.push({ event, id, callback }); },
+    removeAllListeners() { socketEvents.clear(); },
+    disconnect() {},
+  };
+
   const dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
   api.defaults.adapter = async config => {
     calls.push(config);
     return { data: await answer(config), status: 200, headers: {}, config };
   };
   function reset() {
-    slots.forEach(slot => slot?.cleanup?.());
-    slots = [];
+    for (const scope of scopes.values()) scope.forEach(slot => slot?.cleanup?.());
+    scopes.clear();
   }
   const ui = {
+    socket: () => socket,
     location: () => ({ live: [], eligible: true, connection: 'connected' }),
     store: { user: { id: 'account', role: role.toUpperCase() } },
     dispatch: action => actions.push(action),
@@ -130,8 +159,12 @@ function harness(role, path, answer) {
     useRef(initial) { return slots[cursor++] ||= { current: initial }; },
     useState(initial) {
       const scope = slots, i = cursor++;
-      if (!(i in scope)) scope[i] = initial;
-      return [scope[i], next => { scope[i] = typeof next === 'function' ? next(scope[i]) : next; }];
+      if (!(i in scope)) scope[i] = { value: initial, set(next) {
+        this.value = typeof next === 'function' ? next(this.value) : next;
+      } };
+      const slot = scope[i];
+      slot.setter ??= slot.set.bind(slot);
+      return [slot.value, slot.setter];
     },
     useEffect(callback, deps) {
       const i = cursor++, previous = slots[i];
@@ -145,20 +178,27 @@ function harness(role, path, answer) {
   };
   function render() {
     globalThis.bookingUI = ui;
+    globalThis.window = browser;
+    globalThis.document = document;
     ui.params = router.state.matches.at(-1).params;
     const wrapper = Page({ role, tracking: router.state.matches.at(-1).route.id === 'tracking' });
     if (wrapper?.key !== key) reset();
     key = wrapper?.key;
-    cursor = 0;
     effects = [];
+    mounted = new Set();
     tree = expand(wrapper);
+    for (const [id, scope] of scopes) {
+      if (mounted.has(id)) continue;
+      scope.forEach(slot => slot?.cleanup?.());
+      scopes.delete(id);
+    }
     const dialogRef = find(tree, node => node.type === 'dialog')?.props.ref;
     if (dialogRef) dialogRef.current = dialog;
     effects.forEach(effect => effect());
   }
   render();
   return {
-    calls, actions, render, ui, router, dialog,
+    calls, actions, render, ui, router, dialog, socketEvents, subscriptions,
     unmount() { reset(); router.dispose(); },
     async settle() { await flush(); render(); },
     get text() { return text(tree); },
@@ -505,7 +545,7 @@ test('customer refreshes and reopens persisted tracking with a manual destinatio
   h.render();
   assert.equal(h.element('button', 'Refreshing…').props.disabled, true);
   await h.settle();
-  assert.match(h.text, /On the WayCurrent step.*ArrivalUnavailable.*Identity VerificationUnavailable.*Provider On the Way/);
+  assert.match(h.text, /On the WayCurrent step.*ArrivalUpcoming.*Identity VerificationUpcoming.*Provider On the Way/);
   assert.equal(h.element('time', new Date(actualStart).toLocaleString()).props.dateTime, actualStart);
   assert.doesNotMatch(h.text, /Unable to refresh tracking/);
   assert(h.calls.every(call => call.method === 'get'));
@@ -577,8 +617,8 @@ test('all seven progress milestones stay visible and read-only for both roles', 
     t.after(h.unmount);
     await h.settle();
     assert.deepEqual(h.steps.map(step => text(step.props.children[2])), [
-      'Booking ConfirmedCurrent step', 'On the WayUpcoming', 'ArrivalUnavailable',
-      'Identity VerificationUnavailable', 'Repair in ProgressUnavailable',
+      'Booking ConfirmedCurrent step', 'On the WayUpcoming', 'ArrivalUpcoming',
+      'Identity VerificationUpcoming', 'Repair in ProgressUnavailable',
       'Service OutcomeUnavailable', 'Service CompletedUnavailable',
     ]);
     for (const step of h.steps) {
@@ -655,4 +695,174 @@ test('customer tracking labels stale and temporarily unavailable positions while
   h.ui.location = () => ({ eligible: true, connection: 'connected', live: [{ ...provider, position: null }] });
   h.render();
   assert.match(h.text, /Location temporarily unavailable/);
+});
+
+const arrivedAt = '2026-11-24T13:00:00.000Z';
+const decidedAt = '2026-11-24T13:01:00.000Z';
+function arrivalDetail(role, decision = null) {
+  const { booking } = journeyDetail(role, true);
+  return { booking: {
+    ...booking, journeyStage: decision === 'MISMATCH' ? 'IDENTITY_MISMATCH' : decision ? 'IDENTITY_CONFIRMED' : 'ARRIVED',
+    arrivedAt, identityDecision: decision, identityDecidedAt: decision ? decidedAt : null,
+    ...(role === 'customer' && { provider: { ...booking.provider, administrativelyVerified: false, profilePhotoUrl: null } }),
+  } };
+}
+
+function decisionResponse(role, decision) {
+  return { replayed: false, ...arrivalDetail(role, decision) };
+}
+
+function submitDecision(h, reason = '', description = '') {
+  return h.element('form').props.onSubmit({
+    preventDefault() {},
+    currentTarget: { elements: { reason: { value: reason }, description: { value: description } } },
+  });
+}
+
+test('provider confirms manual arrival, removes the live map and waits for identity', async t => {
+  let arrived = false;
+  const h = harness('provider', `/provider/bookings/${bookingId}/tracking`, config => {
+    if (config.method === 'get') return arrived ? arrivalDetail('provider') : journeyDetail('provider', true);
+    assert.equal(config.url, `/provider/bookings/${bookingId}/arrival`);
+    assert.deepEqual(JSON.parse(config.data), {});
+    arrived = true;
+    return decisionResponse('provider');
+  });
+  t.after(h.unmount);
+  await h.settle();
+  assert.match(h.text, /Service map/);
+  const arrivalButton = h.element('button', "I've Arrived");
+  arrivalButton.props.onClick();
+  assert.equal(h.dialog.open, true);
+  h.element('button', 'Go Back').props.onClick();
+  assert.equal(h.dialog.open, false);
+  assert(h.calls.every(call => call.method === 'get'));
+  arrivalButton.props.onClick();
+  await submitDecision(h);
+  await h.settle();
+  assert.match(h.text, /ArrivalCompleted.*Identity VerificationCurrent step.*Provider Arrived/);
+  assert.match(h.text, /Wait for the customer to verify your identity/);
+  assert.doesNotMatch(h.text, /Service map/);
+  assert.equal(h.element('button', 'Confirm Provider Identity'), undefined);
+  assert.equal(h.element('button', 'Start Job'), undefined);
+});
+
+for (const role of ['customer', 'provider']) {
+  test(`${role} reconciles socket changes and recovers committed stages on reconnect and reload`, async t => {
+    let current = journeyDetail(role, true);
+    const path = `/${role === 'provider' ? 'provider/' : ''}bookings/${bookingId}/tracking`;
+    const h = harness(role, path, () => current);
+    t.after(h.unmount);
+    await h.settle();
+    h.socketEvents.get('connect')();
+    assert.equal(h.subscriptions[0].event, 'journey:subscribe');
+    assert.equal(h.subscriptions[0].id, bookingId);
+    h.subscriptions[0].callback(null, { ok: true });
+    h.render();
+    await h.settle();
+    const reads = h.calls.length;
+
+    current = arrivalDetail(role);
+    h.socketEvents.get('journey:changed')({ bookingId: requestId });
+    await h.settle();
+    assert.equal(h.calls.length, reads);
+    h.socketEvents.get('journey:changed')({ bookingId });
+    h.render();
+    await h.settle();
+    assert.match(h.text, /Provider Arrived/);
+    assert.doesNotMatch(h.text, /Service map/);
+    assert.equal(Boolean(h.element('button', 'Confirm Provider Identity')), role === 'customer');
+
+    current = arrivalDetail(role, 'CONFIRMED');
+    h.socketEvents.get('connect')();
+    h.subscriptions.at(-1).callback(null, { ok: true });
+    h.render();
+    await h.settle();
+    assert.match(h.text, /Provider Identity Confirmed/);
+    assert.equal(Boolean(h.element('button', 'Start Job')), role === 'provider');
+    assert.doesNotMatch(h.text, /Repair in ProgressCurrent step/);
+    h.unmount();
+    const reopened = harness(role, path, () => current);
+    t.after(reopened.unmount);
+    await reopened.settle();
+    assert.match(reopened.text, /Provider Identity Confirmed/);
+  });
+}
+
+test('customer confirms identity after seeing the approved provider photo', async t => {
+  let decision = null;
+  const h = harness('customer', `/bookings/${bookingId}/tracking`, config => {
+    const result = arrivalDetail('customer', decision);
+    result.booking.provider.administrativelyVerified = true;
+    result.booking.provider.profilePhotoUrl = 'https://example.invalid/profile.jpg';
+    if (config.method === 'get') return result;
+    assert.deepEqual(JSON.parse(config.data), { decision: 'CONFIRMED' });
+    decision = 'CONFIRMED';
+    return decisionResponse('customer', decision);
+  });
+  t.after(h.unmount);
+  await h.settle();
+  assert.match(h.text, /Administratively verified by Fixly/);
+  assert.equal(h.element('img').props.alt, 'Profile photo of Fixture counterpart');
+  h.element('img').props.onError();
+  h.render();
+  assert.match(h.text, /Profile photo unavailable/);
+  h.element('button', 'Confirm Provider Identity').props.onClick();
+  assert.equal(h.dialog.open, true);
+  await submitDecision(h);
+  await h.settle();
+  assert.match(h.text, /You confirmed the provider’s identity/);
+  assert.equal(h.element('button', 'Confirm Provider Identity'), undefined);
+  assert.equal(h.element('button', 'Start Job'), undefined);
+});
+
+test('customer mismatch handles a failed write and reconciles a retry without exposing the report', async t => {
+  let attempts = 0;
+  let decision = null;
+  const h = harness('customer', `/bookings/${bookingId}/tracking`, config => {
+    if (config.method === 'get') return arrivalDetail('customer', decision);
+    assert.equal(config.url, `/customer/bookings/${bookingId}/identity`);
+    assert.deepEqual(JSON.parse(config.data), { decision: 'MISMATCH', reason: 'Another person', description: 'Private note' });
+    if (++attempts === 1) throw httpError(500);
+    decision = 'MISMATCH';
+    return decisionResponse('customer', decision);
+  });
+  t.after(h.unmount);
+  await h.settle();
+  assert.match(h.text, /Administrative verification pending.*Profile photo unavailable/);
+  h.element('button', 'Report Identity Mismatch').props.onClick();
+  h.render();
+  assert.equal(h.dialog.open, true);
+  assert.equal(h.element('input').props.required, true);
+  assert.equal(h.element('textarea').props.maxLength, 1000);
+  await submitDecision(h, 'Another person', 'Private note');
+  await h.settle();
+  assert.match(h.text, /Unable to verify that your update was saved/);
+  assert.doesNotMatch(h.text, /private server detail/);
+  h.element('button', 'Report Identity Mismatch').props.onClick();
+  h.render();
+  await submitDecision(h, 'Another person', 'Private note');
+  await h.settle();
+  assert.match(h.text, /Identity Mismatch Reported.*Repair start is blocked/);
+  assert.doesNotMatch(h.text, /Private note|Another person/);
+  assert.equal(h.element('button', 'Report Identity Mismatch'), undefined);
+});
+
+test('provider arrival error retains travelling controls until REST reports arrival', async t => {
+  let arrived = false;
+  const h = harness('provider', `/provider/bookings/${bookingId}/tracking`, config =>
+    config.method === 'get' ? arrived ? arrivalDetail('provider') : journeyDetail('provider', true) : Promise.reject(httpError(409)));
+  t.after(h.unmount);
+  await h.settle();
+  h.element('button', "I've Arrived").props.onClick();
+  await submitDecision(h);
+  await h.settle();
+  assert.match(h.text, /This update conflicts with the current booking/);
+  assert.match(h.text, /Service map/);
+  arrived = true;
+  h.socketEvents.get('journey:changed')({ bookingId });
+  h.render();
+  await h.settle();
+  assert.match(h.text, /Provider Arrived/);
+  assert.equal(h.element('button', "I've Arrived"), undefined);
 });

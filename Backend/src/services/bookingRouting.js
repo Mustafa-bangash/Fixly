@@ -72,8 +72,12 @@ export function pruneBookingRoutes(now = Date.now()) {
   for (const [key, entry] of cache) if (now - entry.at >= 35_000) cache.delete(key);
 }
 
+export function clearBookingRoute(bookingId) {
+  cache.delete(bookingId);
+}
+
 export async function getBookingRoadRoute(actor, bookingId) {
-  const snapshot = await getLocationSnapshot(actor, bookingId);
+  const snapshot = await getLocationSnapshot(actor, bookingId, { rejectAfterArrival: true });
   const endpoint = process.env.BOOKING_OSRM_URL?.trim();
   const provider = snapshot.participants.find(person => person.role === "PROVIDER");
   const origin = provider?.position;
@@ -100,8 +104,8 @@ export async function getBookingRoadRoute(actor, bookingId) {
     });
   }
   const route = await entry.result;
+  const latest = await getLocationSnapshot(actor, bookingId, { rejectAfterArrival: true });
   if (!route || cache.get(bookingId) !== entry) return { route: null };
-  const latest = await getLocationSnapshot(actor, bookingId);
   const currentProvider = latest.participants.find(person => person.role === "PROVIDER");
   const current = currentProvider?.position;
   if (!current || currentProvider.sharingStartedAt !== entry.sharingStartedAt || current.freshUntil <= Date.now() || current.accuracy > 100 ||
