@@ -190,12 +190,12 @@ export function offerPresentation(offer) {
     id: offer.id, providerId: provider.id, status: offer.status,
     name: provider.fullName?.trim() || 'Provider name unavailable',
     profilePhotoUrl: /^https:\/\//i.test(provider.profilePhotoUrl || '') ? provider.profilePhotoUrl : null,
-    isVerified: provider.isVerified, rating: provider.rating.average ?? 'Not rated', reviewsCount: provider.rating.count,
+    isVerified: provider.isVerified, rating: provider.rating.average ?? 'No Reviews Yet', reviewsCount: provider.rating.count,
     jobsCompleted: provider.completedJobsCount, price: offer.price,
     displayPrice: formatDecimalPrice(offer.price),
     timeSlot: offer.etaMinutes === null ? 'Not provided' : `Quoted ETA: ${offer.etaMinutes} minutes`, message: offer.note,
     trade: provider.verifiedSkills.join(', ') || 'No approved skills available',
-    skills: provider.verifiedSkills, reliability: 'Not available', workHistory: ['Not available'], reviews: [],
+    skills: provider.verifiedSkills, reliability: 'Not available', workHistory: ['Not available'],
     hasSiteVisit: false,
   };
 }

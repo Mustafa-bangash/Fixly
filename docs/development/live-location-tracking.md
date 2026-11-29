@@ -31,7 +31,7 @@ Base path is `/api/customer/bookings/:bookingId/location` or `/api/provider/book
 | `GET /` (base path, no suffix) | Read eligibility, server time, authorized participants, their sharing states, latest usable positions and the confirmed destination when coordinates exist. |
 | `PUT /sharing` | Start with `{ "enabled": true, "lease": "<new UUID>", "revision": null }`. Use the latest own `sharingRevision` instead of `null` after the first consent change. A successful start returns the current `revision`. Stop with `{ "enabled": false, "lease": "<current UUID>" }`. Use `lease: null` for an explicit stop across this account's devices. |
 | `POST /` (base path, no suffix) | Upload a fix for the active lease. The server returns `accepted` and `changed`. An exact replay or older fix is ignored. Invalid input is 400, changed or expired consent is 409, and excess requests receive 429. |
-| `GET /route` | Returns `{ "route": null }` when a road route is unavailable. Otherwise, `route` contains a GeoJSON LineString, `distanceMetres`, `durationSeconds`, `calculatedAt` and `originCapturedAt`. |
+| `GET /route` | Returns 409 after arrival or `{ "route": null }` when a road route is unavailable during travel. Otherwise, `route` contains a GeoJSON LineString, `distanceMetres`, `durationSeconds`, `calculatedAt` and `originCapturedAt`. |
 
 A sample body uses time in Unix milliseconds. Accuracy is in metres, optional heading in degrees clockwise from north, and optional speed in metres per second.
 
@@ -174,7 +174,7 @@ To return to ordinary development, stop these processes and start both with thei
 6. Verify fit, follow, fullscreen, zoom, panning and reduced motion at mobile and desktop widths. Confirm that manual panning disengages follow.
 7. On Android, verify the screen stays on while the provider shares in the foreground, then check that **Stop Sharing** releases the lock. On a second session, manually lock the provider phone. Confirm the customer sees **Last known** and then the marker disappears if no new readings arrive. Return before the lease expires and verify the watcher, wake lock and socket recover under the same grant. Repeat after expiry and verify sharing stays paused until explicitly started again.
 
-Socket push and the route cache are process-local. Deployments with multiple backend replicas rely on REST reconciliation unless they configure a shared Socket.IO adapter. Arrival, service completion and the later booking milestones remain deferred.
+Socket push and the route cache are process-local. Deployments with multiple backend replicas rely on REST reconciliation unless they configure a shared Socket.IO adapter. Manual arrival deletes both participants’ leases and stored positions and ends GPS acquisition on both clients. See [arrival and identity verification](provider-arrival-verification.md).
 
 ## Automated verification
 

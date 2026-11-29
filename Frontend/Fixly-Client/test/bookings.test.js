@@ -27,6 +27,8 @@ const progressUrl = url(progress.code.replace(/from (["'])react\/jsx-runtime\1/g
 
 const mocks = {
   '../../components/ProgressSteps.jsx': progressUrl,
+  '../../utils/reviews.js': import.meta.resolve('../src/utils/reviews.js'),
+  '../../components/reviews/ProviderReviewList.jsx': url('export default () => null;'),
   react: url(`export const useMemo = callback => callback();
     export const useState = (...args) => globalThis.bookingUI.useState(...args);
     export const useRef = (...args) => globalThis.bookingUI.useRef(...args);
@@ -55,12 +57,32 @@ async function componentUrl(name, replacements) {
   return url(code.replace(/from (["'])react\/jsx-runtime\1/g,
     `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`));
 }
+const reviewApi = url((await read('../src/api/reviewApi.js')).replace("'./axiosInstance.js'", JSON.stringify(axiosUrl)));
+const camera = await componentUrl('../../components/photos/CameraPhotoCapture.jsx', mocks);
+const reviewActions = await componentUrl('../../components/reviews/BookingReviewActions.jsx', {
+  ...mocks,
+  '../../api/reviewApi.js': reviewApi,
+  '../photos/CameraPhotoCapture.jsx': camera,
+  './ReviewCard.jsx': await componentUrl('../../components/reviews/ReviewCard.jsx', mocks),
+});
 const trackingUrl = await componentUrl('LiveServiceTracking.jsx', {
   ...mocks,
   '../../hooks/useLiveBookingLocation.js': url(`export const useLiveBookingLocation = (...args) => globalThis.bookingUI.location(...args);`),
 });
+const journeyUpdates = url((await read('../src/hooks/useBookingJourneyUpdates.js'))
+  .replace("'react'", JSON.stringify(mocks.react))
+  .replace("'socket.io-client'", JSON.stringify(url('export const io = (...args) => globalThis.bookingUI.socket(...args);')))
+  .replace("'../api/axiosInstance.js'", JSON.stringify(axiosUrl)));
 const { default: Page } = await import(await componentUrl('BookingsPage.jsx', {
   ...mocks, './LiveServiceTracking.jsx': trackingUrl,
+  '../../components/reviews/BookingReviewActions.jsx': reviewActions,
+  './JourneyDecisionActions.jsx': await componentUrl('JourneyDecisionActions.jsx', mocks),
+  './BeforeRepairEvidence.jsx': await componentUrl('BeforeRepairEvidence.jsx', {
+    ...mocks, '../../components/photos/CameraPhotoCapture.jsx': camera,
+  }),
+  './ProviderIdentity.jsx': await componentUrl('ProviderIdentity.jsx', mocks),
+  '../../utils/locationConsentRecovery.js': import.meta.resolve('../src/utils/locationConsentRecovery.js'),
+  '../../hooks/useBookingJourneyUpdates.js': journeyUpdates,
 }));
 
 const bookingId = '40f02ecb-17bf-454d-8d4e-4c2561bf9a45';
@@ -97,13 +119,6 @@ function find(node, predicate) {
   return predicate(node) ? node : find(node.props.children, predicate);
 }
 
-function expand(node) {
-  if (Array.isArray(node)) return node.map(expand);
-  if (!node?.props) return node;
-  if (typeof node.type === 'function') return expand(node.type(node.props));
-  return { ...node, props: { ...node.props, children: expand(node.props.children) } };
-}
-
 function harness(role, path, answer) {
   const listPath = role === 'customer' ? ROUTES.customerBookings : ROUTES.providerBookings;
   const router = createMemoryRouter([
@@ -111,18 +126,46 @@ function harness(role, path, answer) {
     { path: `${listPath}/:bookingId` },
     { path: `${listPath}/:bookingId/tracking`, id: 'tracking' },
   ], { initialEntries: [path] });
-  let slots = [], effects, cursor, tree, key;
+  const scopes = new Map();
+  let slots, effects, cursor, tree, key, mounted;
+  function expand(node, path = 'root') {
+    if (Array.isArray(node)) return node.map((child, index) => expand(child, `${path}.${index}`));
+    if (!node?.props) return node;
+    if (typeof node.type === 'function') {
+      const id = `${path}:${node.type.name}:${node.key ?? ''}`;
+      mounted.add(id);
+      if (!scopes.has(id)) scopes.set(id, []);
+      slots = scopes.get(id);
+      cursor = 0;
+      return expand(node.type(node.props), id);
+    }
+    return { ...node, props: { ...node.props, children: expand(node.props.children, `${path}.${node.key ?? ''}`) } };
+  }
   const calls = [], actions = [];
+  const browser = Object.assign(new EventTarget(), { location: { origin: 'http://localhost:5173' } });
+  const document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  const socketEvents = new Map();
+  const subscriptions = [];
+  const socket = {
+    on(event, listener) { socketEvents.set(event, listener); return this; },
+    connect() { return this; },
+    timeout() { return this; },
+    emit(event, id, callback) { subscriptions.push({ event, id, callback }); },
+    removeAllListeners() { socketEvents.clear(); },
+    disconnect() {},
+  };
+
   const dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
   api.defaults.adapter = async config => {
     calls.push(config);
     return { data: await answer(config), status: 200, headers: {}, config };
   };
   function reset() {
-    slots.forEach(slot => slot?.cleanup?.());
-    slots = [];
+    for (const scope of scopes.values()) scope.forEach(slot => slot?.cleanup?.());
+    scopes.clear();
   }
   const ui = {
+    socket: () => socket,
     location: () => ({ live: [], eligible: true, connection: 'connected' }),
     store: { user: { id: 'account', role: role.toUpperCase() } },
     dispatch: action => actions.push(action),
@@ -130,8 +173,12 @@ function harness(role, path, answer) {
     useRef(initial) { return slots[cursor++] ||= { current: initial }; },
     useState(initial) {
       const scope = slots, i = cursor++;
-      if (!(i in scope)) scope[i] = initial;
-      return [scope[i], next => { scope[i] = typeof next === 'function' ? next(scope[i]) : next; }];
+      if (!(i in scope)) scope[i] = { value: initial, set(next) {
+        this.value = typeof next === 'function' ? next(this.value) : next;
+      } };
+      const slot = scope[i];
+      slot.setter ??= slot.set.bind(slot);
+      return [slot.value, slot.setter];
     },
     useEffect(callback, deps) {
       const i = cursor++, previous = slots[i];
@@ -145,24 +192,34 @@ function harness(role, path, answer) {
   };
   function render() {
     globalThis.bookingUI = ui;
+    globalThis.window = browser;
+    globalThis.document = document;
     ui.params = router.state.matches.at(-1).params;
     const wrapper = Page({ role, tracking: router.state.matches.at(-1).route.id === 'tracking' });
     if (wrapper?.key !== key) reset();
     key = wrapper?.key;
-    cursor = 0;
     effects = [];
+    mounted = new Set();
     tree = expand(wrapper);
+    for (const [id, scope] of scopes) {
+      if (mounted.has(id)) continue;
+      scope.forEach(slot => slot?.cleanup?.());
+      scopes.delete(id);
+    }
     const dialogRef = find(tree, node => node.type === 'dialog')?.props.ref;
     if (dialogRef) dialogRef.current = dialog;
+    const cameraRef = find(tree, node => node.type === 'video' && node.props['aria-label'] === 'Camera preview')?.props.ref;
+    if (cameraRef) cameraRef.current = browser.cameraFrame;
     effects.forEach(effect => effect());
   }
   render();
   return {
-    calls, actions, render, ui, router, dialog,
+    calls, actions, render, ui, router, dialog, socketEvents, subscriptions, browser, document,
     unmount() { reset(); router.dispose(); },
     async settle() { await flush(); render(); },
     get text() { return text(tree); },
     get steps() { return find(tree, node => node.props['aria-label'] === 'Service journey progress')?.props.children.props.children; },
+    control: (type, label) => find(tree, node => node.type === type && node.props['aria-label'] === label),
     element: (type, label) => find(tree, node => node.type === type && (!label || text(node) === label)),
   };
 }
@@ -505,7 +562,7 @@ test('customer refreshes and reopens persisted tracking with a manual destinatio
   h.render();
   assert.equal(h.element('button', 'Refreshing…').props.disabled, true);
   await h.settle();
-  assert.match(h.text, /On the WayCurrent step.*ArrivalUnavailable.*Identity VerificationUnavailable.*Provider On the Way/);
+  assert.match(h.text, /On the WayCurrent step.*ArrivalUpcoming.*Identity VerificationUpcoming.*Provider On the Way/);
   assert.equal(h.element('time', new Date(actualStart).toLocaleString()).props.dateTime, actualStart);
   assert.doesNotMatch(h.text, /Unable to refresh tracking/);
   assert(h.calls.every(call => call.method === 'get'));
@@ -577,8 +634,8 @@ test('all seven progress milestones stay visible and read-only for both roles', 
     t.after(h.unmount);
     await h.settle();
     assert.deepEqual(h.steps.map(step => text(step.props.children[2])), [
-      'Booking ConfirmedCurrent step', 'On the WayUpcoming', 'ArrivalUnavailable',
-      'Identity VerificationUnavailable', 'Repair in ProgressUnavailable',
+      'Booking ConfirmedCurrent step', 'On the WayUpcoming', 'ArrivalUpcoming',
+      'Identity VerificationUpcoming', 'Repair in ProgressUnavailable',
       'Service OutcomeUnavailable', 'Service CompletedUnavailable',
     ]);
     for (const step of h.steps) {
@@ -655,4 +712,706 @@ test('customer tracking labels stale and temporarily unavailable positions while
   h.ui.location = () => ({ eligible: true, connection: 'connected', live: [{ ...provider, position: null }] });
   h.render();
   assert.match(h.text, /Location temporarily unavailable/);
+});
+
+const arrivedAt = '2026-11-24T13:00:00.000Z';
+const decidedAt = '2026-11-24T13:01:00.000Z';
+function arrivalDetail(role, decision = null) {
+  const { booking } = journeyDetail(role, true);
+  return { booking: {
+    ...booking, journeyStage: decision === 'MISMATCH' ? 'IDENTITY_MISMATCH' : decision ? 'IDENTITY_CONFIRMED' : 'ARRIVED',
+    arrivedAt, identityDecision: decision, identityDecidedAt: decision ? decidedAt : null,
+    ...(role === 'customer' && { provider: { ...booking.provider, administrativelyVerified: false, profilePhotoUrl: null } }),
+  } };
+}
+
+function decisionResponse(role, decision) {
+  return { replayed: false, ...arrivalDetail(role, decision) };
+}
+
+function submitDecision(h, reason = '', description = '') {
+  return h.element('form').props.onSubmit({
+    preventDefault() {},
+    currentTarget: { elements: { reason: { value: reason }, description: { value: description } } },
+  });
+}
+
+test('provider confirms manual arrival, removes the live map and waits for identity', async t => {
+  let arrived = false;
+  const h = harness('provider', `/provider/bookings/${bookingId}/tracking`, config => {
+    if (config.method === 'get') return arrived ? arrivalDetail('provider') : journeyDetail('provider', true);
+    assert.equal(config.url, `/provider/bookings/${bookingId}/arrival`);
+    assert.deepEqual(JSON.parse(config.data), {});
+    arrived = true;
+    return decisionResponse('provider');
+  });
+  t.after(h.unmount);
+  await h.settle();
+  assert.match(h.text, /Service map/);
+  const arrivalButton = h.element('button', "I've Arrived");
+  arrivalButton.props.onClick();
+  assert.equal(h.dialog.open, true);
+  h.element('button', 'Go Back').props.onClick();
+  assert.equal(h.dialog.open, false);
+  assert(h.calls.every(call => call.method === 'get'));
+  arrivalButton.props.onClick();
+  await submitDecision(h);
+  await h.settle();
+  assert.match(h.text, /ArrivalCompleted.*Identity VerificationCurrent step.*Provider Arrived/);
+  assert.match(h.text, /Wait for the customer to verify your identity/);
+  assert.doesNotMatch(h.text, /Service map/);
+  assert.equal(h.element('button', 'Confirm Provider Identity'), undefined);
+  assert.equal(h.element('button', 'Start Job'), undefined);
+});
+
+for (const role of ['customer', 'provider']) {
+  test(`${role} reconciles socket changes and recovers committed stages on reconnect and reload`, async t => {
+    let current = journeyDetail(role, true);
+    const path = `/${role === 'provider' ? 'provider/' : ''}bookings/${bookingId}/tracking`;
+    const h = harness(role, path, () => current);
+    t.after(h.unmount);
+    await h.settle();
+    h.socketEvents.get('connect')();
+    assert.equal(h.subscriptions[0].event, 'journey:subscribe');
+    assert.equal(h.subscriptions[0].id, bookingId);
+    h.subscriptions[0].callback(null, { ok: true });
+    h.render();
+    await h.settle();
+    const reads = h.calls.length;
+
+    current = arrivalDetail(role);
+    h.socketEvents.get('journey:changed')({ bookingId: requestId });
+    await h.settle();
+    assert.equal(h.calls.length, reads);
+    h.socketEvents.get('journey:changed')({ bookingId });
+    h.render();
+    await h.settle();
+    assert.match(h.text, /Provider Arrived/);
+    assert.doesNotMatch(h.text, /Service map/);
+    assert.equal(Boolean(h.element('button', 'Confirm Provider Identity')), role === 'customer');
+
+    current = arrivalDetail(role, 'CONFIRMED');
+    h.socketEvents.get('connect')();
+    h.subscriptions.at(-1).callback(null, { ok: true });
+    h.render();
+    await h.settle();
+    assert.match(h.text, /Provider Identity Confirmed/);
+    assert.equal(Boolean(h.element('button', 'Start Job')), role === 'provider');
+    assert.doesNotMatch(h.text, /Repair in ProgressCurrent step/);
+    h.unmount();
+    const reopened = harness(role, path, () => current);
+    t.after(reopened.unmount);
+    await reopened.settle();
+    assert.match(reopened.text, /Provider Identity Confirmed/);
+  });
+}
+
+test('customer confirms identity after seeing the approved provider photo', async t => {
+  let decision = null;
+  const h = harness('customer', `/bookings/${bookingId}/tracking`, config => {
+    const result = arrivalDetail('customer', decision);
+    result.booking.provider.administrativelyVerified = true;
+    result.booking.provider.profilePhotoUrl = 'https://example.invalid/profile.jpg';
+    if (config.method === 'get') return result;
+    assert.deepEqual(JSON.parse(config.data), { decision: 'CONFIRMED' });
+    decision = 'CONFIRMED';
+    return decisionResponse('customer', decision);
+  });
+  t.after(h.unmount);
+  await h.settle();
+  assert.match(h.text, /Administratively verified by Fixly/);
+  assert.equal(h.element('img').props.alt, 'Profile photo of Fixture counterpart');
+  h.element('img').props.onError();
+  h.render();
+  assert.match(h.text, /Profile photo unavailable/);
+  h.element('button', 'Confirm Provider Identity').props.onClick();
+  assert.equal(h.dialog.open, true);
+  await submitDecision(h);
+  await h.settle();
+  assert.match(h.text, /You confirmed the provider’s identity/);
+  assert.equal(h.element('button', 'Confirm Provider Identity'), undefined);
+  assert.equal(h.element('button', 'Start Job'), undefined);
+});
+
+test('customer mismatch handles a failed write and reconciles a retry without exposing the report', async t => {
+  let attempts = 0;
+  let decision = null;
+  const h = harness('customer', `/bookings/${bookingId}/tracking`, config => {
+    if (config.method === 'get') return arrivalDetail('customer', decision);
+    assert.equal(config.url, `/customer/bookings/${bookingId}/identity`);
+    assert.deepEqual(JSON.parse(config.data), { decision: 'MISMATCH', reason: 'Another person', description: 'Private note' });
+    if (++attempts === 1) throw httpError(500);
+    decision = 'MISMATCH';
+    return decisionResponse('customer', decision);
+  });
+  t.after(h.unmount);
+  await h.settle();
+  assert.match(h.text, /Administrative verification pending.*Profile photo unavailable/);
+  h.element('button', 'Report Identity Mismatch').props.onClick();
+  h.render();
+  assert.equal(h.dialog.open, true);
+  assert.equal(h.element('input').props.required, true);
+  assert.equal(h.element('textarea').props.maxLength, 1000);
+  await submitDecision(h, 'Another person', 'Private note');
+  await h.settle();
+  assert.match(h.text, /Unable to verify that your update was saved/);
+  assert.doesNotMatch(h.text, /private server detail/);
+  h.element('button', 'Report Identity Mismatch').props.onClick();
+  h.render();
+  await submitDecision(h, 'Another person', 'Private note');
+  await h.settle();
+  assert.match(h.text, /Identity Mismatch Reported.*Repair start is blocked/);
+  assert.doesNotMatch(h.text, /Private note|Another person/);
+  assert.equal(h.element('button', 'Report Identity Mismatch'), undefined);
+});
+
+test('provider arrival error retains travelling controls until REST reports arrival', async t => {
+  let arrived = false;
+  const h = harness('provider', `/provider/bookings/${bookingId}/tracking`, config =>
+    config.method === 'get' ? arrived ? arrivalDetail('provider') : journeyDetail('provider', true) : Promise.reject(httpError(409)));
+  t.after(h.unmount);
+  await h.settle();
+  h.element('button', "I've Arrived").props.onClick();
+  await submitDecision(h);
+  await h.settle();
+  assert.match(h.text, /This update conflicts with the current booking/);
+  assert.match(h.text, /Service map/);
+  arrived = true;
+  h.socketEvents.get('journey:changed')({ bookingId });
+  h.render();
+  await h.settle();
+  assert.match(h.text, /Provider Arrived/);
+  assert.equal(h.element('button', "I've Arrived"), undefined);
+});
+
+const repairStartedAt = '2026-11-24T13:02:00.000Z';
+const evidence = {
+  description: 'Private note about a cracked joint.',
+  savedAt: repairStartedAt,
+  expiresAt: '2026-11-24T13:07:00.000Z',
+  photos: [{ position: 1, url: 'https://example.invalid/signed-photo' }],
+};
+const repairStartOutcome = {
+  replayed: false,
+  booking: { id: bookingId, status: 'IN_PROGRESS', startedAt: repairStartedAt,
+    request: { id: requestId, status: 'IN_PROGRESS' } },
+};
+
+function repairProgressDetail(role) {
+  const result = arrivalDetail(role, 'CONFIRMED');
+  const { booking } = repairStartOutcome;
+  return { booking: { ...result.booking, ...booking, request: { ...result.booking.request, ...booking.request } } };
+}
+
+function selectPhotos(h, label, files) {
+  const currentTarget = { files, value: 'file picker value' };
+  h.control('input', label).props.onChange({ currentTarget });
+  assert.equal(currentTarget.value, '');
+  h.render();
+}
+const jpegFile = () => new File(['jpeg fixture'], 'camera.jpg', { type: 'image/jpeg' });
+const pngFile = () => new File(['png fixture'], 'gallery.png', { type: 'image/png' });
+
+function setupCamera(h, request = null) {
+  let stopped = 0;
+  const stream = { getTracks: () => [{ stop: () => { stopped += 1; } }] };
+  h.browser.navigator = { mediaDevices: {
+    async getUserMedia(constraints) {
+      assert.equal(constraints.audio, false);
+      assert.equal(constraints.video.facingMode.ideal, 'environment');
+      return request ? request() : stream;
+    },
+  } };
+  h.browser.cameraFrame = { videoWidth: 4000, videoHeight: 3000 };
+  h.document.createElement = tag => {
+    assert.equal(tag, 'canvas');
+    return {
+      getContext: () => ({ drawImage: (frame, x, y, width, height) => {
+        assert.equal(frame, h.browser.cameraFrame);
+        assert.deepEqual([x, y, width, height], [0, 0, 1920, 1440]);
+      } }),
+      toBlob(callback, type) {
+        assert.equal(type, 'image/jpeg');
+        callback(new Blob(['jpeg fixture'], { type }));
+      },
+    };
+  };
+  return { stream, stopped: () => stopped };
+}
+
+async function capturePhoto(h) {
+  const camera = setupCamera(h);
+  h.render();
+  await h.element('button', 'Take a photo').props.onClick();
+  h.render();
+  assert.equal(h.browser.cameraFrame.srcObject, camera.stream);
+  const preview = h.control('video', 'Camera preview');
+  assert.equal(preview.props.playsInline, true);
+  preview.props.onLoadedData();
+  h.render();
+  h.element('button', 'Capture photo').props.onClick();
+  h.render();
+  assert.equal(camera.stopped(), 1);
+  assert.equal(h.control('video', 'Camera preview'), undefined);
+}
+
+const restoredPage = name => Object.assign(new Event(name), { persisted: true });
+
+async function cameraReturn(h) {
+  h.document.visibilityState = 'hidden';
+  h.document.dispatchEvent(new Event('visibilitychange'));
+  h.browser.dispatchEvent(restoredPage('pagehide'));
+  h.render();
+  h.document.visibilityState = 'visible';
+  h.browser.dispatchEvent(restoredPage('pageshow'));
+  h.browser.dispatchEvent(new Event('focus'));
+  h.document.dispatchEvent(new Event('visibilitychange'));
+  h.render();
+  await h.settle();
+}
+
+test('camera closes on pagehide, discards late permission results and preserves the draft', async t => {
+  const h = harness('provider', `/provider/bookings/${bookingId}/tracking`, () => arrivalDetail('provider', 'CONFIRMED'));
+  t.after(h.unmount);
+  await h.settle();
+  const permission = Promise.withResolvers();
+  const camera = setupCamera(h, () => permission.promise);
+  h.render();
+  selectPhotos(h, 'Choose from gallery', [pngFile()]);
+  h.element('textarea').props.onChange({ target: { value: 'Existing draft' } });
+  h.render();
+  const opening = h.element('button', 'Take a photo').props.onClick();
+  h.render();
+  assert(h.control('video', 'Camera preview'));
+  const reads = h.calls.length;
+  // Back/forward cache alone triggers a read, even if visibility does not change.
+  h.browser.dispatchEvent(restoredPage('pagehide'));
+  h.browser.dispatchEvent(restoredPage('pageshow'));
+  h.render();
+  await h.settle();
+  assert.equal(h.calls.length, reads + 1);
+  permission.resolve(camera.stream);
+  await opening;
+  h.render();
+  assert.equal(camera.stopped(), 1);
+  assert.equal(h.control('video', 'Camera preview'), undefined);
+  assert.match(h.text, /gallery.png/);
+  assert.equal(h.element('textarea').props.value, 'Existing draft');
+  assert.deepEqual(h.actions, []);
+});
+
+test('provider validates camera and gallery files, previews and removes photos before Start Job', async t => {
+  const h = harness('provider', `/provider/bookings/${bookingId}/tracking`, () => arrivalDetail('provider', 'CONFIRMED'));
+  t.after(h.unmount);
+  await h.settle();
+  assert.equal(h.control('input', 'Take a photo'), undefined);
+  assert.equal(h.control('input', 'Choose from gallery').props.multiple, true);
+  const submit = () => h.element('form').props.onSubmit({ preventDefault() {} });
+  await submit();
+  h.render();
+  assert.match(h.text, /Add at least one before-repair photo/);
+  selectPhotos(h, 'Choose from gallery', [new File(['text'], 'text.txt', { type: 'text/plain' })]);
+  assert.match(h.text, /Choose valid JPEG, PNG or WebP photos/);
+  selectPhotos(h, 'Choose from gallery', [new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'large.jpg', { type: 'image/jpeg' })]);
+  assert.match(h.text, /5 MB or smaller/);
+  selectPhotos(h, 'Choose from gallery', Array.from({ length: 6 }, jpegFile));
+  assert.match(h.text, /Choose up to five photos/);
+  await capturePhoto(h);
+  const preview = h.element('img').props.src;
+  assert.match(preview, /^blob:/);
+  selectPhotos(h, 'Choose from gallery', [pngFile()]);
+  assert.match(h.text, /camera.jpg.*gallery.png/);
+  await submit();
+  h.render();
+  assert.match(h.text, /Enter an initial problem description/);
+  h.control('button', 'Remove photo 1').props.onClick();
+  h.render();
+  assert.doesNotMatch(h.text, /camera.jpg/);
+  await assert.rejects(fetch(preview));
+  assert(h.calls.every(call => call.method === 'get'));
+});
+
+test('provider retries the same evidence with upload progress, then reads persisted evidence after reload', async t => {
+  let committed = false;
+  let attempts = 0;
+  const upload = Promise.withResolvers();
+  const keys = [];
+  const path = `/provider/bookings/${bookingId}/tracking`;
+  const answer = async config => {
+    if (config.url.endsWith('/before-repair-evidence')) return { evidence };
+    if (config.method === 'get') return committed ? repairProgressDetail('provider') : arrivalDetail('provider', 'CONFIRMED');
+    assert.equal(config.url, `/provider/bookings/${bookingId}/start`);
+    keys.push(config.headers.get('Idempotency-Key'));
+    assert.match(keys.at(-1), /^[0-9a-f-]{36}$/i);
+    assert.equal(config.data.get('description'), evidence.description);
+    assert.equal(config.data.get('photos').name, 'camera.jpg');
+    config.onUploadProgress({ loaded: 1, total: 4 });
+    if (++attempts === 1) {
+      await upload.promise;
+      throw Object.assign(new Error('fixture error'), { response: { status: 503, data: { message: 'Photo upload failed. Retry.' } } });
+    }
+    committed = true;
+    return repairStartOutcome;
+  };
+  const h = harness('provider', path, answer);
+  t.after(h.unmount);
+  await h.settle();
+  await capturePhoto(h);
+  const preview = h.element('img').props.src;
+  h.element('textarea').props.onChange({ target: { value: `  ${evidence.description}  ` } });
+  h.render();
+  const submit = h.element('form').props.onSubmit;
+  const first = submit({ preventDefault() {} });
+  await submit({ preventDefault() {} });
+  await h.settle();
+  assert.equal(h.element('progress').props.value, 25);
+  assert.equal(h.element('fieldset').props.disabled, true);
+  assert.equal(attempts, 1);
+  upload.resolve();
+  await first;
+  await h.settle();
+  assert.match(h.text, /Photo upload failed. Retry./);
+  assert.equal(h.element('img').props.src, preview);
+  await h.element('form').props.onSubmit({ preventDefault() {} });
+  await h.settle();
+  await h.settle();
+  assert.equal(keys[0], keys[1]);
+  assert.match(h.text, /Repair in ProgressCurrent step.*Saved before-repair evidence/);
+  assert(h.element('time', new Date(repairStartedAt).toLocaleString()));
+  assert.match(h.text, /Private note about a cracked joint/);
+  assert.equal(h.element('textarea'), undefined);
+  await assert.rejects(fetch(preview));
+
+  h.unmount();
+  const reopened = harness('provider', path, answer);
+  t.after(reopened.unmount);
+  await reopened.settle();
+  await reopened.settle();
+  assert.equal(reopened.element('img').props.src, evidence.photos[0].url);
+  reopened.element('img').props.onError();
+  reopened.render();
+  reopened.element('button', 'Reload evidence photos').props.onClick();
+  reopened.render();
+  await reopened.settle();
+  assert.equal(reopened.calls.filter(call => call.url.endsWith('/before-repair-evidence')).length, 2);
+});
+
+test('customer waits for commencement, then reconciles repair start without requesting private evidence', async t => {
+  let committed = false;
+  const h = harness('customer', `/bookings/${bookingId}/tracking`, config => {
+    assert.equal(config.url, `/customer/bookings/${bookingId}`);
+    return committed ? repairProgressDetail('customer') : arrivalDetail('customer', 'CONFIRMED');
+  });
+  t.after(h.unmount);
+  await h.settle();
+  assert.match(h.text, /The provider is preparing to begin repair/);
+  assert.equal(h.element('form'), undefined);
+  committed = true;
+  h.socketEvents.get('journey:changed')({ bookingId });
+  h.render();
+  await h.settle();
+  assert.match(h.text, /Repair in ProgressCurrent step.*Your provider has started the repair/);
+  assert(h.element('time', new Date(repairStartedAt).toLocaleString()));
+  assert.doesNotMatch(h.text, /before-repair evidence|Private note/);
+});
+
+test('legacy journey repairs display a missing evidence record without offering evidence submission', async t => {
+  const h = harness('provider', `/provider/bookings/${bookingId}/tracking`, config =>
+    config.url.endsWith('/before-repair-evidence') ? { evidence: null } : repairProgressDetail('provider'));
+  t.after(h.unmount);
+  await h.settle();
+  await h.settle();
+  assert.match(h.text, /No before-repair evidence was recorded for this repair/);
+  assert.equal(h.element('form'), undefined);
+});
+
+function outcomeDetail(role, { completed = false, concern = false } = {}) {
+  const base = repairProgressDetail(role).booking;
+  const status = completed ? 'COMPLETED' : 'IN_PROGRESS';
+  return { booking: {
+    ...base, status, journeyStage: 'SERVICE_OUTCOME', serviceOutcome: 'UNRESOLVED',
+    outcomeReportedAt: new Date(Date.parse(base.startedAt) + 1000).toISOString(),
+    completedAt: completed ? new Date(Date.parse(base.startedAt) + 2000).toISOString() : null,
+    completionConcernOpen: concern, request: { ...base.request, status },
+  } };
+}
+
+test('provider validates and retries after-repair evidence and sees both finalized stages on reopen', async t => {
+  let reported = false;
+  let completed = false;
+  const keys = [];
+  const privateAfter = { ...evidence, description: 'Private final repair description' };
+  const path = `/provider/bookings/${bookingId}/tracking`;
+  const answer = config => {
+    if (config.url.endsWith('/before-repair-evidence')) return { evidence };
+    if (config.url.endsWith('/after-repair-evidence')) return { evidence: privateAfter };
+    if (config.method === 'get') return reported ? outcomeDetail('provider', { completed }) : repairProgressDetail('provider');
+    assert(config.url.endsWith('/service-outcome'));
+    assert.equal(config.data.get('outcome'), 'UNRESOLVED');
+    assert.equal(config.data.get('description'), 'Final description');
+    assert.equal(config.data.getAll('photos').length, 1);
+    keys.push(config.headers.get('Idempotency-Key'));
+    config.onUploadProgress({ loaded: 1, total: 2 });
+    if (keys.length === 1) throw httpError(503);
+    reported = true;
+    return { replayed: false, ...outcomeDetail('provider') };
+  };
+  const h = harness('provider', path, answer);
+  t.after(h.unmount);
+  await h.settle();
+  h.element('button', 'Record Service Outcome').props.onClick();
+  h.render();
+  const submit = () => h.element('form').props.onSubmit({ preventDefault() {} });
+  await submit();
+  h.render();
+  assert.match(h.text, /Add at least one after-repair photo/);
+  await capturePhoto(h);
+  await submit();
+  h.render();
+  assert.match(h.text, /Enter a final repair description/);
+  h.element('textarea').props.onChange({ target: { value: ' Final description ' } });
+  h.render();
+  await submit();
+  h.render();
+  assert.match(h.text, /Select a service outcome/);
+  h.element('select').props.onChange({ target: { value: 'UNRESOLVED' } });
+  h.render();
+  const first = submit();
+  h.render();
+  assert(h.element('progress'));
+  await first;
+  await h.settle();
+  await h.settle();
+  assert(h.element('button', 'Retry Submit Service Outcome'));
+  await submit();
+  await h.settle();
+  await h.settle();
+  assert.equal(keys.length, 2);
+  assert.equal(keys[0], keys[1]);
+  assert.match(h.text, /Service OutcomeCurrent step/);
+  assert.match(h.text, /Reported outcome Unresolved/);
+  assert.match(h.text, /Saved before-repair evidence.*Saved after-repair evidence.*Private final repair description/);
+  assert.equal(h.element('button', 'Confirm Completion'), undefined);
+  completed = true;
+  h.socketEvents.get('journey:changed')({ bookingId });
+  h.render();
+  await h.settle();
+  assert(h.element('h2', 'Service Completed'));
+  h.unmount();
+  const reopened = harness('provider', path, answer);
+  t.after(reopened.unmount);
+  await reopened.settle();
+  await reopened.settle();
+  assert.match(reopened.text, /Service Completed.*Private final repair description/);
+  assert.equal(reopened.element('form'), undefined);
+});
+
+test('customer reconciles reported outcome and confirms an unresolved repair without reading evidence', async t => {
+  let reported = false;
+  let completed = false;
+  const path = `/bookings/${bookingId}/tracking`;
+  const answer = config => {
+    if (config.method === 'get') {
+      assert.equal(config.url, `/customer/bookings/${bookingId}`);
+      return reported ? outcomeDetail('customer', { completed }) : repairProgressDetail('customer');
+    }
+    assert(config.url.endsWith('/confirm-completion'));
+    assert.deepEqual(JSON.parse(config.data), {});
+    completed = true;
+    return { replayed: false, ...outcomeDetail('customer', { completed }) };
+  };
+  const h = harness('customer', path, answer);
+  t.after(h.unmount);
+  await h.settle();
+  assert.equal(h.element('button', 'Confirm Completion'), undefined);
+  reported = true;
+  h.socketEvents.get('journey:changed')({ bookingId });
+  h.render();
+  await h.settle();
+  assert.match(h.text, /Service OutcomeCurrent step.*Reported outcome Unresolved/);
+  h.element('button', 'Confirm Completion').props.onClick();
+  h.render();
+  assert.equal(h.dialog.open, true);
+  assert.match(h.text, /acknowledges that the service has ended.*partially resolved or unresolved/);
+  await h.element('form').props.onSubmit({ preventDefault() {}, currentTarget: { elements: {} } });
+  await h.settle();
+  assert.equal(h.dialog.open, false);
+  assert.deepEqual(h.steps.map(step => text(step.props.children[1])), Array(7).fill('✓'));
+  assert.match(h.text, /Reported outcome Unresolved/);
+  assert.equal(h.element('button', 'Raise a Concern'), undefined);
+
+  h.unmount();
+  const reopened = harness('customer', path, answer);
+  t.after(reopened.unmount);
+  await reopened.settle();
+  assert(reopened.element('h2', 'Service Completed'));
+  assert.equal(reopened.element('form'), undefined);
+});
+
+test('customer must give a concern reason and sees completion blocked after refresh', async t => {
+  let concern = false;
+  const path = `/bookings/${bookingId}/tracking`;
+  const answer = config => {
+    if (config.method === 'get') return outcomeDetail('customer', { concern });
+    assert(config.url.endsWith('/completion-concern'));
+    assert.deepEqual(JSON.parse(config.data), { reason: 'Still leaking', description: '' });
+    concern = true;
+    return { replayed: false, ...outcomeDetail('customer', { concern }) };
+  };
+  const h = harness('customer', path, answer);
+  t.after(h.unmount);
+  await h.settle();
+  h.element('button', 'Raise a Concern').props.onClick();
+  h.render();
+  assert(h.element('h3', 'Raise a concern about this service?'));
+  let validation;
+  const reason = { value: ' ', setCustomValidity: value => { validation = value; }, reportValidity() {} };
+  const event = { preventDefault() {}, currentTarget: { elements: { reason, description: { value: '' } } } };
+  await h.element('form').props.onSubmit(event);
+  assert.match(validation, /Enter a reason/);
+  assert(h.calls.every(call => call.method === 'get'));
+  reason.value = 'Still leaking';
+  await h.element('form').props.onSubmit(event);
+  await h.settle();
+  assert.match(h.text, /Completion is blocked while it is open/);
+  assert.equal(h.element('button', 'Confirm Completion'), undefined);
+  h.unmount();
+  const reopened = harness('customer', path, answer);
+  t.after(reopened.unmount);
+  await reopened.settle();
+  assert.match(reopened.text, /Completion is blocked while it is open/);
+  assert.equal(reopened.element('button', 'Raise a Concern'), undefined);
+});
+
+for (const after of [false, true]) {
+  test(`${after ? 'after' : 'before'}-repair draft and active upload survive repeated booking reconciliation`, async t => {
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    const current = after ? repairProgressDetail('provider') : arrivalDetail('provider', 'CONFIRMED');
+    const older = after ? arrivalDetail('provider', 'CONFIRMED') : arrivalDetail('provider');
+    const updated = after ? outcomeDetail('provider') : repairProgressDetail('provider');
+    let snapshot = current;
+    let heldRead;
+    let uploadRequest;
+    const upload = Promise.withResolvers();
+    const h = harness('provider', `/provider/bookings/${bookingId}/tracking`, config => {
+      if (config.method === 'post') {
+        uploadRequest = config;
+        config.onUploadProgress({ loaded: 1, total: 2 });
+        return upload.promise;
+      }
+      if (config.url.endsWith('-repair-evidence')) return { evidence: null };
+      if (snapshot instanceof Error) throw snapshot;
+      return heldRead?.promise ?? snapshot;
+    });
+    t.after(h.unmount);
+    await h.settle();
+    if (after) {
+      h.element('button', 'Record Service Outcome').props.onClick();
+      h.render();
+    }
+    const description = 'Unsaved description';
+    h.element('textarea').props.onChange({ target: { value: description } });
+    if (after) h.element('select').props.onChange({ target: { value: 'RESOLVED' } });
+    h.render();
+    await capturePhoto(h);
+    await cameraReturn(h);
+    assert.deepEqual(h.actions, []);
+    const label = `${after ? 'After' : 'Before'}-repair preview 1`;
+    const preview = h.element('img').props.src;
+    async function assertDraft() {
+      assert.equal(h.element('img').props.alt, label);
+      assert.equal(h.element('img').props.src, preview);
+      assert.equal(h.element('textarea').props.value, description);
+      if (after) assert.equal(h.element('select').props.value, 'RESOLVED');
+      assert.equal(await (await fetch(preview)).text(), 'jpeg fixture');
+    }
+    async function reconcile(trigger) {
+      const reads = h.calls.filter(call => call.url === `/provider/bookings/${bookingId}`).length;
+      trigger();
+      h.render();
+      await h.settle();
+      assert.equal(h.calls.filter(call => call.url === `/provider/bookings/${bookingId}`).length, reads + 1);
+    }
+
+    heldRead = Promise.withResolvers();
+    await reconcile(() => h.document.dispatchEvent(new Event('visibilitychange')));
+    assert(h.element('button', 'Refreshing…'));
+    await assertDraft();
+    heldRead.resolve(current);
+    heldRead = null;
+    await h.settle();
+    await assertDraft();
+
+    snapshot = older;
+    await reconcile(() => h.socketEvents.get('journey:changed')({ bookingId }));
+    await assertDraft();
+    snapshot = httpError(503);
+    await reconcile(() => t.mock.timers.tick(15_000));
+    assert.match(h.text, /Unable to refresh tracking/);
+    await assertDraft();
+    snapshot = current;
+    await reconcile(() => t.mock.timers.tick(15_000));
+    assert.doesNotMatch(h.text, /Unable to refresh tracking/);
+    await assertDraft();
+
+    const submission = h.element('form').props.onSubmit({ preventDefault() {} });
+    await h.settle();
+    const idempotencyKey = uploadRequest.headers.get('Idempotency-Key');
+    assert.equal(uploadRequest.data.get('description'), description);
+    assert.equal(uploadRequest.data.get('photos').name, 'camera.jpg');
+    h.socketEvents.get('connect')();
+    await reconcile(() => h.subscriptions.at(-1).callback());
+    await assertDraft();
+    assert.equal(h.element('progress').props.value, 50);
+    assert.equal(h.element('fieldset').props.disabled, true);
+    assert.equal(uploadRequest.signal.aborted, false);
+    upload.reject(httpError(503));
+    await submission;
+    await h.settle();
+    await h.settle();
+    await assertDraft();
+    assert(h.element('button', after ? 'Retry Submit Service Outcome' : 'Retry Start Job'));
+
+    await h.element('form').props.onSubmit({ preventDefault() {} });
+    assert.equal(uploadRequest.headers.get('Idempotency-Key'), idempotencyKey);
+    snapshot = updated;
+    await reconcile(() => h.browser.dispatchEvent(new Event('online')));
+    assert.equal(h.element('form'), undefined);
+    await assert.rejects(fetch(preview));
+  });
+}
+
+test('customer review draft survives tracking reconciliation and disappears when access is lost', async t => {
+  const current = outcomeDetail('customer', { completed: true });
+  let snapshot = current;
+  const h = harness('customer', `/bookings/${bookingId}/tracking`, config => {
+    if (config.url.endsWith('/review')) return { eligible: true, review: null };
+    if (snapshot instanceof Error) throw snapshot;
+    return snapshot;
+  });
+  t.after(h.unmount);
+  await h.settle();
+  await h.settle();
+  h.element('button', 'Rate & Review').props.onClick();
+  h.render();
+  h.element('input').props.onChange();
+  h.element('textarea').props.onChange({ target: { value: 'Unsaved review' } });
+  h.render();
+  await capturePhoto(h);
+  await cameraReturn(h);
+
+  for (snapshot of [outcomeDetail('customer'), current]) {
+    h.socketEvents.get('journey:changed')({ bookingId });
+    h.render();
+    await h.settle();
+    assert.equal(h.element('textarea').props.value, 'Unsaved review');
+    assert.equal(h.element('input').props.checked, true);
+    assert.match(h.text, /camera\.jpg/);
+  }
+  snapshot = httpError(403);
+  h.document.dispatchEvent(new Event('visibilitychange'));
+  h.render();
+  await h.settle();
+  assert.match(h.text, /Your booking access could not be confirmed/);
+  assert.equal(h.element('form'), undefined);
 });

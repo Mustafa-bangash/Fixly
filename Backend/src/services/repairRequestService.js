@@ -1,3 +1,4 @@
+import { noProviderRating, providerRatingAggregates } from "./providerRatings.js";
 
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
@@ -640,16 +641,6 @@ const historyProjection = {
   },
 };
 
-async function providerRatingAggregates(client, ids) {
-  const providerIds = [...new Set(ids)];
-  if (!providerIds.length) return new Map();
-  const aggregates = await client.rating.groupBy({
-    by: ["providerId"], where: { providerId: { in: providerIds } },
-    _avg: { stars: true }, _count: { _all: true },
-  });
-  return new Map(aggregates.map(row => [row.providerId, { average: row._avg.stars, count: row._count._all }]));
-}
-
 function completedJobProfile(row, aggregates, userId) {
   const job = row.job;
   const providerId = job.provider.userId;
@@ -844,7 +835,7 @@ export async function getMyRepairRequestOffers({ userId, requestId, query = {} }
         profilePhotoUrl: row.provider.user.profilePhotoUrl,
         isVerified: row.provider.isVerified,
         completedJobsCount: row.provider.completedJobsCount,
-        rating: ratings.get(row.provider.userId) ?? { average: null, count: 0 },
+        rating: ratings.get(row.provider.userId) ?? noProviderRating,
         verifiedSkills: row.provider.skills.map(skill => skill.category.name),
       },
     }));

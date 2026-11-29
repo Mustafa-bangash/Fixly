@@ -3,7 +3,7 @@ import jwt from "jsonwebtoken";
 import { prisma } from "../config/prisma.js";
 import { AUTH_COOKIE_NAME } from "../utils/cookieOptions.js";
 import { canUseMarketplaceSession, getCookieValue } from "../middleware/socketAuth.js";
-import { getLocationSnapshot } from "./liveLocationService.js";
+import { authorizeBookingSubscription, getLocationSnapshot } from "./liveLocationService.js";
 
 export function registerLiveLocationSocket(io) {
   const namespace = io.of("/booking-location");
@@ -27,57 +27,71 @@ export function registerLiveLocationSocket(io) {
       next(new Error("Authentication required"));
     }
   });
+  const locationAllowed = async (actor, bookingId) => (await getLocationSnapshot(actor, bookingId)).eligible;
+  const journeyAllowed = authorizeBookingSubscription;
+
   namespace.on("connection", socket => {
     socket.use(async (_packet, next) => {
       const actor = socket.data.actor;
       if (await canUseMarketplaceSession(actor, actor)) return next();
       socket.disconnect(true);
     });
-    let handledAt = 0;
-    let generation = 0;
-    socket.on("location:subscribe", async (bookingId, acknowledge) => {
-      if (typeof acknowledge !== "function") return;
-      if (Date.now() - handledAt < 1000) return acknowledge({ ok: false, status: 429 });
-      handledAt = Date.now();
-      const attempt = ++generation;
-      if (socket.data.bookingId) await socket.leave(`booking:${socket.data.bookingId}`);
-      socket.data.bookingId = null;
-      try {
-        const result = await getLocationSnapshot(socket.data.actor, bookingId);
-        if (!result.eligible || generation !== attempt || !socket.connected) return acknowledge({ ok: false, status: 409 });
-        await socket.join(`booking:${bookingId}`);
-        if (generation !== attempt || !socket.connected) {
-          await socket.leave(`booking:${bookingId}`);
-          return acknowledge({ ok: false, status: 409 });
-        }
-        socket.data.bookingId = bookingId;
-        acknowledge({ ok: true });
-      } catch (error) {
-        acknowledge({ ok: false, status: error.status ?? 500 });
-      }
-    });
-    socket.on("location:unsubscribe", () => {
-      generation++;
-      if (socket.data.bookingId) void socket.leave(`booking:${socket.data.bookingId}`);
-      socket.data.bookingId = null;
-    });
+
+    registerBookingSubscription(socket, "location", locationAllowed);
+    registerBookingSubscription(socket, "journey", journeyAllowed);
   });
 
-  // The notification is only an invalidation. The REST read authorizes every coordinate.
-  return async bookingId => {
-    const room = `booking:${bookingId}`;
+  // Invalidate only. REST applies authorization again before returning booking data.
+  return {
+    publishBookingLocation: (bookingId, ended = false) => publish("location", bookingId, ended
+      ? journeyAllowed : locationAllowed, ended),
+    publishBookingJourney: bookingId => publish("journey", bookingId, journeyAllowed),
+  };
+
+  async function publish(channel, bookingId, allowed, ended = false) {
+    const room = `${channel}:${bookingId}`;
     const recipients = await namespace.in(room).fetchSockets();
     await Promise.all(recipients.map(async socket => {
       try {
-        const result = await getLocationSnapshot(socket.data.actor, bookingId);
-        if (result.eligible && socket.data.bookingId === bookingId) {
-          socket.emit("location:changed", { bookingId });
-          return;
+        if (await allowed(socket.data.actor, bookingId) && socket.data[channel] === bookingId) {
+          socket.emit(`${channel}:changed`, { bookingId });
+          if (!ended) return;
         }
       } catch {
         // Remove a recipient whose session or booking access is no longer valid.
       }
       await socket.leave(room);
     }));
-  };
+  }
+}
+
+function registerBookingSubscription(socket, channel, allowed) {
+  let handledAt = 0;
+  let generation = 0;
+  socket.on(`${channel}:subscribe`, async (bookingId, acknowledge) => {
+    if (typeof acknowledge !== "function") return;
+    if (Date.now() - handledAt < 1000) return acknowledge({ ok: false, status: 429 });
+    handledAt = Date.now();
+    const attempt = ++generation;
+    if (socket.data[channel]) await socket.leave(`${channel}:${socket.data[channel]}`);
+    socket.data[channel] = null;
+    try {
+      const eligible = await allowed(socket.data.actor, bookingId);
+      if (!eligible || generation !== attempt || !socket.connected) return acknowledge({ ok: false, status: 409 });
+      await socket.join(`${channel}:${bookingId}`);
+      if (generation !== attempt || !socket.connected) {
+        await socket.leave(`${channel}:${bookingId}`);
+        return acknowledge({ ok: false, status: 409 });
+      }
+      socket.data[channel] = bookingId;
+      acknowledge({ ok: true });
+    } catch (error) {
+      acknowledge({ ok: false, status: error.status ?? 500 });
+    }
+  });
+  socket.on(`${channel}:unsubscribe`, () => {
+    generation++;
+    if (socket.data[channel]) void socket.leave(`${channel}:${socket.data[channel]}`);
+    socket.data[channel] = null;
+  });
 }

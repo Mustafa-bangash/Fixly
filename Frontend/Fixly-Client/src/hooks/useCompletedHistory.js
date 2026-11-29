@@ -10,6 +10,7 @@ export default function useCompletedHistory() {
   const [list, setList] = useState({ ownerId: null, attempt: -1, records: [], error: '' });
   const [selection, setSelection] = useState(null);
   const [detailAttempt, setDetailAttempt] = useState(0);
+  const [ratingRefresh, setRatingRefresh] = useState(0);
   const [detail, setDetail] = useState({ ownerId: null, id: null, attempt: -1, record: null, error: '' });
   useEffect(() => {
     const refresh = () => setAttempt(value => value + 1);
@@ -41,14 +42,19 @@ export default function useCompletedHistory() {
       if (error.response?.status === 401) dispatch(restoreSession());
     });
     return () => controller.abort();
-  }, [user?.id, selectedId, detailAttempt, dispatch]);
+  }, [user?.id, selectedId, detailAttempt, ratingRefresh, dispatch]);
   const listMatches = list.ownerId === user?.id && list.attempt === attempt;
-  const detailMatches = detail.ownerId === user?.id && detail.id === selectedId && detail.attempt === detailAttempt;
+  const detailMatches = detail.ownerId === user?.id && detail.id === selectedId &&
+    detail.attempt === detailAttempt;
   return {
     userId: user?.id, records: listMatches ? list.records : [], loading: !listMatches, error: listMatches ? list.error : '',
     showDetails: Boolean(selectedId), detailRecord: detailMatches ? detail.record : null,
     detailLoading: Boolean(selectedId && !detailMatches), detailError: detailMatches ? detail.error : '',
     openDetails: id => { setSelection({ ownerId: user?.id, id }); setDetailAttempt(value => value + 1); },
+    refreshReviews: () => {
+      setAttempt(value => value + 1);
+      setRatingRefresh(value => value + 1);
+    },
     closeDetails: () => setSelection(null),
   };
 }

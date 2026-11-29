@@ -69,6 +69,8 @@ INDEX AND RECOMMENDED READING ORDER
 
 18. admin-provider-skill-and-final-approval.txt
     Admin skill review, final professional approval and skill assessments.
+19. admin-provider-activity-monitoring.txt
+    Admin bid and booking reports, inclusive Karachi dates, and audited database reads.
 
 IMPLEMENTATION STATUS AT INSPECTION
 - Implemented code: customer authentication/profile/address/photo; repair draft,

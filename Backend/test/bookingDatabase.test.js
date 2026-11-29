@@ -138,7 +138,8 @@ test("booking APIs with disposable PostgreSQL", {
       assert.equal(detail.request.longitude, null);
       assert.equal(detail.request.locationSource, null);
       const counterpartKey = role === "customer" ? "provider" : "customer";
-      assert.deepEqual(detail[counterpartKey], { id: wrongRole.id, fullName: wrongRole.fullName });
+      assert.deepEqual(detail[counterpartKey], { id: wrongRole.id, fullName: wrongRole.fullName,
+        ...(role === "customer" && { rating: { average: null, count: 0 } }) });
       assert.equal(detail[role], undefined);
       const finished = (await api(`${path}/${completed.id}`, actor)).body.booking;
       assert.equal(finished.status, "COMPLETED");

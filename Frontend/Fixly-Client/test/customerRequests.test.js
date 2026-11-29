@@ -16,7 +16,7 @@ const reduxUrl = dataUrl('export const useSelector=fn=>fn({auth:{user:globalThis
 const authUrl = dataUrl("export const selectCurrentUser=s=>s.auth.user;export const restoreSession=()=>({type:'restoreSession'});");
 const source = await read('../src/pages/customer/CustomerRequestsPage.jsx');
 let pageCode = source;
-for (const [specifier, target] of Object.entries({ react: hooksUrl, 'react-redux': reduxUrl, 'react-router-dom': dataUrl("export const Link='a';export const useLocation=()=>globalThis.requestsUI.location;export const useNavigate=()=>globalThis.requestsUI.navigate;export { generatePath } from " + JSON.stringify(import.meta.resolve('react-router-dom')) + ";"), '../../store/authSlice.js': authUrl, '../../api/repairRequestApi.js': requestApiUrl, '../../utils/customerRequests.js': utilsUrl, '../../utils/routes.js': import.meta.resolve('../src/utils/routes.js') })) pageCode = pageCode.replace(`'${specifier}'`, JSON.stringify(target));
+for (const [specifier, target] of Object.entries({ '../../components/reviews/ProviderReviewList.jsx': dataUrl('export default () => null;'), react: hooksUrl, 'react-redux': reduxUrl, 'react-router-dom': dataUrl("export const Link='a';export const useLocation=()=>globalThis.requestsUI.location;export const useNavigate=()=>globalThis.requestsUI.navigate;export { generatePath } from " + JSON.stringify(import.meta.resolve('react-router-dom')) + ";"), '../../store/authSlice.js': authUrl, '../../api/repairRequestApi.js': requestApiUrl, '../../utils/customerRequests.js': utilsUrl, '../../utils/routes.js': import.meta.resolve('../src/utils/routes.js') })) pageCode = pageCode.replace(`'${specifier}'`, JSON.stringify(target));
 const transformed = await transformWithOxc(pageCode, 'CustomerRequestsPage.jsx', { jsx: { runtime: 'automatic' } });
 const { default: Page } = await import(dataUrl(transformed.code.replace(/from (["'])react\/jsx-runtime\1/g, `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)));
 const rawText = node => typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(rawText).join(' ') : node?.props ? rawText(node.props.children) : '';
@@ -285,14 +285,14 @@ for (const status of [400, 401, 403, 404, 500, null]) test(`offers failure ${sta
 test('verification badge matches provider state and absent ratings remain neutral', async () => {
   const h = offersHarness(async () => offersResult([offer(), { ...offer('bid-2'), provider: { ...offer().provider, isVerified: true, rating: { average: 4, count: 2 } } }])); await h.settle();
   const badges = all(h.tree, node => node.type === 'span' && text(node) === '✓ Fixly Verified');
-  assert.deepEqual(badges.map(node => node.props.hidden), [true, false]); assert.match(text(h.tree), /Not rated/);
-  h.click('View Offer Details →'); assert.match(text(h.tree), /Not rated/); assert.equal(text(h.tree).includes('★ Not rated'), false); h.unmount();
+  assert.deepEqual(badges.map(node => node.props.hidden), [true, false]); assert.match(text(h.tree), /No Reviews Yet/);
+  h.click('View Offer Details →'); assert.match(text(h.tree), /No Reviews Yet/); assert.equal(text(h.tree).includes('★ No Reviews Yet'), false); h.unmount();
 });
 test('missing provider display fields and notes use truthful neutral values', async () => {
   const row = offer(); row.provider.fullName = null; row.provider.verifiedSkills = [];
   const h = offersHarness(async () => offersResult([row])); await h.settle(); assert.match(text(h.tree), /Provider name unavailable/);
   h.click('View Offer Details →'); assert.match(text(h.tree), /No approved skills available/); assert.equal(text(h.tree).includes('Provider Message:'), false);
-  for (const value of ['Not available', 'Public reviews are not available.']) assert.ok(text(h.tree).includes(value)); h.unmount();
+  for (const value of ['Not available', 'Customer Reviews']) assert.ok(text(h.tree).includes(value)); h.unmount();
 });
 test('multiple bids by one provider stay distinct and all visible statuses are preserved', async () => {
   const rows = ['PENDING', 'ACCEPTED', 'REJECTED'].map((status, i) => ({ ...offer(`bid-${i}`), status }));
@@ -659,7 +659,7 @@ test('confirmation dialog shows the quote and Cancel performs no write', async (
   const [footer] = all(h.tree, node => node.type === 'div' && node.props.className?.includes('sm:justify-end') &&
     text(node) === 'Back to Offers Choose This Provider');
   assert.ok(footer, 'the only selection action is in the offer footer');
-  assert.match(text(h.tree), /Recent Customer Reviews.*Back to Offers Choose This Provider/);
+  assert.match(text(h.tree), /Customer Reviews.*Back to Offers Choose This Provider/);
   assert.match(footer.props.className, /flex-col.*sm:flex-row/);
   assert.match(actions[0].props.className, /w-full.*sm:w-auto/);
   h.click('Choose This Provider');

@@ -442,13 +442,19 @@ model Job {
   completedAt      DateTime?
   journeyStage     JobJourneyStage?
   journeyStartedAt DateTime?
+  arrivedAt        DateTime?
+  identityDecidedAt DateTime?
+  serviceOutcome   ServiceOutcome?
+  outcomeReportedAt DateTime?
   followUpSentAt   DateTime?
   followUpResolved Boolean?
 
+  repairEvidence RepairEvidence[]
   liveLocations BookingLiveLocation[]
   locationPings ProviderLocationPing[]
   messages      Message[]
   rating        Rating?
+  reviewUploads ReviewUpload[]
   repairHistory RepairHistory?
   warranty      Warranty?
   payment       Payment?
@@ -459,9 +465,43 @@ model Job {
   @@index([status])
 }
 
+model RepairEvidence {
+  id              String               @id @default(uuid())
+  jobId           String
+  job             Job                  @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  stage           MediaStage
+  state           RepairEvidenceState  @default(UPLOADING)
+  submissionKey   String
+  payloadHash     String
+  description     String
+  formats         String[]
+  createdAt       DateTime             @default(now())
+  finalizedAt     DateTime?
+  cleanupAt       DateTime?
+
+  @@index([jobId, stage])
+  @@index([cleanupAt])
+}
+
+enum RepairEvidenceState {
+  UPLOADING
+  CLEANUP
+  FINALIZED
+}
+
+enum ServiceOutcome {
+  RESOLVED
+  PARTIALLY_RESOLVED
+  UNRESOLVED
+}
+
 enum JobJourneyStage {
   CONFIRMED
   ON_THE_WAY
+  ARRIVED
+  IDENTITY_CONFIRMED
+  IDENTITY_MISMATCH
+  SERVICE_OUTCOME
 }
 
 enum JobStatus {
@@ -549,7 +589,25 @@ model Rating {
   provider      ProviderProfile @relation(fields: [providerId], references: [userId])
   stars         Int
   writtenReview String?
+  tags          String[]        @default([])
+  photoFormats  String[]        @default([])
+  publishedAt   DateTime?
+  submissionKey String?
+  payloadHash   String?
   createdAt     DateTime        @default(now())
+
+  @@index([providerId, publishedAt, id])
+}
+
+model ReviewUpload {
+  id         String   @id @default(uuid())
+  jobId      String
+  job        Job      @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  photoCount Int
+  active     Boolean  @default(true)
+  cleanupAt  DateTime
+
+  @@index([cleanupAt])
 }
 
 model RepairHistory {
@@ -703,10 +761,19 @@ model Dispute {
   raisedById String
   raisedBy   User          @relation(fields: [raisedById], references: [id])
   reason     String
+  kind       DisputeKind?
+  description String?
   status     DisputeStatus @default(OPEN)
   resolvedBy String?
   createdAt  DateTime      @default(now())
   resolvedAt DateTime?
+
+  @@unique([jobId, kind])
+}
+
+enum DisputeKind {
+  PROVIDER_IDENTITY_MISMATCH
+  SERVICE_COMPLETION_CONCERN
 }
 
 enum DisputeStatus {
@@ -889,4 +956,13 @@ model CustomerModerationDelivery {
   deliveredAt    DateTime?    @db.Timestamptz(6)
 
   @@index([deliveredAt, nextAttemptAt])
+}
+
+model ProviderActivityAccessAudit {
+  id         String   @id
+  staffId    String
+  providerId String
+  endpoint   String
+  filters    Json
+  createdAt  DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
 }
