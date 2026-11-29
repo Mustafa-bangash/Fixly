@@ -446,6 +446,7 @@ model Job {
   locationPings ProviderLocationPing[]
   messages      Message[]
   rating        Rating?
+  reviewUploads ReviewUpload[]
   repairHistory RepairHistory?
   warranty      Warranty?
   payment       Payment?
@@ -579,7 +580,25 @@ model Rating {
   provider      ProviderProfile @relation(fields: [providerId], references: [userId])
   stars         Int
   writtenReview String?
+  tags          String[]        @default([])
+  photoFormats  String[]        @default([])
+  publishedAt   DateTime?
+  submissionKey String?
+  payloadHash   String?
   createdAt     DateTime        @default(now())
+
+  @@index([providerId, publishedAt, id])
+}
+
+model ReviewUpload {
+  id         String   @id @default(uuid())
+  jobId      String
+  job        Job      @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  photoCount Int
+  active     Boolean  @default(true)
+  cleanupAt  DateTime
+
+  @@index([cleanupAt])
 }
 
 model RepairHistory {

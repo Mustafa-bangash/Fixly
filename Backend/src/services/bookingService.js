@@ -1,3 +1,4 @@
+import { noProviderRating, providerRatingAggregates } from "./providerRatings.js";
 import { prisma } from "../config/prisma.js";
 import { JobStatus } from "../generated/prisma/enums.ts";
 import { AppError } from "../utils/apperror.js";
@@ -45,7 +46,7 @@ function scope(userId, role) {
   throw new AppError("You do not have permission to perform this action", 403);
 }
 
-function hasAlignedRelations(job) {
+export function hasAlignedRelations(job) {
   return job.request.customerId === job.customerId &&
     job.acceptedBid.requestId === job.requestId &&
     job.acceptedBid.providerId === job.providerId &&
@@ -108,31 +109,36 @@ export async function getBooking({ userId, role, bookingId, query = {} }) {
   if (!isRepairRequestId(bookingId)) throw new AppError("Invalid booking ID", 400);
   if (Object.keys(query).length) throw new AppError("Unsupported booking query parameter", 400);
 
-  const [job] = await prisma.$transaction([prisma.job.findFirst({
-    where: { id: bookingId, ...owner },
-    select: {
-      ...bookingSummary,
-      request: { select: {
-        ...requestSummary,
-        description: true,
-        ...serviceLocationSelect,
-        media: {
-          where: { cleanupStatus: "NOT_REQUIRED" },
-          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-          take: 50,
-          select: { id: true, mediaType: true, stage: true, createdAt: true },
+  const { job, rating } = await prisma.$transaction(async tx => {
+    const job = await tx.job.findFirst({
+      where: { id: bookingId, ...owner },
+      select: {
+        ...bookingSummary,
+        request: { select: {
+          ...requestSummary,
+          description: true,
+          ...serviceLocationSelect,
+          media: {
+            where: { cleanupStatus: "NOT_REQUIRED" },
+            orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+            take: 50,
+            select: { id: true, mediaType: true, stage: true, createdAt: true },
+          },
+        } },
+        acceptedBid: { select: { ...bidSummary, note: true, etaMinutes: true, createdAt: true } },
+        disputes: {
+          where: { kind: "SERVICE_COMPLETION_CONCERN", status: { not: "RESOLVED" } },
+          select: { id: true },
         },
-      } },
-      acceptedBid: { select: { ...bidSummary, note: true, etaMinutes: true, createdAt: true } },
-      disputes: {
-        where: { kind: "SERVICE_COMPLETION_CONCERN", status: { not: "RESOLVED" } },
-        select: { id: true },
+        ...(role === "CUSTOMER"
+          ? { provider: { select: { isVerified: true, user: { select: { ...participant, profilePhotoUrl: true } } } } }
+          : { customer: { select: participant } }),
       },
-      ...(role === "CUSTOMER"
-        ? { provider: { select: { isVerified: true, user: { select: { ...participant, profilePhotoUrl: true } } } } }
-        : { customer: { select: participant } }),
-    },
-  })], { isolationLevel: "RepeatableRead" });
+    });
+    const ratings = role === "CUSTOMER" && job && hasAlignedRelations(job)
+      ? await providerRatingAggregates(tx, [job.providerId]) : new Map();
+    return { job, rating: ratings.get(job?.providerId) ?? noProviderRating };
+  }, { isolationLevel: "RepeatableRead" });
 
   if (!job || !hasAlignedRelations(job)) throw new AppError("Booking not found", 404);
   const booking = serializeBooking(job);
@@ -147,7 +153,7 @@ export async function getBooking({ userId, role, bookingId, query = {} }) {
     },
     acceptedBid: { id, status, note, etaMinutes, createdAt },
     ...(role === "CUSTOMER" ? { provider: {
-      id: job.provider.user.id, fullName: job.provider.user.fullName,
+      id: job.provider.user.id, fullName: job.provider.user.fullName, rating,
       ...(job.journeyStage !== null && {
         profilePhotoUrl: job.provider.user.profilePhotoUrl,
         administrativelyVerified: job.provider.isVerified,
@@ -208,7 +214,7 @@ async function transitionBooking({ userId, bookingId, input, query = {} }, actio
   });
 }
 
-export async function withLockedBooking({ userId, bookingId, role = "PROVIDER", action, allowCompleted = false }, operation) {
+export async function withLockedBooking({ userId, bookingId, role = "PROVIDER", action, allowCompleted = false, allowHistoricalCompletion = false }, operation) {
   try {
     return await prisma.$transaction(async tx => {
       // Keep request-first ordering with cancellation, selection and messaging.
@@ -230,10 +236,13 @@ export async function withLockedBooking({ userId, bookingId, role = "PROVIDER", 
         FOR UPDATE`;
       if (!job) throw new AppError("Booking not found", 404);
 
-      const completedReplay = allowCompleted && job.status === "COMPLETED" && job.serviceOutcome && job.completedAt;
+      const historicalCompletion = allowHistoricalCompletion && job.status === "COMPLETED" && job.completedAt;
+      const completedReplay = historicalCompletion ||
+        (allowCompleted && job.status === "COMPLETED" && job.serviceOutcome && job.completedAt);
       if (request.status !== job.status || (!completedReplay &&
           (!["CONFIRMED", "IN_PROGRESS"].includes(job.status) || job.completedAt !== null)) ||
-          (job.status === "CONFIRMED" ? job.startedAt !== null : !job.startedAt || job.startedAt < job.confirmedAt)) {
+          (!historicalCompletion &&
+            (job.status === "CONFIRMED" ? job.startedAt !== null : !job.startedAt || job.startedAt < job.confirmedAt))) {
         throw new AppError(startConflict, 409);
       }
 

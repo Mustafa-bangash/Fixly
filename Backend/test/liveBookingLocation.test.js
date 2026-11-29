@@ -272,6 +272,7 @@ test("booking consent, location, invalidation and routing on PostgreSQL", {
     assert.equal(detail.arrivedAt, arrival.arrivedAt);
     assert.deepEqual(detail.provider, {
       id: provider.id, fullName: provider.fullName, profilePhotoUrl: null, administrativelyVerified: false,
+      rating: { average: null, count: 0 },
     });
     await prisma.providerProfile.update({ where: { userId: provider.id }, data: { isVerified: true } });
     await prisma.user.update({ where: { id: provider.id }, data: { profilePhotoUrl: "https://example.invalid/photo" } });

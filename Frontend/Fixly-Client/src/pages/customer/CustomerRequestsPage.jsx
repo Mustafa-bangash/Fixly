@@ -1,3 +1,4 @@
+import ProviderReviewList from '../../components/reviews/ProviderReviewList.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { restoreSession, selectCurrentUser } from '../../store/authSlice.js';
@@ -521,7 +522,7 @@ export default function CustomerRequestsPage() {
                           </div>
 
                           <div className="mt-1 flex items-center gap-3 text-xs text-muted flex-wrap">
-                            <span className="font-bold text-amber-600">{typeof p.rating === 'number' ? `★ ${p.rating}` : p.rating}</span>
+                            <span className="font-bold text-amber-600">{typeof p.rating === 'number' ? `★ ${p.rating.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : p.rating}</span>
                             <span>({p.reviewsCount} reviews)</span>
                             <span>· {p.jobsCompleted} jobs completed</span>
                             {!isWinner && <span>{cancelled && p.status === 'PENDING' ? 'Pending at cancellation' : offerStatusLabels[p.status]}</span>}
@@ -640,7 +641,7 @@ export default function CustomerRequestsPage() {
                     </span>
                   </div>
                   <p className="text-xs text-muted mt-0.5">
-                    {selectedProvider.trade} · {isSelectedOffer ? 'Job Confirmed' : cancelled && selectedProvider.status === 'PENDING' ? 'Pending at cancellation' : offerStatusLabels[selectedProvider.status]} · {typeof selectedProvider.rating === 'number' ? `★ ${selectedProvider.rating}` : selectedProvider.rating} ({selectedProvider.reviewsCount} reviews) · {selectedProvider.jobsCompleted} jobs completed
+                    {selectedProvider.trade} · {isSelectedOffer ? 'Job Confirmed' : cancelled && selectedProvider.status === 'PENDING' ? 'Pending at cancellation' : offerStatusLabels[selectedProvider.status]} · {typeof selectedProvider.rating === 'number' ? `★ ${selectedProvider.rating.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : selectedProvider.rating} ({selectedProvider.reviewsCount} reviews) · {selectedProvider.jobsCompleted} jobs completed
                   </p>
                 </div>
               </div>
@@ -701,7 +702,7 @@ export default function CustomerRequestsPage() {
                     </tr>
                     <tr>
                       <td className="p-3 font-semibold text-navy">Customer Rating</td>
-                      <td className="p-3 text-amber-600 font-bold">{typeof selectedProvider.rating === 'number' ? `★ ${selectedProvider.rating} average from ${selectedProvider.reviewsCount} customer reviews` : 'Not rated'}</td>
+                      <td className="p-3 text-amber-600 font-bold">{typeof selectedProvider.rating === 'number' ? `★ ${selectedProvider.rating.toLocaleString(undefined, { maximumFractionDigits: 2 })} average from ${selectedProvider.reviewsCount} customer reviews` : 'No Reviews Yet'}</td>
                     </tr>
                     <tr>
                       <td className="p-3 font-semibold text-navy">Punctuality</td>
@@ -720,23 +721,10 @@ export default function CustomerRequestsPage() {
               </div>
             </div>
 
-            {/* Customer Reviews Section */}
-            <div>
-              <h3 className="text-base font-bold text-navy mb-3">Recent Customer Reviews</h3>
-              <div className="space-y-3">
-                <p className="text-xs text-muted">Public reviews are not available.</p>
-                {selectedProvider.reviews.map((rev, idx) => (
-                  <div key={idx} className="rounded-xl border border-line p-3.5 space-y-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-bold text-navy">{rev.name}</span>
-                      <span className="text-amber-500 font-bold">{'★'.repeat(rev.stars)}</span>
-                    </div>
-                    <p className="text-xs text-muted">{rev.service} · {rev.date}</p>
-                    <p className="text-xs text-ink pt-1">{rev.text}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <section aria-label="Customer reviews" className="space-y-3">
+              <h3 className="text-base font-bold text-navy">Customer Reviews</h3>
+              <ProviderReviewList key={`${user.id}-${selectedProvider.providerId}`} providerId={selectedProvider.providerId} />
+            </section>
 
             <div className="flex flex-col gap-3 border-t border-line pt-4 sm:items-end">
               {winningBidId && !isSelectedOffer && (

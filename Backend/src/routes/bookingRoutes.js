@@ -1,3 +1,4 @@
+import { createBookingReview, readBookingReview, reviewSubmitRate } from "../controllers/reviewController.js";
 import { Router } from "express";
 import { confirmCompletionController, raiseCompletionConcernController, decideIdentityController, getBookingController, listBookingsController, markArrivalController, startBookingController, startJourneyController } from "../controllers/bookingController.js";
 import { consentLocation, getLocation, getRoadRoute, locationRateLimit, postLocation } from "../controllers/liveLocationController.js";
@@ -25,6 +26,8 @@ export function createBookingRouter(role) {
     router.post("/:bookingId/start-journey", ...access, startJourneyController);
     router.post("/:bookingId/arrival", ...access, markArrivalController);
   } else {
+    router.get("/:bookingId/review", ...access, readBookingReview);
+    router.post("/:bookingId/review", ...access, reviewSubmitRate, createBookingReview);
     router.post("/:bookingId/confirm-completion", ...access, confirmCompletionController);
     router.post("/:bookingId/completion-concern", ...access, raiseCompletionConcernController);
     router.post("/:bookingId/identity", ...access, decideIdentityController);

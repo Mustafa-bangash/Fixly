@@ -1,3 +1,5 @@
+import { ratingText } from '../../utils/reviews.js';
+import BookingReviewActions from '../../components/reviews/BookingReviewActions.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { generatePath, Link, useNavigate, useParams } from 'react-router-dom';
@@ -178,7 +180,8 @@ function BookingTracking({ booking, role, userId, onStart, onFailure, onDecision
         </p>}
         {timestamp && <p className="text-sm text-muted">{timestampLabel} <time dateTime={timestamp}>{requestDate(timestamp)}</time></p>}
       </div>
-      {!provider && enrolled && <ProviderIdentity provider={booking.provider} />}
+      {!provider && <ProviderIdentity key={`${userId}-${booking.provider.id}`} provider={booking.provider} showVerification={enrolled} />}
+      {!provider && completed && <BookingReviewActions key={`${userId}-${booking.id}`} bookingId={booking.id} onSaved={onRefresh} />}
       {((provider && travelling) || (!provider && awaitingIdentity)) && confirmed &&
         <JourneyDecisionActions bookingId={booking.id} role={role} button={button}
           onSuccess={onDecision} onFailure={onDecisionFailure} />}
@@ -227,7 +230,7 @@ function BookingTracking({ booking, role, userId, onStart, onFailure, onDecision
   );
 }
 
-function BookingDetails({ booking, role, trackingPath, onStart, onFailure }) {
+function BookingDetails({ booking, role, userId, trackingPath, onStart, onFailure, onRefresh }) {
   const { request, acceptedBid } = booking;
   const isCustomer = role === 'customer';
   return (
@@ -238,11 +241,15 @@ function BookingDetails({ booking, role, trackingPath, onStart, onFailure }) {
       </div>
       <BookingFacts booking={booking} />
       <dl className="grid gap-3 text-sm sm:grid-cols-2">
-        <div><dt className="font-semibold text-navy">{isCustomer ? 'Selected provider' : 'Customer'}</dt><dd>{isCustomer ? booking.provider.fullName : booking.customer.fullName}</dd></div>
+        <div><dt className="font-semibold text-navy">{isCustomer ? 'Selected provider' : 'Customer'}</dt><dd>{isCustomer ? booking.provider.fullName : booking.customer.fullName}</dd>
+          {isCustomer && <dd className="text-muted">{ratingText(booking.provider.rating)}</dd>}
+        </div>
         {booking.startedAt && <div><dt className="font-semibold text-navy">Started on</dt><dd>{requestDate(booking.startedAt)}</dd></div>}
         {booking.completedAt && <div><dt className="font-semibold text-navy">Completed on</dt><dd>{requestDate(booking.completedAt)}</dd></div>}
       </dl>
       <BookingJourneySummary booking={booking} role={role} trackingPath={trackingPath} onStart={onStart} onFailure={onFailure} />
+      {isCustomer && booking.status === 'COMPLETED' && <BookingReviewActions key={`${userId}-${booking.id}`}
+        bookingId={booking.id} onSaved={onRefresh} />}
       <ServiceDestination request={request} />
       <section className="border-t border-line pt-4 text-sm">
         <h3 className="font-semibold text-navy">Accepted offer</h3>
@@ -470,8 +477,8 @@ function BookingContent({ role, bookingId, tracking, userId }) {
             onDecision={handleDecision} onDecisionFailure={handleDecisionFailure}
             onRefresh={() => setRefresh(value => value + 1)} refreshing={result.refresh !== refresh}
             refreshFailed={result.refreshFailed} />
-            : detail ? <BookingDetails booking={result.data} role={role} trackingPath={trackingPath}
-              onStart={handleStarted} onFailure={handleStartFailure} />
+            : detail ? <BookingDetails booking={result.data} role={role} userId={userId} trackingPath={trackingPath}
+              onStart={handleStarted} onFailure={handleStartFailure} onRefresh={() => setRefresh(value => value + 1)} />
             : <BookingList data={result.data} status={status} detailRoute={detailRoute} setPage={setPage} />}
     </div>
   );

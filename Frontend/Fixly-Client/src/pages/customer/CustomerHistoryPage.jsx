@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import BookingReviewActions from '../../components/reviews/BookingReviewActions.jsx';
 import { Link, useNavigate } from 'react-router-dom';
 import useCompletedHistory from '../../hooks/useCompletedHistory.js';
 import { completedRepairPresentation } from '../../utils/completedHistory.js';
@@ -6,7 +7,7 @@ import { ROUTES } from '../../utils/routes.js';
 
 export default function CustomerHistoryPage() {
   const navigate = useNavigate();
-  const { userId, records, loading, error, showDetails, detailRecord, detailLoading, detailError, openDetails, closeDetails } = useCompletedHistory();
+  const { userId, records, loading, error, showDetails, detailRecord, detailLoading, detailError, openDetails, closeDetails, refreshReviews } = useCompletedHistory();
   const selectedJob = detailRecord ? completedRepairPresentation(detailRecord) : null;
   const pastRepairs = records.map(record => completedRepairPresentation(record));
   const [claimSelection, setClaimSelection] = useState(null);
@@ -130,7 +131,7 @@ export default function CustomerHistoryPage() {
                 <div>
                   <h3 className="text-sm font-bold text-navy">{selectedJob?.provider || 'Unavailable'}</h3>
                   <p className="text-xs text-emerald-700 font-semibold">{selectedJob?.verificationText || 'Verification unavailable'}</p>
-                  <p className="text-xs text-muted">{selectedJob?.providerRatingText || 'Not rated'} · {selectedJob?.providerJobs ?? 'Unavailable'} jobs completed</p>
+                  <p className="text-xs text-muted">{selectedJob?.providerRatingText || 'No Reviews Yet'} · {selectedJob?.providerJobs ?? 'Unavailable'} jobs completed</p>
                 </div>
               </div>
               <div className="text-right">
@@ -161,11 +162,10 @@ export default function CustomerHistoryPage() {
                 <span className="text-muted">Other Offers Received:</span>
                 <span className="font-semibold text-navy">{selectedJob?.offersReceived.length ? selectedJob.offersReceived.join(', ') : 'No other offers recorded'}</span>
               </div>
-              <div className="flex justify-between border-b border-line pb-2">
-                <span className="text-muted">Your Rating & Review:</span>
-                <span className="font-bold text-amber-500">
-                  {selectedJob?.reviewText || 'Not rated'}
-                </span>
+              <div className="space-y-3 border-b border-line pb-3">
+                <h3 className="font-semibold text-navy">Your Rating &amp; Review</h3>
+                {selectedJob?.bookingId && <BookingReviewActions key={`${userId}-${selectedJob.bookingId}`}
+                  bookingId={selectedJob.bookingId} onSaved={refreshReviews} />}
               </div>
             </div>
 

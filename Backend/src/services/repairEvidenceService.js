@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import sharp from "sharp";
 import cloudinary from "../config/cloudinary.js";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
@@ -9,9 +8,10 @@ import { startLockedBooking, transitionTime, withLockedBooking } from "./booking
 import { serviceOutcomeResult } from "./serviceCompletionService.js";
 import { deleteAuthenticatedImage, uploadAuthenticatedImage } from "./uploadService.js";
 
-export const evidencePhotoLimit = 5;
-export const evidenceByteLimit = 5 * 1024 * 1024;
-const supportedFormats = { jpeg: "jpg", png: "png", webp: "webp" };
+import { photoByteLimit, photoLimit, validatePhoto } from "./validatedPhoto.js";
+
+export const evidencePhotoLimit = photoLimit;
+export const evidenceByteLimit = photoByteLimit;
 const uploadLease = 15 * 60_000;
 const cleanupDelay = 5 * 60_000;
 const serviceOutcomes = new Set(["RESOLVED", "PARTIALLY_RESOLVED", "UNRESOLVED"]);
@@ -88,19 +88,8 @@ async function validateEvidence(input, files, after) {
   const formats = [];
   const hash = createHash("sha256").update(JSON.stringify([description, files.length, ...(after ? [input.outcome] : [])]));
   for (const { buffer } of files) {
-    if (!Buffer.isBuffer(buffer) || !buffer.length) throw new AppError("Each photo must be a valid JPEG, PNG or WebP image.", 400);
-    if (buffer.length > evidenceByteLimit) throw new AppError("Each photo must be 5 MB or smaller.", 413);
-    try {
-      const image = sharp(buffer, { failOn: "warning", limitInputPixels: 24_000_000 });
-      const metadata = await image.metadata();
-      const format = supportedFormats[metadata.format];
-      if (!format || (metadata.pages ?? 1) !== 1) throw new Error();
-      // Decode the image to reject damaged files that have a valid header.
-      await image.stats();
-      formats.push(format);
-    } catch {
-      throw new AppError("Each photo must be a valid JPEG, PNG or WebP image of up to 24 megapixels.", 400);
-    }
+    const { format } = await validatePhoto(buffer);
+    formats.push(format);
     hash.update(createHash("sha256").update(buffer).digest());
   }
   return { description, formats, payloadHash: hash.digest("hex") };

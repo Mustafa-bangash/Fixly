@@ -1,3 +1,4 @@
+import { ratingText } from './reviews.js';
 import { getCompletedRepairHistory } from '../api/repairRequestApi.js';
 
 export const HISTORY_TIME_ZONE = 'Asia/Karachi';
@@ -64,7 +65,7 @@ export function warrantyPresentation(warranty, now = Date.now()) {
 }
 
 export function completedRepairPresentation(request, now = Date.now()) {
-  const job = request.completedJob, provider = job.provider, payment = job.payment, rating = job.customerRating;
+  const job = request.completedJob, provider = job.provider, payment = job.payment;
   const providerName = typeof provider?.fullName === 'string' && provider.fullName.trim() ? provider.fullName : null;
   const amount = decimal(payment?.amount);
   const paymentStatus = payment ? ({ PAID: 'Paid', PENDING: 'Pending', DISPUTED: 'Disputed' }[payment.status] || 'Status unavailable') : 'Not recorded';
@@ -73,20 +74,18 @@ export function completedRepairPresentation(request, now = Date.now()) {
     ? ({ JAZZCASH: 'JazzCash', EASYPAISA: 'Easypaisa' }[payment.walletProvider] || 'Wallet') : 'Not recorded';
   const warranty = warrantyPresentation(job.warranty, now);
   const providerRating = provider?.ratingCount > 0 && Number.isFinite(provider.ratingAverage) && provider.ratingAverage >= 1 && provider.ratingAverage <= 5 ? provider.ratingAverage : null;
-  const stars = Number.isInteger(rating?.stars) && rating.stars >= 1 && rating.stars <= 5 ? rating.stars : null;
   return {
-    id: request.id, categoryId: request.categoryId,
+    id: request.id, bookingId: job.id, categoryId: request.categoryId,
     service: request.category?.name || 'Unavailable', problem: request.description, description: request.description,
     provider: providerName || 'Unavailable', providerInitial: providerName?.charAt(0) || '',
     providerVerified: provider?.isVerified === true, verificationText: provider?.isVerified === true ? '✓ Fixly Verified' : provider?.isVerified === false ? 'Not verified' : 'Verification unavailable',
-    providerRatingText: providerRating === null ? 'Not rated' : `★ ${providerRating}`,
+    providerRatingText: ratingText({ average: providerRating, count: providerRating === null ? 0 : provider.ratingCount }),
     providerJobs: Number.isInteger(provider?.completedJobsCount) ? provider.completedJobsCount : 'Unavailable',
     date: historyDate(job.completedAt), price: amount ?? 'Not recorded', paymentMethod: method, paymentStatus,
     paymentIsPaid: payment?.status === 'PAID', receiptAvailable,
     amountLabel: receiptAvailable ? 'Amount Paid' : payment ? 'Recorded amount' : 'Payment',
     address: [request.detailedAddress, request.serviceArea].filter(Boolean).join(', ') || 'Not recorded',
     offersReceived: Array.isArray(job.otherBidPrices) ? job.otherBidPrices.map(decimal).filter(value => value !== null) : [],
-    reviewText: stars === null ? 'Not rated' : `${'★'.repeat(stars)}${rating.writtenReview ? ` "${rating.writtenReview}"` : ''}`,
     warrantyActive: warranty.active, warrantyDays: warranty.days, warrantyRemainingDays: warranty.remaining,
     warrantyShort: warranty.short, warrantySummary: warranty.summary,
   };

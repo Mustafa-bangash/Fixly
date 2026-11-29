@@ -27,6 +27,9 @@ const progressUrl = url(progress.code.replace(/from (["'])react\/jsx-runtime\1/g
 
 const mocks = {
   '../../components/ProgressSteps.jsx': progressUrl,
+  '../../utils/reviews.js': import.meta.resolve('../src/utils/reviews.js'),
+  '../../components/reviews/ProviderReviewList.jsx': url('export default () => null;'),
+  '../../components/reviews/BookingReviewActions.jsx': url('export default () => null;'),
   react: url(`export const useMemo = callback => callback();
     export const useState = (...args) => globalThis.bookingUI.useState(...args);
     export const useRef = (...args) => globalThis.bookingUI.useRef(...args);

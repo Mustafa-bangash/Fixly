@@ -4,6 +4,8 @@ In Service Tracking, the assigned provider opens **Record Service Outcome** duri
 
 The booking customer sees the reported outcome and can **Confirm Completion** or **Raise a Concern**. Confirmation acknowledges that the service has ended and is available for every reported outcome. It moves both records to `COMPLETED` and saves the PostgreSQL completion timestamp on the Job. A concern requires a reason and accepts an optional description. It stays open and blocks confirmation until a future authorized resolution. The reported outcome persists through either decision.
 
+After completion, the customer can submit an optional review or return to it later. See [customer reviews and provider ratings](provider-reviews.md).
+
 The completed timeline uses the existing seven milestones. Existing repairs with missing travel or identity history display those milestones as unavailable. Historical completed jobs retain their recorded status and timestamps. An in-progress legacy repair can submit after-repair evidence while preserving its null journey fields.
 
 ## Deployment and configuration

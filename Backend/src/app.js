@@ -1,3 +1,4 @@
+import { cleanReviewUploads } from "./services/reviewService.js";
 import http from "http";
 import { Server } from "socket.io";
 import { createApp } from "./createApp.js";
@@ -65,6 +66,7 @@ async function runScheduledDraftCleanup() {
 // Run once at startup, then every five minutes.
 function runScheduledCleanup() {
   void runScheduledDraftCleanup();
+  void cleanReviewUploads().catch(() => console.error("Review photo cleanup cycle failed"));
   void cleanRepairEvidence().catch(() => console.error("Repair evidence cleanup cycle failed"));
 }
 runScheduledCleanup();
