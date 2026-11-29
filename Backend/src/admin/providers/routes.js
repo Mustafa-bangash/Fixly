@@ -5,6 +5,7 @@ import { adminSessionCookieName, requireAdminSession, requirePermission, require
 import { createProviderControllers } from "./controllers.js";
 import { createProviderRepository } from "./repository.js";
 import { createProviderService } from "./service.js";
+import { addProviderActivityRoutes } from "./activity.js";
 import { validateList, validateIds, validateHistoryPage, validateReason,
   validateInterviewSchedule, validateInterviewReschedule, validateInterviewResult,
   validateAssessmentSchedule, validateSkillApproval, validateSkillReason, validateFinalApproval } from "./validation.js";
@@ -12,13 +13,15 @@ import { validateList, validateIds, validateHistoryPage, validateReason,
 export function providerRoutes({ origin, auth, db, fetchDocument }) {
   const router = Router();
   const controllers = createProviderControllers(createProviderService(createProviderRepository(db), fetchDocument));
-  const access = [requireAdminSession(auth, adminSessionCookieName(origin)), requirePermission(PANEL_PERMISSION)];
+  const cookieName = adminSessionCookieName(origin);
+  const access = [requireAdminSession(auth, cookieName), requirePermission(PANEL_PERMISSION)];
   const read = requirePermission("providers:read");
   const write = (permission) => [requireAdminOrigin(origin), ...access, requirePermission(permission), requireAdminCsrf, validateIds];
   const review = write("providers:documents:review");
 
   router.get("/", access, read, validateList, controllers.list);
   router.get("/:providerId", access, read, validateIds, controllers.details);
+  addProviderActivityRoutes(router, { access, db, cookieName });
   router.get("/:providerId/documents/:documentId/preview", access,
     requirePermission("providers:documents:read"), validateIds, controllers.preview);
   router.patch("/:providerId/documents/:documentId/approve", review, controllers.approve);
