@@ -3,7 +3,7 @@ import jwt from "jsonwebtoken";
 import { prisma } from "../config/prisma.js";
 import { AUTH_COOKIE_NAME } from "../utils/cookieOptions.js";
 
-function getCookieValue(cookieHeader, name) {
+export function getCookieValue(cookieHeader, name) {
   if (!cookieHeader) return null;
 
   for (const item of cookieHeader.split(";")) {

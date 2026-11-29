@@ -8,7 +8,8 @@ const read = path => readFile(new URL(path, import.meta.url), 'utf8');
 const apiUrl = url((await read('../src/api/axiosInstance.js')).replace("'axios'", JSON.stringify(import.meta.resolve('axios'))).replace('import.meta.env.VITE_API_URL', 'undefined'));
 const { default: api } = await import(apiUrl);
 const requestUrl = url((await read('../src/api/repairRequestApi.js')).replace('"./axiosInstance.js"', JSON.stringify(apiUrl)));
-const utilsUrl = url((await read('../src/utils/completedHistory.js')).replace("'../api/repairRequestApi.js'", JSON.stringify(requestUrl)));
+const utilsUrl = url((await read('../src/utils/completedHistory.js'))
+  .replace("'./reviews.js'", JSON.stringify(import.meta.resolve('../src/utils/reviews.js'))).replace("'../api/repairRequestApi.js'", JSON.stringify(requestUrl)));
 const { completedRepairPresentation, warrantyPresentation, historyDate, loadCompletedHistory, HISTORY_TIME_ZONE } = await import(utilsUrl);
 const hooks = url('export const useState=v=>globalThis.historyUI.useState(v);export const useEffect=(fn,deps)=>globalThis.historyUI.useEffect(fn,deps);');
 const redux = url('export const useSelector=fn=>fn({auth:{user:globalThis.historyUI.user}});export const useDispatch=()=>globalThis.historyUI.dispatch;');
@@ -18,7 +19,7 @@ for (const [specifier, target] of Object.entries({ react: hooks, 'react-redux': 
 const hookUrl = url(hookSource);
 const source = await read('../src/pages/customer/CustomerHistoryPage.jsx');
 let code = source;
-for (const [specifier, target] of Object.entries({ react: hooks, 'react-router-dom': url("export const Link='a';export const useNavigate=()=>globalThis.historyUI.navigate;"), '../../hooks/useCompletedHistory.js': hookUrl, '../../utils/completedHistory.js': utilsUrl, '../../utils/routes.js': import.meta.resolve('../src/utils/routes.js') })) code = code.replace(`'${specifier}'`, JSON.stringify(target));
+for (const [specifier, target] of Object.entries({ '../../components/reviews/BookingReviewActions.jsx': url('export default function BookingReviewActions() { return null; }'), react: hooks, 'react-router-dom': url("export const Link='a';export const useNavigate=()=>globalThis.historyUI.navigate;"), '../../hooks/useCompletedHistory.js': hookUrl, '../../utils/completedHistory.js': utilsUrl, '../../utils/routes.js': import.meta.resolve('../src/utils/routes.js') })) code = code.replace(`'${specifier}'`, JSON.stringify(target));
 const transformed = await transformWithOxc(code, 'CustomerHistoryPage.jsx', { jsx: { runtime: 'automatic' } });
 const { default: Page } = await import(url(transformed.code.replace(/from (["'])react\/jsx-runtime\1/g, `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)));
 const rawText = node => typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(rawText).join(' ') : node?.props ? rawText(node.props.children) : '';
@@ -87,7 +88,7 @@ test('non-completed requests and missing completed jobs are never displayed as c
 test('detail uses selected request UUID internally with the completed-history selector', async () => {
   const h = harness(); await h.settle(); h.click('View Details'); assert.match(text(h.tree), /Loading repair details/); assert.equal(h.button('Print Receipt').props.disabled, true); await h.settle();
   assert.equal(h.calls.at(-1).url, `/repair-requests/${uuid}`); assert.deepEqual(h.calls.at(-1).params, { history: 'completed' });
-  assert.match(text(h.tree), /Saved customer review/); assert.match(text(h.tree), /Fixture service address, Islamabad/); h.click('Close'); assert.equal(h.button('Print Receipt'), undefined); h.unmount();
+  assert.equal(all(h.tree, node => node.type?.name === 'BookingReviewActions')[0].props.bookingId, `job-${uuid}`); assert.match(text(h.tree), /Fixture service address, Islamabad/); h.click('Close'); assert.equal(h.button('Print Receipt'), undefined); h.unmount();
 });
 test('internal request and job UUIDs remain hidden in the table and both modals', async () => {
   const h = harness(); await h.settle(); assert.equal(text(h.tree).includes(uuid), false); assert.equal(text(h.tree).includes('FX-'), false);
@@ -123,9 +124,9 @@ test('a PAID record with a missing paidAt or amount cannot produce a paid receip
   for (const change of [{ paidAt: null }, { amount: null }]) { const record = fixture(); Object.assign(record.completedJob.payment, change); assert.equal(completedRepairPresentation(record).receiptAvailable, false); }
 });
 test('customer review and provider aggregate are distinct; missing ratings do not create stars', async () => {
-  const record = fixture(); const mapped = completedRepairPresentation(record); assert.equal(mapped.providerRatingText, '★ 4.5'); assert.equal(mapped.reviewText, '★★★★ "Saved customer review"');
+  const record = fixture(); const mapped = completedRepairPresentation(record); assert.equal(mapped.providerRatingText, '★ 4.5 · 2 reviews');
   record.completedJob.customerRating = null; record.completedJob.provider.ratingAverage = null; record.completedJob.provider.ratingCount = 0;
-  const h = harness({ records: [record] }); await h.settle(); h.click('View Details'); await h.settle(); assert.match(text(h.tree), /Not rated/); assert.equal(text(h.tree).includes('★'), false); h.unmount();
+  const h = harness({ records: [record] }); await h.settle(); h.click('View Details'); await h.settle(); assert.match(text(h.tree), /No Reviews Yet/); assert.equal(text(h.tree).includes('★'), false); h.unmount();
 });
 test('active warranty uses real dates and the original claim modal but cannot submit', async () => {
   const h = harness(); await h.settle(); h.click('View Details'); await h.settle(); assert.match(text(h.tree), /Active ·/); assert.match(text(h.tree), /days remaining out of/);

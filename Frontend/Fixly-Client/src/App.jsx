@@ -94,7 +94,13 @@ const router = createBrowserRouter([
         children: [
           { path: ROUTES.dashboard, element: <CustomerDashboardPage /> },
           { path: ROUTES.customerBookings, element: <BookingsPage role="customer" /> },
-          { path: ROUTES.customerBookingDetail, element: <BookingsPage role="customer" /> },
+          {
+            path: ROUTES.customerBookingDetail,
+            children: [
+              { index: true, element: <BookingsPage role="customer" /> },
+              { path: 'tracking', element: <BookingsPage role="customer" tracking /> },
+            ],
+          },
           { path: ROUTES.requests, element: <CustomerRequestsPage /> },
           { path: ROUTES.messages, element: <MessagesPage /> },
           { path: ROUTES.history, element: <CustomerHistoryPage /> },
@@ -115,7 +121,13 @@ const router = createBrowserRouter([
           { path: ROUTES.providerRequests, element: <ProviderRequestsPage /> },
           { path: ROUTES.providerJobDetail, element: <ProviderJobDetailPage /> },
           { path: ROUTES.providerBookings, element: <BookingsPage role="provider" /> },
-          { path: ROUTES.providerBookingDetail, element: <BookingsPage role="provider" /> },
+          {
+            path: ROUTES.providerBookingDetail,
+            children: [
+              { index: true, element: <BookingsPage role="provider" /> },
+              { path: 'tracking', element: <BookingsPage role="provider" tracking /> },
+            ],
+          },
           { path: ROUTES.providerBids, element: <ProviderBidsPage /> },
           { path: ROUTES.providerBidDetail, element: <ProviderBidsPage /> },
           { path: ROUTES.providerMessages, element: <MessagesPage role="PROVIDER" /> },

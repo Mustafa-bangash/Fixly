@@ -1,3 +1,4 @@
+import { publishedReviewFilter } from '../src/services/providerRatings.js';
 import test, { before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
@@ -151,7 +152,7 @@ test('only an aligned Job identifies the owner-selected offer', async () => {
 });
 test('multiple bids from one provider remain distinct and receive one batched rating lookup', async () => {
   bids = [bid('one'), bid('two')]; const result = await get(); assert.deepEqual(new Set(result.body.offers.map(offer => offer.id)), new Set(['one', 'two'])); assert.equal(result.body.offers.length, 2);
-  assert.deepEqual(queries.filter(query => query.kind === 'ratings')[0].where, { providerId: { in: ['provider-1'] } }); assert.equal(queries.filter(query => query.kind === 'ratings').length, 1);
+  assert.deepEqual(queries.filter(query => query.kind === 'ratings')[0].where, { ...publishedReviewFilter, providerId: { in: ['provider-1'] } }); assert.equal(queries.filter(query => query.kind === 'ratings').length, 1);
 });
 test('missing provider relation returns safe integrity failure without fabricated provider or partial page', async () => {
   bids[0].provider = null; const result = await get(); assert.equal(result.status, 500); assert.equal(result.body.offers, undefined); assert.equal(JSON.stringify(result.body).includes('PRIVATE'), false); assert.equal(queries.filter(query => query.kind === 'ratings').length, 0);

@@ -2,9 +2,9 @@
 
 ## Scope and architecture
 
-The customer bid acceptance transaction creates a `Job` and links it to the selected `Bid`, the `RepairRequest`, and both participants. These endpoints read that persisted job. They reuse the existing transaction's output without changing the write path. Pending and rejected bids do not generate bookings.
+The customer bid acceptance transaction creates a `Job` and links it to the selected `Bid`, the `RepairRequest`, and both participants. These endpoints read that persisted job. Bid acceptance also records enrollment for new bookings created with the [local journey preview enabled](job-journey-tracking.md). Pending and rejected bids do not generate bookings.
 
-The read service uses `Job`, `RepairRequest`, `Bid`, `ServiceCategory`, `User`, `ProviderProfile`, and `RequestMedia`. It uses the existing ownership indexes, Prisma client, authentication middleware, and pagination utility. No schema migration is required.
+The read service uses `Job`, `RepairRequest`, `Bid`, `ServiceCategory`, `User`, `ProviderProfile`, and `RequestMedia`. It uses the existing ownership indexes, Prisma client, authentication middleware, and pagination utility. Apply the [journey migration](job-journey-tracking.md#database-and-activation) for the journey fields.
 
 ## Endpoints
 
@@ -40,6 +40,11 @@ Examples use fixture values. A list response is identical in shape for both role
       "confirmedAt": "2026-11-24T10:00:00.000Z",
       "startedAt": null,
       "completedAt": null,
+      "journeyStage": null,
+      "journeyStartedAt": null,
+      "arrivedAt": null,
+      "identityDecision": null,
+      "identityDecidedAt": null,
       "agreedPrice": "2500.01",
       "request": {
         "id": "4d4e29cc-0881-4d56-bfe4-8429c739551c",
@@ -65,6 +70,11 @@ Provider detail example.
     "confirmedAt": "2026-11-24T10:00:00.000Z",
     "startedAt": null,
     "completedAt": null,
+    "journeyStage": null,
+    "journeyStartedAt": null,
+    "arrivedAt": null,
+    "identityDecision": null,
+    "identityDecidedAt": null,
     "agreedPrice": "2500.01",
     "request": {
       "id": "4d4e29cc-0881-4d56-bfe4-8429c739551c",
@@ -88,12 +98,13 @@ Provider detail example.
       "etaMinutes": 45,
       "createdAt": "2026-11-24T09:55:00.000Z"
     },
-    "customer": { "id": "a6620641-44b3-45fa-bb80-f920b4dc6dee", "fullName": "Customer fixture" }
+    "customer": { "id": "a6620641-44b3-45fa-bb80-f920b4dc6dee", "fullName": "Customer fixture" },
+    "canStartJourney": false
   }
 }
 ```
 
-Customer detail includes `provider: { id, fullName }` and the customer's own `request.detailedAddress`. Provider detail exposes the service area. The agreed price is the accepted bid's Decimal serialized as a string. The bid UI uses PKR, and the schema has no per-booking currency or request title field.
+Customer detail includes `provider: { id, fullName }`. Both participants' booking details expose the authorized [service destination](service-location-selection.md). The agreed price is the accepted bid's Decimal serialized as a string. The bid UI uses PKR, and the schema has no per-booking currency or request title field.
 
 ## Authorization and privacy
 
@@ -114,7 +125,7 @@ The booking suite and six bidding, offer, acceptance, and cancellation regressio
 
 To verify manually, sign in with the customer and provider accounts for a known booking in separate browser sessions. Visit each role's list with `?page=1&limit=20&status=CONFIRMED`, then open the corresponding detail URL with the returned booking ID. Compare `agreedPrice` with the accepted offer. Sign in as an unrelated account of the same role and confirm detail returns 404. Use the existing session cookie and keep credentials out of logs and screenshots.
 
-The [confirmed booking frontend integration](confirmed-booking-frontend.md) uses the role-specific lists and opens customer detail with `job.id` from bid acceptance. It renders the persisted `booking.status` and formats the accepted bid's decimal string. The separate [Start Job endpoint](job-lifecycle-management.md) advances an eligible booking to In progress. Attachment delivery, payment, and reviews are future phases.
+The [confirmed booking frontend integration](confirmed-booking-frontend.md) uses the role-specific lists and opens customer detail with `job.id` from bid acceptance. It renders the persisted `booking.status` and formats the accepted bid's decimal string. The separate [Start Job endpoint](job-lifecycle-management.md) advances an eligible legacy booking or an [identity-confirmed journey booking with before-repair evidence](repair-progress-evidence.md) to In progress. Provider detail includes `canStartJourney` for the [journey preview](job-journey-tracking.md). Attachment delivery, payment, and reviews are future phases.
 
 ## Files
 

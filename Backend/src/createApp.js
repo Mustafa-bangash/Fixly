@@ -1,3 +1,5 @@
+import { readProviderReviews } from "./controllers/reviewController.js";
+import { requireAuth, requireRole } from "./middleware/authMiddleware.js";
 import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
@@ -30,6 +32,8 @@ export function createApp({ clientOrigin = process.env.CLIENT_URL, admin } = {})
   app.use("/api/conversations", conversationRoutes);
   app.use("/api/repair-requests", repairRequestRoutes);
   app.use("/api/customer/bookings", createBookingRouter("CUSTOMER"));
+  app.get("/api/providers/:providerId/reviews", requireAuth, requireRole("CUSTOMER"), readProviderReviews);
+  app.get("/api/provider/reviews", requireAuth, requireRole("PROVIDER"), readProviderReviews);
   app.use("/api/provider", providerRequestRoutes);
   return app;
 }

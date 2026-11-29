@@ -1,3 +1,4 @@
+import { publishedReviewFilter } from '../src/services/providerRatings.js';
 import test, { before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
@@ -149,7 +150,7 @@ test('history order follows completion time, then descending request ID, not req
   assert.equal((await get()).body.requests[0].id, first); rows[0].job.completedAt = rows[1].job.completedAt; assert.equal((await get()).body.requests[0].id, second);
 });
 test('rating aggregation is batched once for page providers and skipped for empty pages', async () => {
-  rows = [fixture(), fixture(second)]; await get(); assert.equal(aggregateCalls.length, 1); assert.deepEqual(aggregateCalls[0].where, { providerId: { in: ['provider-1'] } });
+  rows = [fixture(), fixture(second)]; await get(); assert.equal(aggregateCalls.length, 1); assert.deepEqual(aggregateCalls[0].where, { ...publishedReviewFilter, providerId: { in: ['provider-1'] } });
   aggregateCalls = []; assert.equal((await get('?history=completed&page=2')).body.requests.length, 0); assert.equal(aggregateCalls.length, 0);
 });
 test('ordinary completed status filtering retains inconsistent records without new fields or rating queries', async () => {

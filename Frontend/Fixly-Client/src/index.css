@@ -26,3 +26,58 @@
     outline-offset: 2px;
   }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .tracking-page-enter {
+    animation: tracking-enter 180ms ease-out both;
+  }
+
+  .tracking-stage-enter {
+    animation: tracking-enter 200ms ease-out both;
+  }
+
+  .tracking-progress-fill {
+    transform-origin: left center;
+    animation: tracking-fill 320ms ease-out both;
+  }
+
+  .tracking-checkmark {
+    animation: tracking-check 200ms ease-out both;
+  }
+
+  .tracking-current-step {
+    animation: tracking-highlight 270ms ease-out both;
+  }
+}
+
+@keyframes tracking-enter {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes tracking-fill {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+@keyframes tracking-check {
+  from { opacity: 0; transform: scale(.75); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes tracking-highlight {
+  from { transform: scale(.92); }
+  to { transform: scale(1); }
+}
+
+.booking-map-marker {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 2px solid white;
+  border-radius: 50%;
+  color: white;
+  font: 700 13px/1 system-ui, sans-serif;
+  box-shadow: 0 1px 5px #0b2a4a66;
+}

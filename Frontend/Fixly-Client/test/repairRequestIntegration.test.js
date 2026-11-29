@@ -15,14 +15,24 @@ const hooks=url(`export const useState=v=>globalThis.repairUI.useState(v);export
 const router=url(`export const useLocation=()=>globalThis.repairUI.location;export const useNavigate=()=>globalThis.repairUI.navigate;export const Link='a';`);
 const redux=url(`const dispatch=()=>{};export const useDispatch=()=>dispatch;export const useSelector=fn=>fn({auth:{user:{id:'customer-1',role:'CUSTOMER',fullName:'Customer'}}});`);
 const auth=url(`export const selectCurrentUser=s=>s.auth.user;export const restoreSession=()=>({type:'restoreSession'});`);
-const uiSource=(await source('../src/components/repair-requests/RepairRequestUI.jsx')).replace("'react'",JSON.stringify(import.meta.resolve('react')));
+const progressTransformed=await transformWithOxc(await source('../src/components/ProgressSteps.jsx'),'ProgressSteps.jsx',{jsx:{runtime:'automatic'}});
+const progressUrl=url(progressTransformed.code.replace(/from (["'])react\/jsx-runtime\1/g,`from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`));
+const uiSource=(await source('../src/components/repair-requests/RepairRequestUI.jsx')).replace("'react'",JSON.stringify(import.meta.resolve('react'))).replace("'../ProgressSteps.jsx'",JSON.stringify(progressUrl));
 const uiTransformed=await transformWithOxc(uiSource,'RepairRequestUI.jsx',{jsx:{runtime:'automatic'}});
 const uiUrl=url(uiTransformed.code.replace(/from (["'])react\/jsx-runtime\1/g,`from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`));
 const presentation=await import(uiUrl);
 
+const providerApiUrl=url((await source('../src/api/providerRequestApi.js')).replace("'./axiosInstance.js'",JSON.stringify(apiUrl)));
+const locationFields=url(`export default function ServiceLocationFields({address,changeAddress,disabled,savedAddress}){
+ const el=(type,props)=>({type,props});
+ return el('section',{children:[
+  el('textarea',{id:'detailedAddress',value:address,disabled,onChange:event=>changeAddress(event.target.value)}),
+  savedAddress && el('button',{children:'Use my saved address',onClick:()=>changeAddress(savedAddress)})
+ ]});
+}`);
 async function compile(path,extra={}){
  let code=await source(path);
- const mapping={'../../utils/customerRequests.js':customerRequestsUrl,'../../components/repair-requests/RepairRequestUI.jsx':uiUrl,react:hooks,'react-router-dom':router,'react-redux':redux,'../../api/repairRequestApi.js':repairApiUrl,'../../api/profileApi.js':profileApiUrl,'../../store/authSlice.js':auth,'../../utils/routes.js':import.meta.resolve('../src/utils/routes.js'),'../../utils/serviceCategories.js':import.meta.resolve('../src/utils/serviceCategories.js'),'../../utils/repairRequest.js':import.meta.resolve('../src/utils/repairRequest.js'),...extra};
+ const mapping={'../../components/location/ServiceLocationFields.jsx':locationFields,'../../utils/serviceLocation.js':import.meta.resolve('../src/utils/serviceLocation.js'),'../../api/providerRequestApi.js':providerApiUrl,'../../utils/customerRequests.js':customerRequestsUrl,'../../components/repair-requests/RepairRequestUI.jsx':uiUrl,react:hooks,'react-router-dom':router,'react-redux':redux,'../../api/repairRequestApi.js':repairApiUrl,'../../api/profileApi.js':profileApiUrl,'../../store/authSlice.js':auth,'../../utils/routes.js':import.meta.resolve('../src/utils/routes.js'),'../../utils/serviceCategories.js':import.meta.resolve('../src/utils/serviceCategories.js'),'../../utils/repairRequest.js':import.meta.resolve('../src/utils/repairRequest.js'),...extra};
  for(const [specifier,target]of Object.entries(mapping))code=code.replace(`'${specifier}'`,JSON.stringify(target));
  const result=await transformWithOxc(code,path,{jsx:{runtime:'automatic'}});
  return (await import(url(result.code.replace(/from (["'])react\/jsx-runtime\1/g,`from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)))).default;
@@ -49,7 +59,7 @@ const categories=[{id:'plumbing-id',name:'Plumbing',description:'Pipes and leaks
 const fields={categoryId:'plumbing-id',description:'Leaking kitchen pipe',serviceArea:'Islamabad',detailedAddress:'House 10',isComplexJob:false,isEmergency:false,emergencyType:null};
 const draft={id:'draft-1',status:'DRAFT',...fields};
 const submitted={...draft,status:'OPEN',submittedAt:'2026-10-28T00:00:00Z',biddingDeadline:'2026-10-30T00:00:00Z',biddingDurationMinutes:2880};
-const children=node=>['RepairSteps','RepairSummary','RequestReference','UploadIcon'].includes(node?.type?.name)?node.type(node.props):node?.props?.children;
+const children=node=>['ProgressSteps','RepairSteps','RepairSummary','RequestReference','UploadIcon','ServiceLocationFields'].includes(node?.type?.name)?node.type(node.props):node?.props?.children;
 const text=node=>['string','number'].includes(typeof node)?String(node):Array.isArray(node)?node.map(text).join(' '):node?.props?text(children(node)):'';
 function all(node,predicate){if(Array.isArray(node))return node.flatMap(child=>all(child,predicate));if(!node||typeof node!=='object')return [];return [...(predicate(node)?[node]:[]),...all(children(node),predicate)];}
 const storage=new Map();globalThis.sessionStorage={getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)};
@@ -73,7 +83,7 @@ function harness(Component=Page,{search='',keepMarker=false,initialResponse,from
   useRef(initial){const index=cursor++;return slots[index]||=( {current:initial});},
   useEffect(callback,deps){const index=cursor++;const old=slots[index];if(!old||deps.some((value,i)=>value!==old.deps[i])){old?.cleanup?.();slots[index]={deps};queue.push(()=>{slots[index].cleanup=callback();});}},
  };
- function render(){cursor=0;queue=[];globalThis.repairUI=ui;tree=Component({});queue.forEach(run=>run());return tree;}
+ function render(){cursor=0;queue=[];globalThis.repairUI=ui;tree=Component({});if(Component===Page&&tree)tree=tree.type(tree.props);queue.forEach(run=>run());return tree;}
  render();
  return {calls,navigation,render,get tree(){return tree;},respond:fn=>{respond=fn;},
   async settle(){await new Promise(resolve=>setTimeout(resolve,0));render();},
@@ -108,7 +118,7 @@ test('draft creation uses exact payload and blocks repeated clicks',async()=>{
  const handler=all(h.tree,node=>node.type==='form')[0].props.onSubmit;
  const first=handler({preventDefault(){}});await Promise.resolve();await handler({preventDefault(){}});
  assert.equal(h.calls.filter(call=>call.url==='/repair-requests/drafts').length,1);
- assert.deepEqual(JSON.parse(h.calls.at(-1).data),fields);finish({draft});await first;h.render();assert.match(text(h.tree),/Your repair details are saved/);
+ assert.deepEqual(JSON.parse(h.calls.at(-1).data),{...fields,landmark:null,latitude:null,longitude:null,locationSource:'MANUAL'});finish({draft});await first;h.render();assert.match(text(h.tree),/Your repair details are saved/);
 });
 test('recoverable draft errors preserve input; uncertain creation blocks blind retry',async()=>{
  const h=harness();await h.settle();await h.fill();h.respond(async()=>{throw {response:{status:400,data:{message:'Invalid address'}}};});await h.save();
@@ -223,7 +233,8 @@ test('saved details show a compact read-only summary with secondary reference an
  assert.equal(all(h.tree,node=>node.type==='h1'&&text(node).includes('draft-1')).length,0);
  assert.equal(h.button('Start another draft'),undefined);assert.equal(h.button('Start a new request'),undefined);
  assert.equal(all(h.tree,node=>node.type==='form').length,0);assert.equal(h.button('Submit Request'),undefined);
- assert.match(text(h.tree),/won’t be able to continue it after a refresh/);
+ assert.match(text(h.tree),/reopen this draft while it is active/);
+ assert.ok(h.button('Edit service location'));
 });
 
 test('selected photos can be removed before upload and cannot be removed while upload is pending',async()=>{
@@ -295,4 +306,47 @@ test('unknown transfer totals are indeterminate and 100 percent is not upload co
 test('progress and media controls provide accessible states and responsive layout',()=>{
  const steps=presentation.RepairSteps({current:2});const items=all(steps,node=>node.type==='li');assert.equal(items.length,3);assert.equal(items[1].props['aria-current'],'step');assert.match(text(items[0]),/completed/);
  const summary=presentation.RepairSummary({request:draft,categoryName:'Plumbing'});assert.equal(summary.props['aria-label'],'Repair summary');assert.ok(all(summary,node=>node.props?.className?.includes('sm:grid-cols-2')).length);
+});
+
+test('reopens the saved location and replacing the address clears the old coordinates', async () => {
+ const id='8e5b55e7-5313-4588-8d42-9c69e2eac884';
+ const location={serviceArea:'Islamabad',detailedAddress:'Stored location',landmark:'Park',latitude:33.7,longitude:73.1,locationSource:'MAP_PIN'};
+ const h=harness(Page,{search:`?draft=${id}`,initialResponse:async config=>{
+  if(config.url==='/repair-requests/categories') return {categories};
+  if(config.url==='/profile/me') return {profile:{id:'customer-1',customerProfile:{}}};
+  if(config.url===`/repair-requests/${id}`) return {request:{...draft,...location,id,media:[]}};
+  if(config.url===`/repair-requests/${id}/location`) return {draft:{...JSON.parse(config.data),id,status:'DRAFT'}};
+  throw new Error('Unexpected request');
+ }});
+ await h.settle();
+ h.button('Edit service location').props.onClick();
+ h.render();
+ const locationEditor=()=>all(h.tree,node=>node.type?.name==='ServiceLocationFields')[0];
+ assert.equal(locationEditor().props.address,'Stored location');
+ assert.equal(locationEditor().props.landmark,'Park');
+ assert.deepEqual(locationEditor().props.point,{latitude:33.7,longitude:73.1,source:'MAP_PIN',confirmed:true});
+ h.input('detailedAddress','Different address');
+ assert.equal(locationEditor().props.point,null);
+ await h.save();
+ const patch=h.calls.find(call=>call.method==='patch');
+ assert.deepEqual(JSON.parse(patch.data),{serviceArea:'Islamabad',detailedAddress:'Different address',landmark:'Park',latitude:null,longitude:null,locationSource:'MANUAL'});
+ assert.match(text(h.tree),/Different address/);
+});
+
+test('does not save an unconfirmed pin and sends a confirmed pin with the draft',async()=>{
+ const h=harness();
+ await h.settle();
+ await h.fill();
+ const editor=()=>all(h.tree,node=>node.type?.name==='ServiceLocationFields')[0];
+ const pin={latitude:33.68,longitude:73.03,source:'MAP_PIN'};
+ editor().props.setPoint({...pin,confirmed:false});h.render();
+ await h.save();
+ assert.match(text(h.tree),/Confirm the service pin/);
+ assert.equal(h.calls.some(call=>call.method==='post'),false);
+ editor().props.setPoint({...pin,confirmed:true});h.render();
+ await h.save();
+ const saved=JSON.parse(h.calls.find(call=>call.method==='post').data);
+ assert.equal(saved.locationSource,'MAP_PIN');
+ assert.equal(saved.latitude,33.68);
+ assert.equal(saved.longitude,73.03);
 });

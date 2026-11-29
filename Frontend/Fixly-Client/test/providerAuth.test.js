@@ -13,7 +13,7 @@ const moduleUrl = code => `data:text/javascript,${encodeURIComponent(code)}`;
 const apiUrl = moduleUrl((await readFile(new URL('../src/api/axiosInstance.js', import.meta.url), 'utf8'))
   .replace("'axios'", JSON.stringify(import.meta.resolve('axios'))).replace('import.meta.env.VITE_API_URL', 'undefined'));
 const { default: api } = await import(apiUrl);
-const authApiUrl = moduleUrl((await readFile(new URL('../src/api/authApi.js', import.meta.url), 'utf8')).replace("'./axiosInstance.js'", JSON.stringify(apiUrl)).replace("adapter: 'fetch'", 'adapter: config => api.defaults.adapter(config)'));
+const authApiUrl = moduleUrl((await readFile(new URL('../src/api/authApi.js', import.meta.url), 'utf8')).replace("'./axiosInstance.js'", JSON.stringify(apiUrl)).replace("'./liveLocationApi.js'", JSON.stringify('data:text/javascript,export function stopLocationSharingOnLogout() {}')).replace("adapter: 'fetch'", 'adapter: config => api.defaults.adapter(config)'));
 const hooks = moduleUrl(`
 export const useState=v=>globalThis.providerUI.useState(v);
 export const useRef=v=>globalThis.providerUI.useRef(v);
@@ -505,7 +505,7 @@ test('switching recovery steps preserves request cooldown but never carries secr
 test('installed Axios fetch transport sends legacy verification/resend with credentials omit on both origin layouts', async () => {
   const originalAdapter = api.defaults.adapter, originalEnv = api.defaults.env, originalBase = api.defaults.baseURL;
   const requests = [];
-  const source = (await readFile(new URL('../src/api/authApi.js', import.meta.url), 'utf8')).replace("'./axiosInstance.js'", JSON.stringify(apiUrl));
+  const source = (await readFile(new URL('../src/api/authApi.js', import.meta.url), 'utf8')).replace("'./axiosInstance.js'", JSON.stringify(apiUrl)).replace("'./liveLocationApi.js'", JSON.stringify('data:text/javascript,export function stopLocationSharingOnLogout() {}'));
   const legacyApi = await import(moduleUrl(source));
   api.defaults.env = { ...originalEnv, fetch: async request => {
     requests.push(request);

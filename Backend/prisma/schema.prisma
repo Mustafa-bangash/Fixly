@@ -318,6 +318,8 @@ model RepairRequest {
   // Service location
   serviceArea     String?
   detailedAddress String?
+  landmark        String?
+  locationSource  ServiceLocationSource?
 
   // Draft lifecycle
   lastActivityAt DateTime  @default(now())
@@ -331,6 +333,12 @@ model RepairRequest {
   @@index([customerId])
   @@index([status, lastActivityAt])
   @@index([status, biddingDeadline])
+}
+
+enum ServiceLocationSource {
+  MANUAL
+  MAP_PIN
+  GPS
 }
 
 enum EmergencyType {
@@ -424,12 +432,21 @@ model Job {
   confirmedAt      DateTime        @default(now())
   startedAt        DateTime?
   completedAt      DateTime?
+  journeyStage     JobJourneyStage?
+  journeyStartedAt DateTime?
+  arrivedAt        DateTime?
+  identityDecidedAt DateTime?
+  serviceOutcome   ServiceOutcome?
+  outcomeReportedAt DateTime?
   followUpSentAt   DateTime?
   followUpResolved Boolean?
 
+  repairEvidence RepairEvidence[]
+  liveLocations BookingLiveLocation[]
   locationPings ProviderLocationPing[]
   messages      Message[]
   rating        Rating?
+  reviewUploads ReviewUpload[]
   repairHistory RepairHistory?
   warranty      Warranty?
   payment       Payment?
@@ -440,11 +457,66 @@ model Job {
   @@index([status])
 }
 
+model RepairEvidence {
+  id              String               @id @default(uuid())
+  jobId           String
+  job             Job                  @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  stage           MediaStage
+  state           RepairEvidenceState  @default(UPLOADING)
+  submissionKey   String
+  payloadHash     String
+  description     String
+  formats         String[]
+  createdAt       DateTime             @default(now())
+  finalizedAt     DateTime?
+  cleanupAt       DateTime?
+
+  @@index([jobId, stage])
+  @@index([cleanupAt])
+}
+
+enum RepairEvidenceState {
+  UPLOADING
+  CLEANUP
+  FINALIZED
+}
+
+enum ServiceOutcome {
+  RESOLVED
+  PARTIALLY_RESOLVED
+  UNRESOLVED
+}
+
+enum JobJourneyStage {
+  CONFIRMED
+  ON_THE_WAY
+  ARRIVED
+  IDENTITY_CONFIRMED
+  IDENTITY_MISMATCH
+  SERVICE_OUTCOME
+}
+
 enum JobStatus {
   CONFIRMED
   IN_PROGRESS
   COMPLETED
   DISPUTED
+}
+
+model BookingLiveLocation {
+  jobId        String
+  job          Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  role         String
+  lease        String
+  consentAt    DateTime
+  expiresAt    DateTime
+  tokenVersion Int
+  position     Json?
+  receivedAt   DateTime?
+
+  @@id([jobId, role])
+  @@index([expiresAt])
+  @@index([receivedAt])
 }
 
 model ProviderLocationPing {
@@ -508,7 +580,25 @@ model Rating {
   provider      ProviderProfile @relation(fields: [providerId], references: [userId])
   stars         Int
   writtenReview String?
+  tags          String[]        @default([])
+  photoFormats  String[]        @default([])
+  publishedAt   DateTime?
+  submissionKey String?
+  payloadHash   String?
   createdAt     DateTime        @default(now())
+
+  @@index([providerId, publishedAt, id])
+}
+
+model ReviewUpload {
+  id         String   @id @default(uuid())
+  jobId      String
+  job        Job      @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  photoCount Int
+  active     Boolean  @default(true)
+  cleanupAt  DateTime
+
+  @@index([cleanupAt])
 }
 
 model RepairHistory {
@@ -662,10 +752,19 @@ model Dispute {
   raisedById String
   raisedBy   User          @relation(fields: [raisedById], references: [id])
   reason     String
+  kind       DisputeKind?
+  description String?
   status     DisputeStatus @default(OPEN)
   resolvedBy String?
   createdAt  DateTime      @default(now())
   resolvedAt DateTime?
+
+  @@unique([jobId, kind])
+}
+
+enum DisputeKind {
+  PROVIDER_IDENTITY_MISMATCH
+  SERVICE_COMPLETION_CONCERN
 }
 
 enum DisputeStatus {

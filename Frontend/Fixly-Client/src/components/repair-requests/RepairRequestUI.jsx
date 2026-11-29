@@ -1,23 +1,13 @@
 import { useEffect, useRef } from 'react';
 
+import ProgressSteps from '../ProgressSteps.jsx';
+
 export function RepairSteps({ current }) {
-  return (
-    <nav aria-label="Request progress" className="rounded-xl border border-line bg-white px-3 py-4 sm:px-6">
-      <ol className="flex items-start">
-        {['Repair Details', 'Add Media', 'Submit Request'].map((label, index) => {
-          const step = index + 1;
-          const complete = step < current;
-          return (
-            <li key={label} aria-current={step === current ? 'step' : undefined} className="relative flex flex-1 flex-col items-center gap-2 text-center">
-              {index > 0 && <span aria-hidden="true" className={`absolute right-1/2 top-4 -z-0 h-px w-full ${step <= current ? 'bg-brand' : 'bg-line'}`} />}
-              <span aria-hidden="true" className={`relative z-10 flex h-8 w-8 items-center justify-center rounded-full text-sm font-semibold ${complete || step === current ? 'bg-brand text-white' : 'bg-page text-muted ring-1 ring-line'}`}>{complete ? '✓' : step}</span>
-              <span className={`text-[11px] font-semibold sm:text-sm ${step <= current ? 'text-navy' : 'text-muted'}`}>{label}<span className="sr-only">{complete ? ' — completed' : step === current ? ' — current step' : ' — upcoming'}</span></span>
-            </li>
-          );
-        })}
-      </ol>
-    </nav>
-  );
+  const steps = ['Repair Details', 'Add Media', 'Submit Request'].map((label, index) => ({
+    label,
+    state: index + 1 < current ? 'completed' : index + 1 === current ? 'current' : 'upcoming',
+  }));
+  return <ProgressSteps label="Request progress" steps={steps} />;
 }
 
 export function RepairSummary({ request, categoryName, submitted = false }) {
@@ -31,6 +21,7 @@ export function RepairSummary({ request, categoryName, submitted = false }) {
         <div><dt className="text-xs text-muted">Service</dt><dd className="mt-1 font-semibold text-navy">{categoryName}</dd></div>
         <div><dt className="text-xs text-muted">Service area</dt><dd className="mt-1 text-ink">{request.serviceArea}</dd></div>
         <div className="min-w-0 sm:col-span-2"><dt className="text-xs text-muted">Service address</dt><dd className="mt-1 whitespace-pre-wrap break-words text-ink">{request.detailedAddress}</dd></div>
+        {request.landmark && <div className="min-w-0 sm:col-span-2"><dt className="text-xs text-muted">Landmark</dt><dd className="mt-1 wrap-break-word text-ink">{request.landmark}</dd></div>}
         <div><dt className="text-xs text-muted">Emergency</dt><dd className={`mt-1 font-medium ${request.isEmergency ? 'text-danger' : 'text-ink'}`}>{request.isEmergency ? 'Yes — urgent help requested' : 'No'}</dd></div>
       </dl>
     </section>
