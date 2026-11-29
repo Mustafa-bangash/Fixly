@@ -436,6 +436,8 @@ model Job {
   journeyStartedAt DateTime?
   arrivedAt        DateTime?
   identityDecidedAt DateTime?
+  serviceOutcome   ServiceOutcome?
+  outcomeReportedAt DateTime?
   followUpSentAt   DateTime?
   followUpResolved Boolean?
 
@@ -478,12 +480,19 @@ enum RepairEvidenceState {
   FINALIZED
 }
 
+enum ServiceOutcome {
+  RESOLVED
+  PARTIALLY_RESOLVED
+  UNRESOLVED
+}
+
 enum JobJourneyStage {
   CONFIRMED
   ON_THE_WAY
   ARRIVED
   IDENTITY_CONFIRMED
   IDENTITY_MISMATCH
+  SERVICE_OUTCOME
 }
 
 enum JobStatus {
@@ -736,6 +745,7 @@ model Dispute {
 
 enum DisputeKind {
   PROVIDER_IDENTITY_MISMATCH
+  SERVICE_COMPLETION_CONCERN
 }
 
 enum DisputeStatus {

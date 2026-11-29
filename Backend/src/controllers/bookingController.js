@@ -1,3 +1,4 @@
+import { confirmCompletion, raiseCompletionConcern } from "../services/serviceCompletionService.js";
 import { decideIdentity, getBooking, listBookings, markArrival, startBooking, startJourney } from "../services/bookingService.js";
 import { clearBookingRoute } from "../services/bookingRouting.js";
 import { AppError } from "../utils/apperror.js";
@@ -10,6 +11,12 @@ export const startJourneyController = bookingOperation(startJourney, emptyJsonBo
 export const markArrivalController = bookingOperation(markArrival, emptyJsonBody("Arrival"));
 export const decideIdentityController = bookingOperation(decideIdentity, req => {
   if (!req.is("application/json")) throw new AppError("Expected a JSON identity decision.", 400);
+  return req.body;
+});
+
+export const confirmCompletionController = bookingOperation(confirmCompletion, emptyJsonBody("Confirm Completion"));
+export const raiseCompletionConcernController = bookingOperation(raiseCompletionConcern, req => {
+  if (!req.is("application/json")) throw new AppError("Expected a JSON concern.", 400);
   return req.body;
 });
 
@@ -31,6 +38,7 @@ function bookingOperation(operation, getInput) {
         role: req.user.role,
         bookingId: req.params.bookingId,
         query: req.query,
+        session: req.authSession,
         input: getInput?.(req),
       });
       if (operation === markArrival && !result.replayed) {

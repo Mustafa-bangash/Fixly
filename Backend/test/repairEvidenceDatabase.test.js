@@ -11,7 +11,7 @@ import { io as connectSocket } from "../../Frontend/Fixly-Client/node_modules/so
 
 const databaseUrl = process.env.FIXLY_EVIDENCE_TEST_DATABASE_URL;
 
-test("before-repair evidence API on disposable PostgreSQL", {
+test("repair evidence and completion API on disposable PostgreSQL", {
   skip: !databaseUrl && "Requires a migrated disposable fixly_booking_test_evidence database",
   timeout: 30_000,
 }, async t => {
@@ -82,8 +82,8 @@ test("before-repair evidence API on disposable PostgreSQL", {
     passwordHash: "fixture", isVerified: true,
     ...(role === "PROVIDER" && { providerProfile: { create: {} } }),
   } });
-  const [customer, foreignProvider, category] = await Promise.all([
-    user("CUSTOMER"), user("PROVIDER"), prisma.serviceCategory.create({ data: { name: randomUUID() } }),
+  const [customer, foreignProvider, category, foreignCustomer] = await Promise.all([
+    user("CUSTOMER"), user("PROVIDER"), prisma.serviceCategory.create({ data: { name: randomUUID() } }), user("CUSTOMER"),
   ]);
   async function fixture(stage = "IDENTITY_CONFIRMED", status = "CONFIRMED", provider = null) {
     provider ??= await user("PROVIDER");
@@ -114,11 +114,12 @@ test("before-repair evidence API on disposable PostgreSQL", {
     const data = response.headers.get("content-type")?.includes("application/json") ? await response.json() : await response.text();
     return { status: response.status, cache: response.headers.get("cache-control"), data };
   }
-  const submission = (job, provider, { key = randomUUID(), photos = [firstPhoto], description = "  Visible crack at the joint.  " } = {}) => {
+  const submission = (job, provider, { key = randomUUID(), photos = [firstPhoto], description = "  Visible crack at the joint.  ", outcome } = {}) => {
     const body = new FormData();
     body.set("description", description);
+    if (outcome !== undefined) body.set("outcome", outcome);
     for (const photo of photos) body.append("photos", photo, "fixture-image");
-    return api(job, provider, "/start", { method: "POST", body, key });
+    return api(job, provider, outcome === undefined ? "/start" : "/service-outcome", { method: "POST", body, key });
   };
   const startJson = (job, actor) => api(job, actor, "/start", { method: "POST", body: "{}" });
   const read = (job, actor, role) => api(job, actor, "/before-repair-evidence", { role });
@@ -306,5 +307,187 @@ test("before-repair evidence API on disposable PostgreSQL", {
     assert.equal(replay.data.booking.startedAt, historical.job.startedAt.toISOString());
     assert.deepEqual((await read(historical.job, historical.provider)).data, { evidence: null });
     assert.equal((await submission(historical.job, historical.provider)).status, 409);
+  });
+
+  const confirm = (job, actor = customer) => api(job, actor, "/confirm-completion",
+    { method: "POST", role: "customer", body: "{}" });
+  const concern = (job, details = { reason: "Still leaking" }) => api(job, customer, "/completion-concern",
+    { method: "POST", role: "customer", body: JSON.stringify(details) });
+  const afterEvidence = (job, actor, role) => api(job, actor, "/after-repair-evidence", { role });
+
+  await t.test("records each outcome privately and independently of completion", async () => {
+    for (const outcome of ["RESOLVED", "PARTIALLY_RESOLVED", "UNRESOLVED"]) {
+      const { job, provider } = await fixture("IDENTITY_CONFIRMED", "IN_PROGRESS");
+      const privateDescription = "  Private final repair description.  ";
+      const input = { key: randomUUID(), description: privateDescription, outcome };
+      const submitted = await submission(job, provider, input);
+      assert.equal(submitted.status, 200);
+      const saved = await persisted(job);
+      assert.equal(saved.status, "IN_PROGRESS");
+      assert.equal(saved.request.status, "IN_PROGRESS");
+      assert.equal(saved.completedAt, null);
+      assert.equal(saved.journeyStage, "SERVICE_OUTCOME");
+      assert.equal(saved.serviceOutcome, outcome);
+      const [batch] = saved.repairEvidence;
+      assert.equal(batch.stage, "AFTER");
+      assert.equal(batch.state, "FINALIZED");
+      assert.equal(+batch.finalizedAt, +saved.outcomeReportedAt);
+      assert.equal((await submission(job, provider, input)).data.replayed, true);
+      assert.equal((await submission(job, provider, { ...input, outcome: "RESOLVED", description: "Changed" })).status, 409);
+      const customerDetail = await api(job, customer, "", { role: "customer" });
+      assert.equal(customerDetail.data.booking.identityDecision, "CONFIRMED");
+      assert.equal(customerDetail.data.booking.serviceOutcome, outcome);
+      assert(!JSON.stringify(customerDetail.data).includes(privateDescription.trim()));
+      assert(!JSON.stringify(customerDetail.data).includes("repair-evidence"));
+      assert.equal((await afterEvidence(job, customer, "customer")).status, 404);
+      assert.equal((await afterEvidence(job, customer)).status, 403);
+      assert.equal((await afterEvidence(job, foreignProvider)).status, 404);
+      const privateRead = await afterEvidence(job, provider);
+      assert.equal(privateRead.cache, "private, no-store");
+      assert.equal(privateRead.data.evidence.description, privateDescription.trim());
+      assert(new URL(privateRead.data.evidence.photos[0].url).searchParams.has("signature"));
+      assert.equal((await confirm(job, foreignCustomer)).status, 404);
+      assert.equal((await confirm(job, provider)).status, 403);
+
+      const completed = await confirm(job);
+      assert.equal(completed.status, 200);
+      assert.equal(completed.data.booking.serviceOutcome, outcome);
+      const finalized = await persisted(job);
+      assert.equal(finalized.status, "COMPLETED");
+      assert.equal(finalized.request.status, "COMPLETED");
+      assert.equal(finalized.completedAt.toISOString(), completed.data.booking.completedAt);
+      assert(finalized.completedAt >= saved.outcomeReportedAt);
+      const replay = await confirm(job);
+      assert.equal(replay.data.replayed, true);
+      assert.equal(replay.data.booking.completedAt, completed.data.booking.completedAt);
+      assert.equal((await concern(job)).status, 409);
+      assert.equal((await submission(job, provider, input)).data.replayed, true);
+      assert.equal((await submission(job, provider, { ...input, key: randomUUID() })).status, 409);
+      assert.equal((await afterEvidence(job, provider)).status, 200);
+    }
+  });
+
+  await t.test("guards upload, blocks premature decisions and publishes after commit", async () => {
+    const pending = await fixture();
+    assert.equal((await submission(pending.job, pending.provider, { outcome: "RESOLVED" })).status, 409);
+    const { job, provider } = await fixture(null, "IN_PROGRESS");
+    const input = { outcome: "UNRESOLVED", key: randomUUID() };
+    assert.equal((await submission(job, foreignProvider, input)).status, 404);
+    assert.equal((await submission(job, customer, input)).status, 403);
+    assert.equal((await submission(job, provider, { ...input, outcome: "UNKNOWN" })).status, 400);
+    assert.equal((await submission(job, provider, { ...input, description: " " })).status, 400);
+    assert.equal((await submission(job, provider, { ...input, photos: [] })).status, 400);
+    const socket = connectSocket(`${base}/booking-location`, {
+      auth: { token: token(customer) }, transports: ["websocket"], forceNew: true, reconnection: false,
+    });
+    clients.push(socket);
+    await once(socket, "connect");
+    assert.deepEqual(await socket.timeout(1000).emitWithAck("journey:subscribe", job.id), { ok: true });
+    const notification = once(socket, "journey:changed");
+    const gate = { entered: Promise.withResolvers(), finish: Promise.withResolvers() };
+    uploadGate = gate;
+    const first = submission(job, provider, input);
+    try {
+      await Promise.race([gate.entered.promise, first.then(result => assert.fail(`Expected upload, got ${result.status}`))]);
+      assert.equal((await persisted(job)).serviceOutcome, null);
+      assert.equal((await confirm(job)).status, 409);
+      assert.equal((await concern(job)).status, 409);
+      assert.deepEqual((await afterEvidence(job, provider)).data, { evidence: null });
+      assert.equal((await submission(job, provider, input)).status, 409);
+    } finally {
+      gate.finish.resolve();
+    }
+    assert.equal((await first).status, 200);
+    assert.deepEqual(await notification, [{ bookingId: job.id }]);
+    assert.equal((await persisted(job)).journeyStage, null);
+    assert.deepEqual((await read(job, provider)).data, { evidence: null });
+    assert.equal((await confirm(job)).status, 200);
+    socket.disconnect();
+  });
+
+  await t.test("persists one concern and serializes it against completion", async () => {
+    const { job, provider } = await fixture("IDENTITY_CONFIRMED", "IN_PROGRESS");
+    assert.equal((await submission(job, provider, { outcome: "UNRESOLVED" })).status, 200);
+    assert.equal((await concern(job, { reason: " " })).status, 400);
+    const details = { reason: "  Still leaking  ", description: "  Water beneath the joint.  " };
+    const [first, retry] = await Promise.all([concern(job, details), concern(job, details)]);
+    assert.deepEqual([first.data.replayed, retry.data.replayed].sort(), [false, true]);
+    assert.equal((await concern(job, { reason: "Changed" })).status, 409);
+    assert.equal((await confirm(job)).status, 409);
+    const [report] = await prisma.dispute.findMany({ where: { jobId: job.id } });
+    assert.equal(report.kind, "SERVICE_COMPLETION_CONCERN");
+    assert.equal(report.raisedById, customer.id);
+    assert.equal(report.reason, details.reason.trim());
+    assert.equal(report.description, details.description.trim());
+    assert.equal(report.status, "OPEN");
+    const saved = await persisted(job);
+    assert.equal(saved.completedAt, null);
+    assert.equal(saved.request.status, "IN_PROGRESS");
+    const detail = await api(job, customer, "", { role: "customer" });
+    assert.equal(detail.data.booking.completionConcernOpen, true);
+
+    const race = await fixture("IDENTITY_CONFIRMED", "IN_PROGRESS");
+    assert.equal((await submission(race.job, race.provider, { outcome: "PARTIALLY_RESOLVED" })).status, 200);
+    const [completion, raised] = await Promise.all([confirm(race.job), concern(race.job)]);
+    assert.deepEqual([completion.status, raised.status].sort(), [200, 409]);
+    const state = await persisted(race.job);
+    assert.equal(state.status, completion.status === 200 ? "COMPLETED" : "IN_PROGRESS");
+    assert.equal(state.request.status, state.status);
+    assert.equal(await prisma.dispute.count({ where: { jobId: race.job.id } }), raised.status === 200 ? 1 : 0);
+  });
+
+  await t.test("rolls back failed writes and cleans abandoned after-repair images", async () => {
+    const { job, provider } = await fixture("IDENTITY_CONFIRMED", "IN_PROGRESS");
+    const input = { outcome: "RESOLVED", key: randomUUID(), photos: [firstPhoto, secondPhoto] };
+    failUpload = id => id.endsWith("/2");
+    try {
+      assert.equal((await submission(job, provider, input)).status, 503);
+    } finally {
+      failUpload = null;
+    }
+    await prisma.$executeRawUnsafe(`CREATE FUNCTION evidence_test_block_completion() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'completion rollback fixture'; END; $$`);
+    try {
+      await prisma.$executeRawUnsafe(`CREATE TRIGGER evidence_test_block_outcome BEFORE UPDATE ON "Job"
+        FOR EACH ROW WHEN (NEW.id = '${job.id}' AND NEW."serviceOutcome" IS NOT NULL)
+        EXECUTE FUNCTION evidence_test_block_completion()`);
+      try {
+        assert.equal((await submission(job, provider, input)).status, 500);
+        const state = await persisted(job);
+        assert.equal(state.serviceOutcome, null);
+        assert.equal(state.journeyStage, "IDENTITY_CONFIRMED");
+        assert.equal(state.request.status, "IN_PROGRESS");
+        assert.equal(state.repairEvidence.length, 2);
+        for (const batch of state.repairEvidence) {
+          assert.equal(batch.stage, "AFTER");
+          assert.equal(batch.state, "CLEANUP");
+          assert.equal(batch.finalizedAt, null);
+          await expireCleanup(batch);
+        }
+        await cleanRepairEvidence();
+        assert.deepEqual((await persisted(job)).repairEvidence, []);
+        assert(!state.repairEvidence.some(batch => [...remote.keys()].some(id => id.includes(batch.id))));
+      } finally {
+        await prisma.$executeRawUnsafe('DROP TRIGGER evidence_test_block_outcome ON "Job"');
+      }
+
+      assert.equal((await submission(job, provider, input)).status, 200);
+      await prisma.$executeRawUnsafe(`CREATE TRIGGER evidence_test_block_completion BEFORE UPDATE ON "RepairRequest"
+        FOR EACH ROW WHEN (NEW.id = '${job.requestId}' AND NEW.status = 'COMPLETED')
+        EXECUTE FUNCTION evidence_test_block_completion()`);
+      try {
+        assert.equal((await confirm(job)).status, 500);
+        const state = await persisted(job);
+        assert.equal(state.status, "IN_PROGRESS");
+        assert.equal(state.request.status, "IN_PROGRESS");
+        assert.equal(state.completedAt, null);
+        assert.equal(state.repairEvidence[0].state, "FINALIZED");
+      } finally {
+        await prisma.$executeRawUnsafe('DROP TRIGGER evidence_test_block_completion ON "RepairRequest"');
+      }
+      assert.equal((await confirm(job)).status, 200);
+    } finally {
+      await prisma.$executeRawUnsafe("DROP FUNCTION evidence_test_block_completion()");
+    }
   });
 });
