@@ -439,6 +439,7 @@ model Job {
   followUpSentAt   DateTime?
   followUpResolved Boolean?
 
+  repairEvidence RepairEvidence[]
   liveLocations BookingLiveLocation[]
   locationPings ProviderLocationPing[]
   messages      Message[]
@@ -451,6 +452,30 @@ model Job {
   @@index([customerId])
   @@index([providerId])
   @@index([status])
+}
+
+model RepairEvidence {
+  id              String               @id @default(uuid())
+  jobId           String
+  job             Job                  @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  stage           MediaStage
+  state           RepairEvidenceState  @default(UPLOADING)
+  submissionKey   String
+  payloadHash     String
+  description     String
+  formats         String[]
+  createdAt       DateTime             @default(now())
+  finalizedAt     DateTime?
+  cleanupAt       DateTime?
+
+  @@index([jobId, stage])
+  @@index([cleanupAt])
+}
+
+enum RepairEvidenceState {
+  UPLOADING
+  CLEANUP
+  FINALIZED
 }
 
 enum JobJourneyStage {

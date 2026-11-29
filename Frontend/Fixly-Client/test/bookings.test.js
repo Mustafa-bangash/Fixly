@@ -66,6 +66,7 @@ const journeyUpdates = url((await read('../src/hooks/useBookingJourneyUpdates.js
 const { default: Page } = await import(await componentUrl('BookingsPage.jsx', {
   ...mocks, './LiveServiceTracking.jsx': trackingUrl,
   './JourneyDecisionActions.jsx': await componentUrl('JourneyDecisionActions.jsx', mocks),
+  './BeforeRepairEvidence.jsx': await componentUrl('BeforeRepairEvidence.jsx', mocks),
   './ProviderIdentity.jsx': await componentUrl('ProviderIdentity.jsx', mocks),
   '../../utils/locationConsentRecovery.js': import.meta.resolve('../src/utils/locationConsentRecovery.js'),
   '../../hooks/useBookingJourneyUpdates.js': journeyUpdates,
@@ -203,6 +204,7 @@ function harness(role, path, answer) {
     async settle() { await flush(); render(); },
     get text() { return text(tree); },
     get steps() { return find(tree, node => node.props['aria-label'] === 'Service journey progress')?.props.children.props.children; },
+    control: (type, label) => find(tree, node => node.type === type && node.props['aria-label'] === label),
     element: (type, label) => find(tree, node => node.type === type && (!label || text(node) === label)),
   };
 }
@@ -865,4 +867,157 @@ test('provider arrival error retains travelling controls until REST reports arri
   await h.settle();
   assert.match(h.text, /Provider Arrived/);
   assert.equal(h.element('button', "I've Arrived"), undefined);
+});
+
+const repairStartedAt = '2026-11-24T13:02:00.000Z';
+const evidence = {
+  description: 'Private note about a cracked joint.',
+  savedAt: repairStartedAt,
+  expiresAt: '2026-11-24T13:07:00.000Z',
+  photos: [{ position: 1, url: 'https://example.invalid/signed-photo' }],
+};
+const repairStartOutcome = {
+  replayed: false,
+  booking: { id: bookingId, status: 'IN_PROGRESS', startedAt: repairStartedAt,
+    request: { id: requestId, status: 'IN_PROGRESS' } },
+};
+
+function repairProgressDetail(role) {
+  const result = arrivalDetail(role, 'CONFIRMED');
+  const { booking } = repairStartOutcome;
+  return { booking: { ...result.booking, ...booking, request: { ...result.booking.request, ...booking.request } } };
+}
+
+function selectPhotos(h, label, files) {
+  const currentTarget = { files, value: 'file picker value' };
+  h.control('input', label).props.onChange({ currentTarget });
+  assert.equal(currentTarget.value, '');
+  h.render();
+}
+const jpegFile = () => new File(['jpeg fixture'], 'camera.jpg', { type: 'image/jpeg' });
+const pngFile = () => new File(['png fixture'], 'gallery.png', { type: 'image/png' });
+
+test('provider validates camera and gallery files, previews and removes photos before Start Job', async t => {
+  const h = harness('provider', `/provider/bookings/${bookingId}/tracking`, () => arrivalDetail('provider', 'CONFIRMED'));
+  t.after(h.unmount);
+  await h.settle();
+  assert.equal(h.control('input', 'Take a photo').props.capture, 'environment');
+  assert.equal(h.control('input', 'Choose from gallery').props.multiple, true);
+  const submit = () => h.element('form').props.onSubmit({ preventDefault() {} });
+  await submit();
+  h.render();
+  assert.match(h.text, /Add at least one before-repair photo/);
+  selectPhotos(h, 'Choose from gallery', [new File(['text'], 'text.txt', { type: 'text/plain' })]);
+  assert.match(h.text, /Choose valid JPEG, PNG or WebP photos/);
+  selectPhotos(h, 'Choose from gallery', [new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'large.jpg', { type: 'image/jpeg' })]);
+  assert.match(h.text, /5 MB or smaller/);
+  selectPhotos(h, 'Choose from gallery', Array.from({ length: 6 }, jpegFile));
+  assert.match(h.text, /Choose up to five photos/);
+  selectPhotos(h, 'Take a photo', [jpegFile()]);
+  const preview = h.element('img').props.src;
+  assert.match(preview, /^blob:/);
+  selectPhotos(h, 'Choose from gallery', [pngFile()]);
+  assert.match(h.text, /camera.jpg.*gallery.png/);
+  await submit();
+  h.render();
+  assert.match(h.text, /Enter an initial problem description/);
+  h.control('button', 'Remove photo 1').props.onClick();
+  h.render();
+  assert.doesNotMatch(h.text, /camera.jpg/);
+  await assert.rejects(fetch(preview));
+  assert(h.calls.every(call => call.method === 'get'));
+});
+
+test('provider retries the same evidence with upload progress, then reads persisted evidence after reload', async t => {
+  let committed = false;
+  let attempts = 0;
+  const upload = Promise.withResolvers();
+  const keys = [];
+  const path = `/provider/bookings/${bookingId}/tracking`;
+  const answer = async config => {
+    if (config.url.endsWith('/before-repair-evidence')) return { evidence };
+    if (config.method === 'get') return committed ? repairProgressDetail('provider') : arrivalDetail('provider', 'CONFIRMED');
+    assert.equal(config.url, `/provider/bookings/${bookingId}/start`);
+    keys.push(config.headers.get('Idempotency-Key'));
+    assert.match(keys.at(-1), /^[0-9a-f-]{36}$/i);
+    assert.equal(config.data.get('description'), evidence.description);
+    assert.equal(config.data.get('photos').name, 'camera.jpg');
+    config.onUploadProgress({ loaded: 1, total: 4 });
+    if (++attempts === 1) {
+      await upload.promise;
+      throw Object.assign(new Error('fixture error'), { response: { status: 503, data: { message: 'Photo upload failed. Retry.' } } });
+    }
+    committed = true;
+    return repairStartOutcome;
+  };
+  const h = harness('provider', path, answer);
+  t.after(h.unmount);
+  await h.settle();
+  selectPhotos(h, 'Take a photo', [jpegFile()]);
+  const preview = h.element('img').props.src;
+  h.element('textarea').props.onChange({ target: { value: `  ${evidence.description}  ` } });
+  h.render();
+  const submit = h.element('form').props.onSubmit;
+  const first = submit({ preventDefault() {} });
+  await submit({ preventDefault() {} });
+  await h.settle();
+  assert.equal(h.element('progress').props.value, 25);
+  assert.equal(h.element('fieldset').props.disabled, true);
+  assert.equal(attempts, 1);
+  upload.resolve();
+  await first;
+  await h.settle();
+  assert.match(h.text, /Photo upload failed. Retry./);
+  assert.equal(h.element('img').props.src, preview);
+  await h.element('form').props.onSubmit({ preventDefault() {} });
+  await h.settle();
+  await h.settle();
+  assert.equal(keys[0], keys[1]);
+  assert.match(h.text, /Repair in ProgressCurrent step.*Saved before-repair evidence/);
+  assert(h.element('time', new Date(repairStartedAt).toLocaleString()));
+  assert.match(h.text, /Private note about a cracked joint/);
+  assert.equal(h.element('textarea'), undefined);
+  await assert.rejects(fetch(preview));
+
+  h.unmount();
+  const reopened = harness('provider', path, answer);
+  t.after(reopened.unmount);
+  await reopened.settle();
+  await reopened.settle();
+  assert.equal(reopened.element('img').props.src, evidence.photos[0].url);
+  reopened.element('img').props.onError();
+  reopened.render();
+  reopened.element('button', 'Reload evidence photos').props.onClick();
+  reopened.render();
+  await reopened.settle();
+  assert.equal(reopened.calls.filter(call => call.url.endsWith('/before-repair-evidence')).length, 2);
+});
+
+test('customer waits for commencement, then reconciles repair start without requesting private evidence', async t => {
+  let committed = false;
+  const h = harness('customer', `/bookings/${bookingId}/tracking`, config => {
+    assert.equal(config.url, `/customer/bookings/${bookingId}`);
+    return committed ? repairProgressDetail('customer') : arrivalDetail('customer', 'CONFIRMED');
+  });
+  t.after(h.unmount);
+  await h.settle();
+  assert.match(h.text, /The provider is preparing to begin repair/);
+  assert.equal(h.element('form'), undefined);
+  committed = true;
+  h.socketEvents.get('journey:changed')({ bookingId });
+  h.render();
+  await h.settle();
+  assert.match(h.text, /Repair in ProgressCurrent step.*Your provider has started the repair/);
+  assert(h.element('time', new Date(repairStartedAt).toLocaleString()));
+  assert.doesNotMatch(h.text, /before-repair evidence|Private note/);
+});
+
+test('legacy journey repairs display a missing evidence record without offering evidence submission', async t => {
+  const h = harness('provider', `/provider/bookings/${bookingId}/tracking`, config =>
+    config.url.endsWith('/before-repair-evidence') ? { evidence: null } : repairProgressDetail('provider'));
+  t.after(h.unmount);
+  await h.settle();
+  await h.settle();
+  assert.match(h.text, /No before-repair evidence was recorded for this repair/);
+  assert.equal(h.element('form'), undefined);
 });

@@ -2,7 +2,7 @@
 
 ## Scope and navigation
 
-Customers and providers can read persisted bookings using **My Bookings** in the Fixly header on desktop and mobile. The provider dashboard also has a shortcut. Both roles share the same list and detail page inside their existing protected portal routes. Booking reads use GET requests. Eligible legacy provider detail supports [Start Job](job-lifecycle-management.md). Both roles share the [service journey timeline](job-journey-tracking.md). Enrolled provider bookings use Start Journey when the local preview is enabled, then support [arrival and identity verification](provider-arrival-verification.md).
+Customers and providers can read persisted bookings using **My Bookings** in the Fixly header on desktop and mobile. The provider dashboard also has a shortcut. Both roles share the same list and detail page inside their existing protected portal routes. Booking reads use GET requests. Eligible legacy provider detail supports [Start Job](job-lifecycle-management.md). Both roles share the [service journey timeline](job-journey-tracking.md). Enrolled provider bookings use Start Journey when the local preview is enabled, then support [arrival and identity verification](provider-arrival-verification.md) and [repair start with before-repair evidence](repair-progress-evidence.md) from Service Tracking.
 
 | Portal | Browser list | Browser detail | Booking API |
 | --- | --- | --- | --- |

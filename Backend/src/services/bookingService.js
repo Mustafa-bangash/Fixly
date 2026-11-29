@@ -186,6 +186,21 @@ async function transitionBooking({ userId, bookingId, input, query = {} }, actio
   if (!isRepairRequestId(bookingId)) throw new AppError("Invalid booking ID", 400);
   const decision = validateTransitionInput(action, input, query);
 
+  return withLockedBooking({ userId, bookingId, role, action }, async (tx, job, request) => {
+    if (action === "Start Journey") return recordJourneyStart(tx, { job, request, providerId: userId });
+    if (action === "Arrival") return recordArrival(tx, job, request);
+    if (action === "Identity Verification") return recordIdentity(tx, job, request, decision);
+    if (job.journeyStage !== "IDENTITY_CONFIRMED" && (job.journeyStage !== null || job.journeyStartedAt !== null)) {
+      throw new AppError("This booking requires the journey workflow before repair can start.", 409);
+    }
+    if (job.journeyStage !== null && job.status === "CONFIRMED") {
+      throw new AppError("Submit before-repair photos and a description to start this job.", 409);
+    }
+    return startLockedBooking(tx, job, request);
+  });
+}
+
+export async function withLockedBooking({ userId, bookingId, role = "PROVIDER", action }, operation) {
   try {
     return await prisma.$transaction(async tx => {
       // Keep request-first ordering with cancellation, selection and messaging.
@@ -219,29 +234,7 @@ async function transitionBooking({ userId, bookingId, input, query = {} }, actio
         throw new AppError(startConflict, 409);
       }
 
-      if (action === "Start Journey") return recordJourneyStart(tx, { job, request, providerId: userId });
-      if (action === "Arrival") return recordArrival(tx, job, request);
-      if (action === "Identity Verification") return recordIdentity(tx, job, request, decision);
-      if (job.journeyStage !== "IDENTITY_CONFIRMED" && (job.journeyStage !== null || job.journeyStartedAt !== null)) {
-        throw new AppError("This booking requires the journey workflow before repair can start.", 409);
-      }
-
-      const replayed = job.status === "IN_PROGRESS";
-      let startedAt = job.startedAt;
-      if (!replayed) {
-        startedAt = await transitionTime(tx, job.identityDecidedAt ?? job.confirmedAt);
-        await tx.job.update({
-          where: { id: job.id }, data: { status: "IN_PROGRESS", startedAt }, select: { id: true },
-        });
-        await tx.repairRequest.update({
-          where: { id: request.id }, data: { status: "IN_PROGRESS" }, select: { id: true },
-        });
-      }
-
-      return { replayed, booking: {
-        id: job.id, status: "IN_PROGRESS", startedAt,
-        request: { id: request.id, status: "IN_PROGRESS" },
-      } };
+      return operation(tx, job, request);
     }, { isolationLevel: "ReadCommitted" });
   } catch (error) {
     if (error?.code === "P2034") throw new AppError(`${action} was interrupted. Please try again.`, 409);
@@ -249,7 +242,24 @@ async function transitionBooking({ userId, bookingId, input, query = {} }, actio
   }
 }
 
-async function transitionTime(tx, confirmedAt) {
+export async function startLockedBooking(tx, job, request, startedAt = job.startedAt) {
+  const replayed = job.status === "IN_PROGRESS";
+  if (!replayed) {
+    startedAt ??= await transitionTime(tx, job.identityDecidedAt ?? job.confirmedAt);
+    await tx.job.update({
+      where: { id: job.id }, data: { status: "IN_PROGRESS", startedAt }, select: { id: true },
+    });
+    await tx.repairRequest.update({
+      where: { id: request.id }, data: { status: "IN_PROGRESS" }, select: { id: true },
+    });
+  }
+  return { replayed, booking: {
+    id: job.id, status: "IN_PROGRESS", startedAt,
+    request: { id: request.id, status: "IN_PROGRESS" },
+  } };
+}
+
+export async function transitionTime(tx, confirmedAt) {
   const [clock] = await tx.$queryRaw`SELECT (clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3) AS "startedAt"`;
   if (clock.startedAt < confirmedAt) throw new AppError(startConflict, 409);
   return clock.startedAt;

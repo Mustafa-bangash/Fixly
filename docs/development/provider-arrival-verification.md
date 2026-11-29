@@ -12,7 +12,7 @@ The existing Service Tracking routes show the seven milestones to both booking p
 | `IDENTITY_CONFIRMED` | Booking customer confirms the provider's identity | `CONFIRMED` until the provider explicitly starts repair |
 | `IDENTITY_MISMATCH` | Booking customer submits a mismatch report | `CONFIRMED` with repair start blocked |
 
-The existing Start Job action moves both business records to `IN_PROGRESS` only when repair begins. Journey-enrolled bookings require `IDENTITY_CONFIRMED`. Bookings with null journey fields retain the legacy Start Job behavior. The preview flag still applies to enrollment and first-time departure in development. Persisted On the Way journeys can reach arrival and verification after the flag is turned off.
+The existing Start Job action moves both business records to `IN_PROGRESS` only when repair begins. Journey-enrolled bookings require `IDENTITY_CONFIRMED` and [before-repair evidence](repair-progress-evidence.md). Bookings with null journey fields retain the legacy Start Job behavior. The preview flag still applies to enrollment and first-time departure in development. Persisted On the Way journeys can reach arrival and verification after the flag is turned off.
 
 ## Deployment and schema
 
@@ -36,7 +36,7 @@ Use the existing cookie session or a bearer token. Paths use the Job UUID. Booki
 | `POST /api/provider/bookings/:bookingId/arrival` | No body or `{}` | Records arrival and closes live location for both roles |
 | `POST /api/customer/bookings/:bookingId/identity` | `{"decision":"CONFIRMED"}` | Records customer confirmation |
 | `POST /api/customer/bookings/:bookingId/identity` | `{"decision":"MISMATCH","reason":"Different person","description":"Optional details"}` | Saves the mismatch report and blocks repair start |
-| `POST /api/provider/bookings/:bookingId/start` | No body or `{}` | Explicitly starts eligible legacy or identity-confirmed repairs |
+| `POST /api/provider/bookings/:bookingId/start` | No body or `{}` for legacy start or replay. Multipart evidence for a new journey repair start. | Starts eligible repairs. See [repair progress and evidence](repair-progress-evidence.md#rest-api). |
 
 Arrival and identity return HTTP 200 with `replayed` and a `booking` transition snapshot containing the ID, business status, repair start time, request ID and status, and the persisted journey fields. Arrival retries return the original `arrivedAt` and the current journey state. Repeating the same normalized identity decision returns the original `identityDecidedAt`. Conflicting decisions or changes to a filed mismatch report return 409. Mismatch reasons contain 1–120 characters after trimming and descriptions are limited to 1,000 characters. Invalid IDs, query parameters or bodies return 400. Authentication and role errors use 401 or 403. Missing and foreign bookings return 404.
 
@@ -68,10 +68,10 @@ The backend suites use `FIXLY_LOCATION_TEST_DATABASE_URL` and `FIXLY_BOOKING_TES
 1. Run the development servers with `NODE_ENV=development` and `JOB_JOURNEY_PREVIEW_ENABLED=true` on the backend. Use a disposable database and sign in as both participants in separate browser sessions. Accept a bid and open both tracking pages.
 2. Start the journey, enable location sharing on both devices, and verify both have live positions. Open and dismiss the provider's arrival dialog. Confirm **I've Arrived** on the second attempt and watch both live maps disappear without a refresh. Try a separate booking with geolocation denied to verify manual arrival.
 3. Check arrival and identity milestones on both pages. Refresh and verify the same arrival timestamp. As the customer, check the provider name, photo or fallback, and actual administrative verification label. Verify only the customer sees the decision actions.
-4. Confirm the identity. Both pages should show confirmation and still display repair as upcoming. Use **Start Job** as the provider when ready. Confirm that both pages now show **Repair in Progress**.
+4. Confirm the identity. Both pages should show confirmation and still display repair as upcoming. Add the before-repair photos and description, then choose **Start Job** as the provider when ready. Confirm that both pages now show **Repair in Progress**.
 5. Repeat with a separate booking and submit a mismatch with a reason and optional description. Check that both pages show the report outcome and that repair start stays blocked after refresh. Check an unrelated account receives no access. Repeat on a narrow screen and navigate the dialogs with the keyboard.
 6. Open an eligible legacy booking and confirm its direct **Start Job** action still works.
 
 ## Limitations
 
-Manual arrival and customer identity confirmation record participant decisions. They provide no independent location or identity attestation. Report investigation and resolution, repair evidence, completion, payments and reviews are future work. With multiple backend replicas, immediate push depends on sharing a Socket.IO adapter. REST reconciliation covers missed notifications. The two-session browser walkthrough remains a manual check.
+Manual arrival and customer identity confirmation record participant decisions. They provide no independent location or identity attestation. Report investigation and resolution, after-repair evidence, completion, payments and reviews are future work. With multiple backend replicas, immediate push depends on sharing a Socket.IO adapter. REST reconciliation covers missed notifications. The two-session browser walkthrough remains a manual check.

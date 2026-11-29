@@ -7,6 +7,7 @@ import { registerChatSocket } from "./services/chatSocket.js";
 import { registerLiveLocationSocket } from "./services/liveLocationSocket.js";
 import { cleanBookingLocations } from "./services/liveLocationService.js";
 import { pruneBookingRoutes } from "./services/bookingRouting.js";
+import { cleanRepairEvidence } from "./services/repairEvidenceService.js";
 import { runDraftCleanup } from "./services/draftCleanupService.js";
 
 const app = createApp({ admin: await initializeAdmin() });
@@ -62,11 +63,12 @@ async function runScheduledDraftCleanup() {
 }
 
 // Run once at startup, then every five minutes.
-void runScheduledDraftCleanup();
-
-setInterval(() => {
+function runScheduledCleanup() {
   void runScheduledDraftCleanup();
-}, 5 * 60 * 1000);
+  void cleanRepairEvidence().catch(() => console.error("Repair evidence cleanup cycle failed"));
+}
+runScheduledCleanup();
+setInterval(runScheduledCleanup, 5 * 60 * 1000).unref();
 
 server.listen(PORT, process.env.FIXLY_BIND_HOST, () => {
   console.log(`Server running on port ${PORT}`);

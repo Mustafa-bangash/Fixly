@@ -11,6 +11,7 @@ import ProgressSteps from '../../components/ProgressSteps.jsx';
 import ServiceMap from '../../components/location/ServiceMap.jsx';
 import LiveServiceTracking from './LiveServiceTracking.jsx';
 import JourneyDecisionActions from './JourneyDecisionActions.jsx';
+import { BeforeRepairEvidenceForm, SavedBeforeRepairEvidence } from './BeforeRepairEvidence.jsx';
 import ProviderIdentity from './ProviderIdentity.jsx';
 import { useBookingJourneyUpdates } from '../../hooks/useBookingJourneyUpdates.js';
 import { clearLocationRecovery, readLocationRecovery } from '../../utils/locationConsentRecovery.js';
@@ -23,7 +24,8 @@ const primaryButton = 'inline-flex min-h-10 items-center rounded-lg bg-brand px-
 function bookingStartAction(booking, role) {
   if (role !== 'provider' || booking.status !== 'CONFIRMED' || booking.request.status !== 'CONFIRMED' ||
       booking.startedAt !== null || booking.completedAt !== null) return null;
-  if (booking.journeyStage == null || booking.identityDecision === 'CONFIRMED') return 'job';
+  if (booking.journeyStage == null) return 'job';
+  if (booking.identityDecision === 'CONFIRMED') return 'evidence';
   return booking.journeyStage === 'CONFIRMED' && booking.canStartJourney === true ? 'journey' : null;
 }
 
@@ -145,7 +147,7 @@ function BookingTracking({ booking, role, userId, onStart, onFailure, onDecision
   } else if (arrived && confirmed) {
     title = identityConfirmed ? 'Provider Identity Confirmed' : mismatch ? 'Identity Mismatch Reported' : 'Provider Arrived';
     description = identityConfirmed
-      ? (provider ? 'The customer confirmed your identity. Start the job when repair begins.' : 'You confirmed the provider’s identity. The provider can now start the job.')
+      ? (provider ? 'The customer confirmed your identity. Record the condition of the item or work area before starting repair.' : 'You confirmed the provider’s identity. The provider is preparing to begin repair.')
       : mismatch
         ? (provider ? 'The customer reported an identity mismatch. Repair start is blocked.' : 'Your identity mismatch report was saved. Repair start is blocked.')
         : (provider ? 'Live location sharing ended. Wait for the customer to verify your identity.' : 'Live location sharing ended. Check that the person who arrived is the assigned provider.');
@@ -175,8 +177,12 @@ function BookingTracking({ booking, role, userId, onStart, onFailure, onDecision
       {!enrolled && <p className="text-sm text-muted">Travel tracking is unavailable for this booking.</p>}
       {provider && booking.journeyStage === 'CONFIRMED' && confirmed && !actionType &&
         <p className="text-sm text-muted">Journey start is currently unavailable.</p>}
-      {(actionType === 'journey' || (identityConfirmed && actionType === 'job')) &&
+      {actionType === 'journey' &&
         <StartBookingAction booking={booking} actionType={actionType} onStart={onStart} onFailure={onFailure} />}
+      {actionType === 'evidence' && <BeforeRepairEvidenceForm booking={booking} button={button}
+        onStart={onStart} onAccessFailure={onFailure} onRefresh={onRefresh} />}
+      {provider && enrolled && repairing && <SavedBeforeRepairEvidence bookingId={booking.id}
+        button={button} onAccessFailure={onFailure} />}
     </section>
   );
 
@@ -245,7 +251,7 @@ function BookingJourneySummary({ booking, role, trackingPath, onStart, onFailure
             : booking.arrivedAt ? 'Provider Arrived' : 'Booking Confirmed'}
         {travelling && <> · <time dateTime={booking.journeyStartedAt}>{requestDate(booking.journeyStartedAt)}</time></>}
       </p>}
-      {actionType && <StartBookingAction booking={booking} actionType={actionType} onStart={onStart} onFailure={onFailure} />}
+      {actionType && actionType !== 'evidence' && <StartBookingAction booking={booking} actionType={actionType} onStart={onStart} onFailure={onFailure} />}
       {enrolled && role === 'customer' &&
         <Link className={primaryButton} to={trackingPath}>Track Service</Link>}
       {booking.journeyStartedAt && role === 'provider' &&

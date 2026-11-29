@@ -65,9 +65,18 @@ export async function getBooking(role, bookingId, signal) {
   return booking;
 }
 
-export async function startBooking(bookingId, requestId, signal) {
+export async function startBooking(bookingId, requestId, signal, evidence) {
   if (!isProviderRequestId(bookingId)) throw new Error('Invalid booking ID');
-  const { data } = await api.post(`${bookingEndpoint('provider')}/${encodeURIComponent(bookingId)}/start`, {}, { signal });
+  let body = {};
+  const config = { signal };
+  if (evidence) {
+    body = new FormData();
+    body.set('description', evidence.description);
+    evidence.photos.forEach(photo => body.append('photos', photo));
+    config.headers = { 'Content-Type': undefined, 'Idempotency-Key': evidence.key };
+    config.onUploadProgress = evidence.onUploadProgress;
+  }
+  const { data } = await api.post(`${bookingEndpoint('provider')}/${encodeURIComponent(bookingId)}/start`, body, config);
   const booking = data?.booking;
   if (typeof data?.replayed !== 'boolean' || booking?.id !== bookingId || booking.status !== 'IN_PROGRESS' ||
       booking.request?.id !== requestId || booking.request.status !== 'IN_PROGRESS' ||
@@ -101,4 +110,17 @@ async function writeJourney(role, bookingId, action, input, signal) {
     throw new Error('Invalid journey response');
   }
   return booking;
+}
+
+export async function getBeforeRepairEvidence(bookingId, signal) {
+  if (!isProviderRequestId(bookingId)) throw new Error('Invalid booking ID');
+  const { data } = await api.get(`${bookingEndpoint('provider')}/${encodeURIComponent(bookingId)}/before-repair-evidence`, { signal });
+  const evidence = data?.evidence;
+  if (evidence !== null && (typeof evidence?.description !== 'string' ||
+      !Number.isFinite(Date.parse(evidence.savedAt)) || !Number.isFinite(Date.parse(evidence.expiresAt)) ||
+      !Array.isArray(evidence.photos) || evidence.photos.length < 1 || evidence.photos.length > 5 ||
+      !evidence.photos.every(({ position, url }, index) => position === index + 1 && typeof url === 'string' && url.startsWith('https://')))) {
+    throw new Error('Invalid evidence response');
+  }
+  return evidence;
 }

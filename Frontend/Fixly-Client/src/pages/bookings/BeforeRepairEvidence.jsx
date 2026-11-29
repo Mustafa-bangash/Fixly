@@ -1,0 +1,169 @@
+import { useEffect, useRef, useState } from 'react';
+import { getBeforeRepairEvidence, startBooking } from '../../api/bookingApi.js';
+import { requestDate } from '../../utils/customerRequests.js';
+
+const maxPhotos = 5;
+const maxBytes = 5 * 1024 * 1024;
+const formats = ['image/jpeg', 'image/png', 'image/webp'];
+const inputClass = 'mt-1 block w-full rounded-lg border border-line p-2 text-sm';
+const allowedPhoto = file => formats.includes(file.type) ||
+  (!file.type && /\.(jpe?g|png|webp)$/i.test(file.name));
+
+export function BeforeRepairEvidenceForm({ booking, button, onStart, onAccessFailure, onRefresh }) {
+  const [description, setDescription] = useState('');
+  const [photos, setPhotos] = useState([]);
+  const [error, setError] = useState('');
+  const [progress, setProgress] = useState(null);
+  const upload = useRef(null);
+  const urls = useRef(new Set());
+  const key = useRef(null);
+
+  useEffect(() => {
+    const previews = urls.current;
+    return () => {
+      upload.current?.abort();
+      previews.forEach(url => URL.revokeObjectURL(url));
+      previews.clear();
+    };
+  }, []);
+
+  function select(event) {
+    const files = Array.from(event.currentTarget.files);
+    event.currentTarget.value = '';
+    if (upload.current || !files.length) return;
+    if (files.length + photos.length > maxPhotos) return setError('Choose up to five photos. Remove a photo to add another.');
+    if (files.some(file => !allowedPhoto(file) || !file.size)) return setError('Choose valid JPEG, PNG or WebP photos.');
+    if (files.some(file => file.size > maxBytes)) return setError('Each photo must be 5 MB or smaller.');
+    const selected = files.map(file => {
+      const preview = URL.createObjectURL(file);
+      urls.current.add(preview);
+      return { file, preview };
+    });
+    key.current = null;
+    setError('');
+    setPhotos([...photos, ...selected]);
+  }
+
+  function remove(preview) {
+    URL.revokeObjectURL(preview);
+    urls.current.delete(preview);
+    key.current = null;
+    setError('');
+    setPhotos(photos.filter(photo => photo.preview !== preview));
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    if (upload.current) return;
+    if (!photos.length) return setError('Add at least one before-repair photo.');
+    if (!description.trim() || description.trim().length > 1000) {
+      return setError('Enter an initial problem description of 1–1,000 characters.');
+    }
+    const controller = new AbortController();
+    upload.current = controller;
+    key.current ??= crypto.randomUUID();
+    setError('');
+    setProgress({ percent: null });
+    try {
+      const started = await startBooking(booking.id, booking.requestId, controller.signal, {
+        key: key.current, description: description.trim(), photos: photos.map(photo => photo.file),
+        onUploadProgress({ loaded, total }) {
+          if (!controller.signal.aborted && total) setProgress({ percent: Math.min(100, Math.floor(loaded * 100 / total)) });
+        },
+      });
+      if (!controller.signal.aborted) onStart(started);
+    } catch (failure) {
+      if (controller.signal.aborted) return;
+      const status = failure.response?.status;
+      if ([401, 403, 404].includes(status)) return onAccessFailure(status);
+      const message = failure.response?.data?.message;
+      setError([400, 409, 413, 429, 503].includes(status) && typeof message === 'string'
+        ? message : 'Could not verify that repair started. Check tracking and retry if needed.');
+      if (!status || status === 409 || status >= 500) onRefresh();
+    } finally {
+      upload.current = null;
+      if (!controller.signal.aborted) setProgress(null);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-4 border-t border-line pt-4" aria-labelledby="before-repair-title">
+      <h3 id="before-repair-title" className="font-semibold text-navy">Before-repair evidence</h3>
+      <p className="text-sm text-muted">Add 1–5 JPEG, PNG or WebP photos, up to 5 MB each. Starting the job saves this evidence privately.</p>
+      <fieldset disabled={Boolean(progress)} className="space-y-3">
+        <legend className="sr-only">Repair photos and description</legend>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="min-w-0 text-sm font-semibold">Choose from gallery
+            <input type="file" aria-label="Choose from gallery" className={inputClass} multiple accept={formats.join(',')} onChange={select} />
+          </label>
+          <label className="min-w-0 text-sm font-semibold">Take a photo
+            <input type="file" aria-label="Take a photo" className={inputClass} accept="image/*" capture="environment" onChange={select} />
+          </label>
+        </div>
+        {photos.length > 0 && <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3" aria-label="Selected photos">
+          {photos.map(({ file, preview }, index) => (
+            <li key={preview} className="min-w-0 space-y-1">
+              <img src={preview} alt={`Before-repair preview ${index + 1}`} className="aspect-square w-full rounded-lg object-cover" />
+              <p className="truncate text-xs">{file.name}</p>
+              <button type="button" className={button} aria-label={`Remove photo ${index + 1}`} onClick={() => remove(preview)}>Remove</button>
+            </li>
+          ))}
+        </ul>}
+        <label className="block text-sm font-semibold">Initial problem description
+          <textarea required maxLength={1000} rows={4} className={inputClass} value={description}
+            onChange={event => { key.current = null; setDescription(event.target.value); setError(''); }} />
+        </label>
+      </fieldset>
+      {error && <p role="alert" className="text-sm">{error}</p>}
+      {progress && <div className="space-y-1 text-sm" role="status">
+        {progress.percent === 100 ? 'Saving evidence and starting repair…' : 'Uploading photos…'}
+        {progress.percent !== 100 && <progress className="block w-full" max={100} value={progress.percent ?? undefined}
+          aria-label="Photo upload progress" />}
+      </div>}
+      <button type="submit" className={button} disabled={Boolean(progress)}>{error ? 'Retry Start Job' : 'Start Job'}</button>
+    </form>
+  );
+}
+
+export function SavedBeforeRepairEvidence({ bookingId, button, onAccessFailure }) {
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState(null);
+  const [photoFailed, setPhotoFailed] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    getBeforeRepairEvidence(bookingId, controller.signal).then(evidence => {
+      if (!controller.signal.aborted) setResult({ attempt, evidence });
+    }).catch(error => {
+      if (!controller.signal.aborted) setResult({ attempt, error: true, status: error.response?.status });
+    });
+    return () => controller.abort();
+  }, [attempt, bookingId]);
+
+  useEffect(() => {
+    if ([401, 403, 404].includes(result?.status)) onAccessFailure(result.status);
+  }, [onAccessFailure, result?.status]);
+
+  const evidence = result?.attempt === attempt ? result.evidence : undefined;
+  const failed = result?.attempt === attempt && result.error;
+  return (
+    <section className="space-y-3 border-t border-line pt-4" aria-labelledby="saved-evidence-title">
+      <h3 id="saved-evidence-title" className="font-semibold text-navy">Saved before-repair evidence</h3>
+      {failed && <p role="alert" className="text-sm">Could not load the saved evidence.</p>}
+      {evidence === undefined && !failed && <p role="status" className="text-sm">Loading evidence…</p>}
+      {evidence === null && <p className="text-sm">No before-repair evidence was recorded for this repair.</p>}
+      {evidence && <>
+        <p className="text-sm text-muted">Saved on <time dateTime={evidence.savedAt}>{requestDate(evidence.savedAt)}</time></p>
+        <p className="whitespace-pre-wrap wrap-break-word text-sm">{evidence.description}</p>
+        <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3" aria-label="Saved photos">
+          {evidence.photos.map(({ position, url }) => <li key={position}>
+            <img src={url} alt={`Before-repair photo ${position}`} loading="lazy" referrerPolicy="no-referrer"
+              className="aspect-square w-full rounded-lg object-contain" onError={() => setPhotoFailed(true)} />
+          </li>)}
+        </ul>
+      </>}
+      {(failed || photoFailed) && <button type="button" className={button}
+        onClick={() => { setPhotoFailed(false); setAttempt(value => value + 1); }}>Reload evidence photos</button>}
+    </section>
+  );
+}

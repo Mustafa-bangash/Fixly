@@ -10,7 +10,7 @@ Customers and providers share a dedicated Service Tracking page, opened from Boo
 | `CONFIRMED` | Both `CONFIRMED`, no repair or journey start time | Start Journey while the development preview is enabled |
 | `ON_THE_WAY` | Both `CONFIRMED`, with a journey timestamp and no repair start time | Confirm arrival or replay Start Journey |
 | `ARRIVED` | Both `CONFIRMED` | Customer identity decision |
-| `IDENTITY_CONFIRMED` | Both `CONFIRMED` until repair starts | Explicit Start Job |
+| `IDENTITY_CONFIRMED` | Both `CONFIRMED` until repair starts | Start Job with [before-repair evidence](repair-progress-evidence.md) |
 | `IDENTITY_MISMATCH` | Both `CONFIRMED` | Replay the same mismatch report |
 
 See the [arrival and identity verification guide](provider-arrival-verification.md) for the later preview stages and guarded repair start. Existing in-progress, completed and disputed bookings retain their persisted statuses and timestamps. A historical booking with no journey data shows travel and verification as unavailable. Filters still use the Job status, so a travelling booking appears under Confirmed.
@@ -30,7 +30,7 @@ The preview is disabled by default and hard-gated to `NODE_ENV=development`. To 
 
 Run only the journey-aware backend against preview data. Every instance serving Start Job must have the persisted guard before any enrollment. A rollback to older code requires a database without enrolled fixtures.
 
-Switching the preview off stops new enrollment and first-time journey starts. Recorded stages remain visible and valid journey replays still work. Direct `/start` requires customer identity confirmation for enrolled bookings under either flag setting. Keep preview bookings in disposable test data.
+Switching the preview off stops new enrollment and first-time journey starts. Recorded stages remain visible and valid journey replays still work. `/start` requires customer identity confirmation and before-repair evidence to commence an enrolled repair under either flag setting. Keep preview bookings in disposable test data.
 
 ## REST contract
 
@@ -60,7 +60,7 @@ An authorized retry while On the Way returns the same booking payload with `repl
 | Invalid ID, body or query | 400 |
 | Missing or invalid session or wrong role | 401 or 403 |
 | Missing or foreign booking | Identical 404 |
-| Disabled first-time start, ineligible state, inconsistent linkage, or direct Start Job for an enrolled booking | 409 |
+| Disabled first-time start, ineligible state, inconsistent linkage, or direct Start Job without evidence for an unstarted enrolled booking | 409 |
 | Unexpected database failure | Generic 500 |
 
 The transition uses one PostgreSQL Read Committed transaction. It takes the request lock first, then the owned Job lock, then shared locks on the accepted bid and verified provider account. It checks participant and accepted bid alignment and requires both business statuses to remain Confirmed. A committed change touches only the Job's journey fields and uses the database clock after acquiring the locks. Concurrent starts serialize and return one timestamp. Failed commits roll back. Losing eligibility to submit new bids after assignment follows the existing booking policy. Location access, customer restrictions and messaging continue to use their existing policies.
@@ -102,7 +102,7 @@ Both roles see the same milestone states and persisted times. The stage panel su
 
 The destination map reuses MapLibre GL JS and OpenFreeMap Liberty. During On the Way, the [live location feature](live-location-tracking.md) adds consent-based sharing, snapshot refresh and private OSRM routing. A manual or legacy address still uses saved text. Any ETA quoted in an accepted bid remains labeled as a quote.
 
-Future mobile clients can use the same lifecycle REST contract with bearer authentication and UTC timestamps. The live location contract also supports native clients. Repair evidence, completion, reviews and payment verification remain deferred.
+Future mobile clients can use the same lifecycle REST contract with bearer authentication and UTC timestamps. The live location contract also supports native clients. After-repair evidence, completion, reviews and payment verification remain deferred.
 
 ## Automated verification
 

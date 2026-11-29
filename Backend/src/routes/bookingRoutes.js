@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { decideIdentityController, getBookingController, listBookingsController, markArrivalController, startBookingController, startJourneyController } from "../controllers/bookingController.js";
 import { consentLocation, getLocation, getRoadRoute, locationRateLimit, postLocation } from "../controllers/liveLocationController.js";
+import { evidenceUploadRate, readBeforeRepairEvidence, startWithEvidence } from "../controllers/repairEvidenceController.js";
 import { requireAuth, requireRole } from "../middleware/authMiddleware.js";
 
 export function createBookingRouter(role) {
@@ -17,7 +18,8 @@ export function createBookingRouter(role) {
   router.post("/:bookingId/location", ...access, locationRateLimit, postLocation);
   router.get("/:bookingId/location/route", ...access, locationRateLimit, getRoadRoute);
   if (role === "PROVIDER") {
-    router.post("/:bookingId/start", ...access, startBookingController);
+    router.post("/:bookingId/start", ...access, evidenceUploadRate, startWithEvidence, startBookingController);
+    router.get("/:bookingId/before-repair-evidence", ...access, readBeforeRepairEvidence);
     router.post("/:bookingId/start-journey", ...access, startJourneyController);
     router.post("/:bookingId/arrival", ...access, markArrivalController);
   } else {

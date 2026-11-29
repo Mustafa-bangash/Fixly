@@ -293,9 +293,9 @@ test("booking consent, location, invalidation and routing on PostgreSQL", {
     assert.equal(replay.data.replayed, true);
     assert.equal(replay.data.booking.identityDecidedAt, confirmed.data.booking.identityDecidedAt);
     const started = await bookingApi(provider, id, "/start", {});
-    assert.equal(started.status, 200);
-    assert.equal(started.data.booking.request.status, "IN_PROGRESS");
-    assert(Date.parse(started.data.booking.startedAt) >= Date.parse(confirmed.data.booking.identityDecidedAt));
+    assert.equal(started.status, 409);
+    assert.match(started.data.message, /before-repair/);
+    assert.equal((await bookingApi(provider, id)).data.booking.status, "CONFIRMED");
   });
 
   await t.test("a route already waiting on OSRM is rejected if arrival commits first", async () => {
