@@ -59,7 +59,7 @@ test("customer bid acceptance on disposable PostgreSQL", {
     customerId: owner.id, categoryId: category.id, description: "Leaking pipe", status: "OPEN",
     biddingDeadline: new Date(Date.now() + 60000), ...data,
   } });
-  const bid = (row, provider = first, status = "PENDING") => prisma.bid.create({ data: {
+  const bid = (row, provider = first, status = "PENDING", db = prisma) => db.bid.create({ data: {
     requestId: row.id, providerId: provider.id, price: "2500.01", note: "I can inspect the pipe.", status,
   } });
   const fixtures = async data => {
@@ -167,6 +167,16 @@ test("customer bid acceptance on disposable PostgreSQL", {
     assert.deepEqual(await state(row), saved);
   });
 
+  // Seed deliberately incoherent records as an owner-only legacy fixture.
+  const legacy = callback => prisma.$transaction(async tx => {
+    await tx.$executeRaw`ALTER TABLE "Job" DISABLE TRIGGER provider_commitment_job_links`;
+    await tx.$executeRaw`ALTER TABLE "Bid" DISABLE TRIGGER provider_commitment_bid_links`;
+    const value = await callback(tx);
+    await tx.$executeRaw`ALTER TABLE "Job" ENABLE TRIGGER provider_commitment_job_links`;
+    await tx.$executeRaw`ALTER TABLE "Bid" ENABLE TRIGGER provider_commitment_bid_links`;
+    return value;
+  });
+
   await t.test("rejects terminal, null-deadline and nonpending states while allowing closed bidding", async () => {
     for (const data of [
       { status: "DRAFT" }, { status: "EXPIRED" }, { status: "COMPLETED" },
@@ -181,7 +191,7 @@ test("customer bid acceptance on disposable PostgreSQL", {
     assert.equal((await post(cancelled.row, cancelled.selected)).status, 409);
     const row = await request();
     for (const status of ["REJECTED", "WITHDRAWN", "ACCEPTED"]) {
-      const selected = await bid(row, first, status);
+      const selected = status === "ACCEPTED" ? await legacy(tx => bid(row, first, status, tx)) : await bid(row, first, status);
       assert.equal((await post(row, selected)).status, 409);
       if (status === "REJECTED") {
         const { body } = await api(`/api/provider/bids/${selected.id}`, first);
@@ -215,18 +225,20 @@ test("customer bid acceptance on disposable PostgreSQL", {
 
   await t.test("returns a conflict for legacy mismatched bookings and orphaned acceptance", async () => {
     const wrongParty = await fixtures({ status: "CONFIRMED" });
-    await prisma.bid.update({ where: { id: wrongParty.selected.id }, data: { status: "ACCEPTED" } });
-    await prisma.job.create({ data: jobData(wrongParty.row, wrongParty.selected, { customerId: foreign.id }) });
+    await legacy(async tx => {
+      await tx.bid.update({ where: { id: wrongParty.selected.id }, data: { status: "ACCEPTED" } });
+      await tx.job.create({ data: jobData(wrongParty.row, wrongParty.selected, { customerId: foreign.id }) });
+    });
     assert.equal((await post(wrongParty.row, wrongParty.selected)).status, 409);
 
     const cross = await fixtures();
     const other = await request();
-    await prisma.job.create({ data: jobData(other, cross.selected) });
+    await legacy(tx => tx.job.create({ data: jobData(other, cross.selected) }));
     assert.equal((await post(cross.row, cross.selected)).status, 409);
     assert.equal((await state(cross.row)).bids[0].status, "PENDING");
 
     const orphan = await request();
-    const accepted = await bid(orphan, first, "ACCEPTED");
+    const accepted = await legacy(tx => bid(orphan, first, "ACCEPTED", tx));
     assert.equal((await post(orphan, accepted)).status, 409);
     assert.equal((await state(orphan)).job, null);
   });
@@ -347,7 +359,7 @@ test("customer bid acceptance on disposable PostgreSQL", {
         data: { verificationStatus: "REJECTED" },
       });
       accepting = settled(accept(row, selected));
-      await waitForLock("%FOR SHARE OF account, profile, skill%");
+      await waitForLock('%FROM "ProviderSkill"%FOR SHARE%');
     });
     try {
       assert.equal((await accepting).error?.status, 409);

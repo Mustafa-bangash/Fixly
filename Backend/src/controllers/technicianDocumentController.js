@@ -16,6 +16,8 @@ export async function uploadProviderDocumentController(req, res) {
       providerId: req.user.id,
       documentType: req.params.documentType,
       file: req.file,
+      tokenVersion: req.authSession?.tokenVersion,
+      expiresAt: req.authSession?.expiresAt,
     });
 
     return res.status(200).json({

@@ -1,3 +1,4 @@
+import { providerAccessDenied } from "../services/providerModerationPolicy.js";
 
 import jwt from "jsonwebtoken";
 import { prisma } from "../config/prisma.js";
@@ -43,6 +44,7 @@ export async function requireAuth(req, res, next) {
         tokenVersion: true,
         customerRestricted: true,
         customerSuspended: true,
+        providerModerationState: true,
       },
     });
     if (!user) {
@@ -59,10 +61,10 @@ export async function requireAuth(req, res, next) {
 }
 
     if (
-      !user ||
+      (decoded.exp !== undefined && decoded.exp * 1000 <= Date.now()) ||
       !user.isVerified ||
       user.role !== decoded.role ||
-      (user.role === "CUSTOMER" && user.customerSuspended)
+      (user.role === "CUSTOMER" && user.customerSuspended) || providerAccessDenied(user)
     ) {
       return res.status(401).json({
         message: "Invalid authentication token",

@@ -1,5 +1,3 @@
-import { Prisma } from "../generated/prisma/client.ts";
-
 export function isRepairRequestId(id) {
   return typeof id === "string" &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
@@ -7,7 +5,8 @@ export function isRepairRequestId(id) {
 
 export async function eligibleCategoryIds(tx, userId) {
   const skills = await tx.providerSkill.findMany({
-    where: { providerId: userId, removedAt: null, verificationStatus: { in: ["PENDING", "APPROVED"] } },
+    where: { providerId: userId, removedAt: null, verificationStatus: { in: ["PENDING", "APPROVED"] },
+      provider: { user: { providerModerationState: "ACTIVE" } } },
     select: { categoryId: true },
   });
   return skills.map(skill => skill.categoryId);
@@ -23,10 +22,18 @@ export function providerRequestEligibility(categoryIds, cutoff = new Date()) {
   };
 }
 
-export async function bidProviderBlockReason(tx, { providerId, categoryId, lock = false }) {
+export async function bidProviderBlockReason(tx, { providerId, categoryId, lock = false, tokenVersion }) {
   const relaxedVerification = process.env.PROVIDER_BID_VERIFICATION_REQUIRED === "false";
-  // On submission, hold shared locks through commit so revocation either
-  // takes effect before this check or waits until the bid is recorded.
+  if (lock) {
+    const [account] = await tx.$queryRaw`
+      SELECT id FROM "User" WHERE id = ${providerId} AND role = 'PROVIDER' AND "isVerified"
+        AND "providerModerationState" = 'ACTIVE'
+        AND (${tokenVersion ?? null}::int IS NULL OR "tokenVersion" = ${tokenVersion ?? null})
+      FOR SHARE`;
+    if (!account) return "UNAVAILABLE";
+    await tx.$queryRaw`SELECT "userId" FROM "ProviderProfile" WHERE "userId" = ${providerId} FOR SHARE`;
+    await tx.$queryRaw`SELECT id FROM "ProviderSkill" WHERE "providerId" = ${providerId} AND "categoryId" = ${categoryId} FOR SHARE`;
+  }
   const [provider] = await tx.$queryRaw`
     SELECT CASE
       WHEN skill."verificationStatus" NOT IN ('APPROVED', 'PENDING') THEN 'SKILL_NOT_AVAILABLE'
@@ -38,8 +45,9 @@ export async function bidProviderBlockReason(tx, { providerId, categoryId, lock 
     JOIN "ProviderProfile" AS profile ON profile."userId" = account.id
     JOIN "ProviderSkill" AS skill ON skill."providerId" = profile."userId"
     WHERE account.id = ${providerId} AND account.role = 'PROVIDER' AND account."isVerified"
+      AND account."providerModerationState" = 'ACTIVE'
+      AND (${tokenVersion ?? null}::int IS NULL OR account."tokenVersion" = ${tokenVersion ?? null})
       AND skill."categoryId" = ${categoryId} AND skill."removedAt" IS NULL
-    ${lock ? Prisma.sql`FOR SHARE OF account, profile, skill` : Prisma.empty}
   `;
   return provider ? provider.reason : "UNAVAILABLE";
 }

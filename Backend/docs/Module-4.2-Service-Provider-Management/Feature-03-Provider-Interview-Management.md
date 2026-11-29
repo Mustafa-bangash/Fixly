@@ -124,3 +124,5 @@ Baseline commit `20f5724` reproduced the same six failing profile tests, with da
 ## Feature 4 integration
 
 [Feature 4](Feature-04-Provider-Skill-and-Final-Approval.md) shares appointment validation and the document gate with original interviews. Both interviewer lookups and assignment checks exclude removed skills. Skill assessments also recheck interviewer eligibility at result submission, require assessment revision on retries, and cancel on candidate skill removal or rejection. The original provider interview remains the final approval prerequisite and retains its own record and lifecycle.
+
+Feature 6 excludes sanctioned peers and flags affected scheduled interviews and skill assessments for rescheduling. Restoration and generic updates leave an affected appointment flagged. Use the authorized reschedule endpoint to establish new appointment evidence. The result endpoint checks current peer eligibility and protects recorded outcomes. [Provider Account Moderation](Feature-06-Provider-Account-Moderation.md)

@@ -30,6 +30,8 @@ export async function openConversation(req, res) {
     const conversation = await createOrGetConversation({
       requestId,
       providerId,
+      tokenVersion: req.authSession?.tokenVersion,
+      expiresAt: req.authSession?.expiresAt,
       userId: req.user.id,
       role: req.user.role,
     });

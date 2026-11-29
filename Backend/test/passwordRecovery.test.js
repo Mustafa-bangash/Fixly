@@ -40,6 +40,7 @@ const otpSource=(await readFile(new URL('../src/services/otpService.js',import.m
  .replace('"../utils/apperror.js"',JSON.stringify(appErrorUrl));
 const otpUrl=moduleUrl(otpSource);
 const authSource=(await readFile(new URL('../src/services/authService.js',import.meta.url),'utf8'))
+ .replace('"./providerModerationPolicy.js"',JSON.stringify(import.meta.resolve('../src/services/providerModerationPolicy.js')))
  .replace('"../utils/validators.js"',JSON.stringify(import.meta.resolve('../src/utils/validators.js')))
  .replace('"bcrypt"',JSON.stringify(import.meta.resolve('bcrypt')))
  .replace('"jsonwebtoken"',JSON.stringify(import.meta.resolve('jsonwebtoken')))

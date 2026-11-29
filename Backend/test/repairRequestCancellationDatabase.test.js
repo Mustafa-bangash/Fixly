@@ -76,8 +76,14 @@ test('cancellation serializes with bid, booking and messaging writes in PostgreS
     ['bid creation', '%INSERT INTO%"Bid"%', (tx, request) => tx.bid.create({
       data: { ...bidData(request), providerId: secondProvider.id },
     })],
-    ['bid acceptance', '%UPDATE%"Bid"%', (tx, _request, bid) => tx.bid.update({ where: { id: bid.id }, data: { status: 'ACCEPTED' } })],
-    ['booking creation', '%INSERT INTO%"Job"%', (tx, request, bid) => tx.job.create({ data: bookingData(request, bid) })],
+    ['bid acceptance', '%UPDATE%"Bid"%', async (tx, request, bid) => {
+      await tx.bid.update({ where: { id: bid.id }, data: { status: 'ACCEPTED' } });
+      await tx.job.create({ data: bookingData(request, bid) });
+    }],
+    ['booking creation', '%INSERT INTO%"Job"%', async (tx, request, bid) => {
+      await tx.job.create({ data: bookingData(request, bid) });
+      await tx.bid.update({ where: { id: bid.id }, data: { status: 'ACCEPTED' } });
+    }],
     ['messaging', '%SELECT id FROM "RepairRequest" WHERE id = %FOR UPDATE%', (_tx, _request, _bid, conversation) => send(conversation)],
   ];
   for (const [label, pattern, write] of writers) {

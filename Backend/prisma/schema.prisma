@@ -22,6 +22,12 @@ model User {
   isVerified      Boolean  @default(false)
   customerRestricted Boolean @default(false)
   customerSuspended Boolean @default(false)
+  providerModerationState ProviderModerationState @default(ACTIVE)
+  providerModerationRevision Int @default(0)
+  providerRestrictedBeforeSuspension Boolean @default(false)
+  providerStateBeforeDeactivation ProviderModerationState?
+  providerPeerSanctionedAt DateTime? @db.Timestamptz(6)
+  providerLocationEpoch Int @default(0)
   profilePhotoUrl String?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
@@ -125,6 +131,7 @@ model ProviderSkill {
 }
 
 model ProviderSkillAssessment {
+  peerAppointmentAt DateTime? @db.Timestamptz(6)
   id String @id @default(uuid())
   skillId String @unique
   skill ProviderSkill @relation(fields: [skillId], references: [id], onDelete: Restrict)
@@ -251,6 +258,7 @@ model ProviderDocumentReviewAudit {
 }
 
 model ProviderInterview {
+  peerAppointmentAt DateTime? @db.Timestamptz(6)
   id          String                  @id @default(uuid())
   providerId  String                  @unique
   provider    ProviderProfile         @relation(fields: [providerId], references: [userId])
@@ -504,6 +512,7 @@ enum JobStatus {
 }
 
 model BookingLiveLocation {
+  providerEpoch Int @default(0)
   jobId        String
   job          Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
   role         String
@@ -830,6 +839,57 @@ model PendingProviderRegistration {
   createdAt         DateTime   @default(now())
 
   @@index([expiresAt])
+}
+
+enum ProviderModerationState {
+  ACTIVE
+  RESTRICTED
+  SUSPENDED
+  DEACTIVATED
+}
+
+model ProviderModerationEvent {
+  commandId String @id @db.Uuid
+  providerId String
+  actorId String
+  action String
+  reason String
+  overrideReason String?
+  previousState ProviderModerationState
+  state ProviderModerationState
+  revision Int
+  createdAt DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  followUps ProviderModerationFollowUp[]
+  deliveries ProviderModerationDelivery[]
+
+  @@unique([providerId, revision])
+}
+
+model ProviderModerationFollowUp {
+  commandId String @db.Uuid
+  event ProviderModerationEvent @relation(fields: [commandId], references: [commandId], onDelete: Restrict)
+  bookingId String
+  requestId String
+  @@id([commandId, bookingId])
+}
+
+model ProviderEmergencyActivation {
+  enabled Boolean @id
+}
+
+model ProviderModerationDelivery {
+  suppressedAt DateTime? @db.Timestamptz(6)
+  commandId String @db.Uuid
+  deliveryId String @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  event ProviderModerationEvent @relation(fields: [commandId], references: [commandId], onDelete: Restrict)
+  recipientId String
+  audience String
+  attempts Int @default(0)
+  claimToken String?
+  nextAttemptAt DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  deliveredAt DateTime? @db.Timestamptz(6)
+  @@id([commandId, recipientId, audience])
+  @@index([nextAttemptAt])
 }
 
 model AdminStaff {

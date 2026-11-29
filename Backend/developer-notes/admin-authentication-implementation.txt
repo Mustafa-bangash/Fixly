@@ -40,6 +40,18 @@ migration if the runtime role exists. Fresh deployments apply the current
 Backend/prisma/admin-auth-grants.sql as the authorized owner after migration
 and role creation. Customer Search grants remain separate.
 
+Deployments with Feature 6 apply 20261201000100_admin_session_boundary
+before rolling out the updated Admin backend and reapply the reviewed base
+auth grants. Existing session rows and the stable signing key remain
+compatible. The auth login manages sessions through the scoped
+fixly_admin_session_insert, fixly_admin_session_read,
+fixly_admin_session_touch and fixly_admin_session_revoke routines. It has
+no direct AdminSession table access. Feature routines receive opaque session
+evidence and verify the current staff identity, eligibility and permissions.
+The feature and notice logins have separate routine permissions. The shared
+Express process, database owner and operators with access to process secrets
+or sensitive database telemetry are trusted.
+
 Use a trusted migration operator. Review the target, backups and pending
 migrations before any deploy. This is a forward-only removal of old
 authenticator and recovery data. Coordinate the migration and backend rollout
@@ -72,6 +84,20 @@ ADMIN_TRUSTED_PROXY_IPS optionally lists exact, vetted proxies. Avoid logging
 passwords, cookies, CSRF headers or customer search query strings. Clean up
 expired AdminSession and AdminAuthThrottle rows under controlled maintenance
 and retain security audit events per policy.
+
+Admin pool startup requires log_statement=none and
+log_parameter_max_length=0 and sets log_parameter_max_length_on_error to 0
+on its connections. Admin transactions begin at Read Committed, use
+synchronous commit and require COMMIT acknowledgment. Feature 6 validates
+ADMIN_MODERATION_DATABASE_URL and ADMIN_MODERATION_NOTICE_DATABASE_URL
+independently using their own restricted logins. Both optional URLs must
+match the auth PostgreSQL scheme, host, port and database path and omit
+URL options. An absent or failed feature pool leaves moderation routes
+unmounted (404). An absent or failed notice pool leaves the worker stopped.
+Healthy auth, interviews and skill assessments remain available in either
+case. Mounted moderation handlers use 503 MODERATION_UNAVAILABLE for
+unexpected database failures. See admin-provider-account-moderation.txt
+for deployment and command recovery.
 
 4. STAFF PROVISIONING AND ACCESS
 Existing staff need no reset, recreation or additional provisioning to

@@ -1,3 +1,4 @@
+import { providerAccessDenied } from "./providerModerationPolicy.js";
 import bcrypt from "bcrypt";
 import { validateSignupInput, validatePassword } from "../utils/validators.js";
 import jwt from "jsonwebtoken";
@@ -102,14 +103,14 @@ export async function loginUser({ identifier, password, expectedRole } = {}) {
 
   const user = await prisma.user.findFirst({
     where: { OR: [{ email: value.toLowerCase() }, { phone: value }] },
-    select: { ...publicUserFields, passwordHash: true, tokenVersion: true, customerSuspended: true },
+    select: { ...publicUserFields, passwordHash: true, tokenVersion: true, customerSuspended: true, providerModerationState: true },
   });
 
   const passwordOk = user ? await bcrypt.compare(password, user.passwordHash) : false;
 
   // One generic message for every failure, so attackers can't tell which part was wrong
   if (!user || !passwordOk || user.role !== expectedRole ||
-      (user.role === "CUSTOMER" && user.customerSuspended)) {
+      (user.role === "CUSTOMER" && user.customerSuspended) || providerAccessDenied(user)) {
     throw new AppError("Invalid credentials", 401);
   }
 

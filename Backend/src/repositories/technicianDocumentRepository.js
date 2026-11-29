@@ -1,3 +1,4 @@
+import { lockProviderAccess } from "../services/providerModerationPolicy.js";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
 
@@ -33,8 +34,9 @@ export const technicianDocumentRepository = {
     await eligibleDocument(prisma, providerId, documentType);
   },
 
-  async saveUpload(providerId, documentType, asset) {
+  async saveUpload(providerId, documentType, asset, tokenVersion, expiresAt) {
     return prisma.$transaction(async (tx) => {
+      await lockProviderAccess(tx, providerId, tokenVersion, { expiresAt });
       await lockProvider(tx, providerId);
       const previousAsset = await eligibleDocument(tx, providerId, documentType);
       const document = await tx.providerDocument.upsert({

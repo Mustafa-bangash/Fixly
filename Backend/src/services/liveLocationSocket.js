@@ -1,7 +1,8 @@
+import { providerAccessDenied } from "./providerModerationPolicy.js";
 import jwt from "jsonwebtoken";
 import { prisma } from "../config/prisma.js";
 import { AUTH_COOKIE_NAME } from "../utils/cookieOptions.js";
-import { getCookieValue } from "../middleware/socketAuth.js";
+import { canUseMarketplaceSession, getCookieValue } from "../middleware/socketAuth.js";
 import { authorizeBookingSubscription, getLocationSnapshot } from "./liveLocationService.js";
 
 export function registerLiveLocationSocket(io) {
@@ -16,9 +17,9 @@ export function registerLiveLocationSocket(io) {
       if (!decoded.id || !["CUSTOMER", "PROVIDER"].includes(decoded.role) ||
           !Number.isInteger(decoded.tokenVersion)) throw new Error();
       const current = await prisma.user.findUnique({ where: { id: decoded.id },
-        select: { tokenVersion: true, role: true, isVerified: true, customerSuspended: true } });
-      if (!current?.isVerified || current.role !== decoded.role || current.tokenVersion !== decoded.tokenVersion ||
-          (current.role === "CUSTOMER" && current.customerSuspended)) throw new Error();
+        select: { tokenVersion: true, role: true, isVerified: true, customerSuspended: true, providerModerationState: true } });
+      if ((decoded.exp !== undefined && decoded.exp * 1000 <= Date.now()) || !current?.isVerified || current.role !== decoded.role || current.tokenVersion !== decoded.tokenVersion ||
+          (current.role === "CUSTOMER" && current.customerSuspended) || providerAccessDenied(current)) throw new Error();
       socket.data.actor = { id: decoded.id, role: decoded.role, tokenVersion: decoded.tokenVersion,
         expiresAt: decoded.exp === undefined ? undefined : decoded.exp * 1000 };
       next();
@@ -30,6 +31,12 @@ export function registerLiveLocationSocket(io) {
   const journeyAllowed = authorizeBookingSubscription;
 
   namespace.on("connection", socket => {
+    socket.use(async (_packet, next) => {
+      const actor = socket.data.actor;
+      if (await canUseMarketplaceSession(actor, actor)) return next();
+      socket.disconnect(true);
+    });
+
     registerBookingSubscription(socket, "location", locationAllowed);
     registerBookingSubscription(socket, "journey", journeyAllowed);
   });
