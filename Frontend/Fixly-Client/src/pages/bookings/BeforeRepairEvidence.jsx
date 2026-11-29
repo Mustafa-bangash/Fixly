@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getRepairEvidence, recordServiceOutcome, serviceOutcomeLabels, startBooking } from '../../api/bookingApi.js';
+import CameraPhotoCapture from '../../components/photos/CameraPhotoCapture.jsx';
 import { requestDate } from '../../utils/customerRequests.js';
 
 const maxPhotos = 5;
@@ -35,6 +36,10 @@ export function RepairEvidenceForm({ booking, button, onSaved, onAccessFailure, 
   function select(event) {
     const files = Array.from(event.currentTarget.files);
     event.currentTarget.value = '';
+    addPhotos(files);
+  }
+
+  function addPhotos(files) {
     if (upload.current || !files.length) return;
     if (files.length + photos.length > maxPhotos) return setError('Choose up to five photos. Remove a photo to add another.');
     if (files.some(file => !allowedPhoto(file) || !file.size)) return setError('Choose valid JPEG, PNG or WebP photos.');
@@ -107,9 +112,8 @@ export function RepairEvidenceForm({ booking, button, onSaved, onAccessFailure, 
           <label className="min-w-0 text-sm font-semibold">Choose from gallery
             <input type="file" aria-label="Choose from gallery" className={inputClass} multiple accept={formats.join(',')} onChange={select} />
           </label>
-          <label className="min-w-0 text-sm font-semibold">Take a photo
-            <input type="file" aria-label="Take a photo" className={inputClass} accept="image/*" capture="environment" onChange={select} />
-          </label>
+          {!progress && photos.length < maxPhotos && <CameraPhotoCapture button={button}
+            onPhoto={photo => addPhotos([photo])} />}
         </div>
         {photos.length > 0 && <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3" aria-label="Selected photos">
           {photos.map(({ file, preview }, index) => (

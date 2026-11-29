@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getBookingReview, submitBookingReview } from '../../api/reviewApi.js';
+import CameraPhotoCapture from '../photos/CameraPhotoCapture.jsx';
 import ReviewCard from './ReviewCard.jsx';
 import { reviewTags } from '../../utils/reviews.js';
 
@@ -36,9 +37,14 @@ export default function BookingReviewActions({ bookingId, onSaved }) {
     update();
   }
 
-  function addPhotos(event) {
+  function selectPhotos(event) {
     const selected = Array.from(event.target.files);
     event.target.value = '';
+    addPhotos(selected);
+  }
+
+  function addPhotos(selected) {
+    if (busy) return;
     if (selected.length + photos.length > 5 || selected.some(photo => photo.size > 5 * 1024 * 1024 || !photo.size)) {
       setError('Select up to 5 photos of 5 MiB each.');
       return;
@@ -126,8 +132,10 @@ export default function BookingReviewActions({ bookingId, onSaved }) {
           </div>
         </fieldset>
         <label className="block">Photos (optional, up to 5 of 5 MiB each)
-          <input type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={addPhotos} className="mt-1 block max-w-full" />
+          <input type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={selectPhotos} className="mt-1 block max-w-full" />
         </label>
+        {!busy && photos.length < 5 && <CameraPhotoCapture button={secondary}
+          onPhoto={photo => addPhotos([photo])} />}
         {photos.length > 0 && <ul className="space-y-1">
           {photos.map((photo, index) => <li key={`${index}-${photo.name}`} className="flex flex-wrap items-center gap-2">
             <span className="wrap-break-word">{photo.name}</span>

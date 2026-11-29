@@ -14,6 +14,9 @@ export function useBookingJourneyUpdates(bookingId, setRefresh) {
     const foreground = () => {
       if (document.visibilityState === 'visible') reconcile();
     };
+    const restored = event => {
+      if (event.persisted) foreground();
+    };
     const changed = event => {
       if (event?.bookingId === bookingId) reconcile();
     };
@@ -24,12 +27,14 @@ export function useBookingJourneyUpdates(bookingId, setRefresh) {
     socket.on('connect', subscribe).on('journey:changed', changed).connect();
     document.addEventListener('visibilitychange', foreground);
     window.addEventListener('online', foreground);
+    window.addEventListener('pageshow', restored);
     const poll = setInterval(foreground, 15_000);
     return () => {
       active = false;
       clearInterval(poll);
       document.removeEventListener('visibilitychange', foreground);
       window.removeEventListener('online', foreground);
+      window.removeEventListener('pageshow', restored);
       socket.removeAllListeners();
       socket.disconnect();
     };

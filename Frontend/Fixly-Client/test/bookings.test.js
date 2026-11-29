@@ -29,7 +29,6 @@ const mocks = {
   '../../components/ProgressSteps.jsx': progressUrl,
   '../../utils/reviews.js': import.meta.resolve('../src/utils/reviews.js'),
   '../../components/reviews/ProviderReviewList.jsx': url('export default () => null;'),
-  '../../components/reviews/BookingReviewActions.jsx': url('export default () => null;'),
   react: url(`export const useMemo = callback => callback();
     export const useState = (...args) => globalThis.bookingUI.useState(...args);
     export const useRef = (...args) => globalThis.bookingUI.useRef(...args);
@@ -58,6 +57,14 @@ async function componentUrl(name, replacements) {
   return url(code.replace(/from (["'])react\/jsx-runtime\1/g,
     `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`));
 }
+const reviewApi = url((await read('../src/api/reviewApi.js')).replace("'./axiosInstance.js'", JSON.stringify(axiosUrl)));
+const camera = await componentUrl('../../components/photos/CameraPhotoCapture.jsx', mocks);
+const reviewActions = await componentUrl('../../components/reviews/BookingReviewActions.jsx', {
+  ...mocks,
+  '../../api/reviewApi.js': reviewApi,
+  '../photos/CameraPhotoCapture.jsx': camera,
+  './ReviewCard.jsx': await componentUrl('../../components/reviews/ReviewCard.jsx', mocks),
+});
 const trackingUrl = await componentUrl('LiveServiceTracking.jsx', {
   ...mocks,
   '../../hooks/useLiveBookingLocation.js': url(`export const useLiveBookingLocation = (...args) => globalThis.bookingUI.location(...args);`),
@@ -68,8 +75,11 @@ const journeyUpdates = url((await read('../src/hooks/useBookingJourneyUpdates.js
   .replace("'../api/axiosInstance.js'", JSON.stringify(axiosUrl)));
 const { default: Page } = await import(await componentUrl('BookingsPage.jsx', {
   ...mocks, './LiveServiceTracking.jsx': trackingUrl,
+  '../../components/reviews/BookingReviewActions.jsx': reviewActions,
   './JourneyDecisionActions.jsx': await componentUrl('JourneyDecisionActions.jsx', mocks),
-  './BeforeRepairEvidence.jsx': await componentUrl('BeforeRepairEvidence.jsx', mocks),
+  './BeforeRepairEvidence.jsx': await componentUrl('BeforeRepairEvidence.jsx', {
+    ...mocks, '../../components/photos/CameraPhotoCapture.jsx': camera,
+  }),
   './ProviderIdentity.jsx': await componentUrl('ProviderIdentity.jsx', mocks),
   '../../utils/locationConsentRecovery.js': import.meta.resolve('../src/utils/locationConsentRecovery.js'),
   '../../hooks/useBookingJourneyUpdates.js': journeyUpdates,
@@ -198,11 +208,13 @@ function harness(role, path, answer) {
     }
     const dialogRef = find(tree, node => node.type === 'dialog')?.props.ref;
     if (dialogRef) dialogRef.current = dialog;
+    const cameraRef = find(tree, node => node.type === 'video' && node.props['aria-label'] === 'Camera preview')?.props.ref;
+    if (cameraRef) cameraRef.current = browser.cameraFrame;
     effects.forEach(effect => effect());
   }
   render();
   return {
-    calls, actions, render, ui, router, dialog, socketEvents, subscriptions,
+    calls, actions, render, ui, router, dialog, socketEvents, subscriptions, browser, document,
     unmount() { reset(); router.dispose(); },
     async settle() { await flush(); render(); },
     get text() { return text(tree); },
@@ -900,11 +912,99 @@ function selectPhotos(h, label, files) {
 const jpegFile = () => new File(['jpeg fixture'], 'camera.jpg', { type: 'image/jpeg' });
 const pngFile = () => new File(['png fixture'], 'gallery.png', { type: 'image/png' });
 
+function setupCamera(h, request = null) {
+  let stopped = 0;
+  const stream = { getTracks: () => [{ stop: () => { stopped += 1; } }] };
+  h.browser.navigator = { mediaDevices: {
+    async getUserMedia(constraints) {
+      assert.equal(constraints.audio, false);
+      assert.equal(constraints.video.facingMode.ideal, 'environment');
+      return request ? request() : stream;
+    },
+  } };
+  h.browser.cameraFrame = { videoWidth: 4000, videoHeight: 3000 };
+  h.document.createElement = tag => {
+    assert.equal(tag, 'canvas');
+    return {
+      getContext: () => ({ drawImage: (frame, x, y, width, height) => {
+        assert.equal(frame, h.browser.cameraFrame);
+        assert.deepEqual([x, y, width, height], [0, 0, 1920, 1440]);
+      } }),
+      toBlob(callback, type) {
+        assert.equal(type, 'image/jpeg');
+        callback(new Blob(['jpeg fixture'], { type }));
+      },
+    };
+  };
+  return { stream, stopped: () => stopped };
+}
+
+async function capturePhoto(h) {
+  const camera = setupCamera(h);
+  h.render();
+  await h.element('button', 'Take a photo').props.onClick();
+  h.render();
+  assert.equal(h.browser.cameraFrame.srcObject, camera.stream);
+  const preview = h.control('video', 'Camera preview');
+  assert.equal(preview.props.playsInline, true);
+  preview.props.onLoadedData();
+  h.render();
+  h.element('button', 'Capture photo').props.onClick();
+  h.render();
+  assert.equal(camera.stopped(), 1);
+  assert.equal(h.control('video', 'Camera preview'), undefined);
+}
+
+const restoredPage = name => Object.assign(new Event(name), { persisted: true });
+
+async function cameraReturn(h) {
+  h.document.visibilityState = 'hidden';
+  h.document.dispatchEvent(new Event('visibilitychange'));
+  h.browser.dispatchEvent(restoredPage('pagehide'));
+  h.render();
+  h.document.visibilityState = 'visible';
+  h.browser.dispatchEvent(restoredPage('pageshow'));
+  h.browser.dispatchEvent(new Event('focus'));
+  h.document.dispatchEvent(new Event('visibilitychange'));
+  h.render();
+  await h.settle();
+}
+
+test('camera closes on pagehide, discards late permission results and preserves the draft', async t => {
+  const h = harness('provider', `/provider/bookings/${bookingId}/tracking`, () => arrivalDetail('provider', 'CONFIRMED'));
+  t.after(h.unmount);
+  await h.settle();
+  const permission = Promise.withResolvers();
+  const camera = setupCamera(h, () => permission.promise);
+  h.render();
+  selectPhotos(h, 'Choose from gallery', [pngFile()]);
+  h.element('textarea').props.onChange({ target: { value: 'Existing draft' } });
+  h.render();
+  const opening = h.element('button', 'Take a photo').props.onClick();
+  h.render();
+  assert(h.control('video', 'Camera preview'));
+  const reads = h.calls.length;
+  // Back/forward cache alone triggers a read, even if visibility does not change.
+  h.browser.dispatchEvent(restoredPage('pagehide'));
+  h.browser.dispatchEvent(restoredPage('pageshow'));
+  h.render();
+  await h.settle();
+  assert.equal(h.calls.length, reads + 1);
+  permission.resolve(camera.stream);
+  await opening;
+  h.render();
+  assert.equal(camera.stopped(), 1);
+  assert.equal(h.control('video', 'Camera preview'), undefined);
+  assert.match(h.text, /gallery.png/);
+  assert.equal(h.element('textarea').props.value, 'Existing draft');
+  assert.deepEqual(h.actions, []);
+});
+
 test('provider validates camera and gallery files, previews and removes photos before Start Job', async t => {
   const h = harness('provider', `/provider/bookings/${bookingId}/tracking`, () => arrivalDetail('provider', 'CONFIRMED'));
   t.after(h.unmount);
   await h.settle();
-  assert.equal(h.control('input', 'Take a photo').props.capture, 'environment');
+  assert.equal(h.control('input', 'Take a photo'), undefined);
   assert.equal(h.control('input', 'Choose from gallery').props.multiple, true);
   const submit = () => h.element('form').props.onSubmit({ preventDefault() {} });
   await submit();
@@ -916,7 +1016,7 @@ test('provider validates camera and gallery files, previews and removes photos b
   assert.match(h.text, /5 MB or smaller/);
   selectPhotos(h, 'Choose from gallery', Array.from({ length: 6 }, jpegFile));
   assert.match(h.text, /Choose up to five photos/);
-  selectPhotos(h, 'Take a photo', [jpegFile()]);
+  await capturePhoto(h);
   const preview = h.element('img').props.src;
   assert.match(preview, /^blob:/);
   selectPhotos(h, 'Choose from gallery', [pngFile()]);
@@ -956,7 +1056,7 @@ test('provider retries the same evidence with upload progress, then reads persis
   const h = harness('provider', path, answer);
   t.after(h.unmount);
   await h.settle();
-  selectPhotos(h, 'Take a photo', [jpegFile()]);
+  await capturePhoto(h);
   const preview = h.element('img').props.src;
   h.element('textarea').props.onChange({ target: { value: `  ${evidence.description}  ` } });
   h.render();
@@ -1065,7 +1165,7 @@ test('provider validates and retries after-repair evidence and sees both finaliz
   await submit();
   h.render();
   assert.match(h.text, /Add at least one after-repair photo/);
-  selectPhotos(h, 'Take a photo', [jpegFile()]);
+  await capturePhoto(h);
   await submit();
   h.render();
   assert.match(h.text, /Enter a final repair description/);
@@ -1181,4 +1281,137 @@ test('customer must give a concern reason and sees completion blocked after refr
   await reopened.settle();
   assert.match(reopened.text, /Completion is blocked while it is open/);
   assert.equal(reopened.element('button', 'Raise a Concern'), undefined);
+});
+
+for (const after of [false, true]) {
+  test(`${after ? 'after' : 'before'}-repair draft and active upload survive repeated booking reconciliation`, async t => {
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    const current = after ? repairProgressDetail('provider') : arrivalDetail('provider', 'CONFIRMED');
+    const older = after ? arrivalDetail('provider', 'CONFIRMED') : arrivalDetail('provider');
+    const updated = after ? outcomeDetail('provider') : repairProgressDetail('provider');
+    let snapshot = current;
+    let heldRead;
+    let uploadRequest;
+    const upload = Promise.withResolvers();
+    const h = harness('provider', `/provider/bookings/${bookingId}/tracking`, config => {
+      if (config.method === 'post') {
+        uploadRequest = config;
+        config.onUploadProgress({ loaded: 1, total: 2 });
+        return upload.promise;
+      }
+      if (config.url.endsWith('-repair-evidence')) return { evidence: null };
+      if (snapshot instanceof Error) throw snapshot;
+      return heldRead?.promise ?? snapshot;
+    });
+    t.after(h.unmount);
+    await h.settle();
+    if (after) {
+      h.element('button', 'Record Service Outcome').props.onClick();
+      h.render();
+    }
+    const description = 'Unsaved description';
+    h.element('textarea').props.onChange({ target: { value: description } });
+    if (after) h.element('select').props.onChange({ target: { value: 'RESOLVED' } });
+    h.render();
+    await capturePhoto(h);
+    await cameraReturn(h);
+    assert.deepEqual(h.actions, []);
+    const label = `${after ? 'After' : 'Before'}-repair preview 1`;
+    const preview = h.element('img').props.src;
+    async function assertDraft() {
+      assert.equal(h.element('img').props.alt, label);
+      assert.equal(h.element('img').props.src, preview);
+      assert.equal(h.element('textarea').props.value, description);
+      if (after) assert.equal(h.element('select').props.value, 'RESOLVED');
+      assert.equal(await (await fetch(preview)).text(), 'jpeg fixture');
+    }
+    async function reconcile(trigger) {
+      const reads = h.calls.filter(call => call.url === `/provider/bookings/${bookingId}`).length;
+      trigger();
+      h.render();
+      await h.settle();
+      assert.equal(h.calls.filter(call => call.url === `/provider/bookings/${bookingId}`).length, reads + 1);
+    }
+
+    heldRead = Promise.withResolvers();
+    await reconcile(() => h.document.dispatchEvent(new Event('visibilitychange')));
+    assert(h.element('button', 'Refreshing…'));
+    await assertDraft();
+    heldRead.resolve(current);
+    heldRead = null;
+    await h.settle();
+    await assertDraft();
+
+    snapshot = older;
+    await reconcile(() => h.socketEvents.get('journey:changed')({ bookingId }));
+    await assertDraft();
+    snapshot = httpError(503);
+    await reconcile(() => t.mock.timers.tick(15_000));
+    assert.match(h.text, /Unable to refresh tracking/);
+    await assertDraft();
+    snapshot = current;
+    await reconcile(() => t.mock.timers.tick(15_000));
+    assert.doesNotMatch(h.text, /Unable to refresh tracking/);
+    await assertDraft();
+
+    const submission = h.element('form').props.onSubmit({ preventDefault() {} });
+    await h.settle();
+    const idempotencyKey = uploadRequest.headers.get('Idempotency-Key');
+    assert.equal(uploadRequest.data.get('description'), description);
+    assert.equal(uploadRequest.data.get('photos').name, 'camera.jpg');
+    h.socketEvents.get('connect')();
+    await reconcile(() => h.subscriptions.at(-1).callback());
+    await assertDraft();
+    assert.equal(h.element('progress').props.value, 50);
+    assert.equal(h.element('fieldset').props.disabled, true);
+    assert.equal(uploadRequest.signal.aborted, false);
+    upload.reject(httpError(503));
+    await submission;
+    await h.settle();
+    await h.settle();
+    await assertDraft();
+    assert(h.element('button', after ? 'Retry Submit Service Outcome' : 'Retry Start Job'));
+
+    await h.element('form').props.onSubmit({ preventDefault() {} });
+    assert.equal(uploadRequest.headers.get('Idempotency-Key'), idempotencyKey);
+    snapshot = updated;
+    await reconcile(() => h.browser.dispatchEvent(new Event('online')));
+    assert.equal(h.element('form'), undefined);
+    await assert.rejects(fetch(preview));
+  });
+}
+
+test('customer review draft survives tracking reconciliation and disappears when access is lost', async t => {
+  const current = outcomeDetail('customer', { completed: true });
+  let snapshot = current;
+  const h = harness('customer', `/bookings/${bookingId}/tracking`, config => {
+    if (config.url.endsWith('/review')) return { eligible: true, review: null };
+    if (snapshot instanceof Error) throw snapshot;
+    return snapshot;
+  });
+  t.after(h.unmount);
+  await h.settle();
+  await h.settle();
+  h.element('button', 'Rate & Review').props.onClick();
+  h.render();
+  h.element('input').props.onChange();
+  h.element('textarea').props.onChange({ target: { value: 'Unsaved review' } });
+  h.render();
+  await capturePhoto(h);
+  await cameraReturn(h);
+
+  for (snapshot of [outcomeDetail('customer'), current]) {
+    h.socketEvents.get('journey:changed')({ bookingId });
+    h.render();
+    await h.settle();
+    assert.equal(h.element('textarea').props.value, 'Unsaved review');
+    assert.equal(h.element('input').props.checked, true);
+    assert.match(h.text, /camera\.jpg/);
+  }
+  snapshot = httpError(403);
+  h.document.dispatchEvent(new Event('visibilitychange'));
+  h.render();
+  await h.settle();
+  assert.match(h.text, /Your booking access could not be confirmed/);
+  assert.equal(h.element('form'), undefined);
 });

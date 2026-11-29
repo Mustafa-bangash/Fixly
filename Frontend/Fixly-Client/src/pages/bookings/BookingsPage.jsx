@@ -31,6 +31,14 @@ function bookingStartAction(booking, role) {
   return booking.journeyStage === 'CONFIRMED' && booking.canStartJourney === true ? 'journey' : null;
 }
 
+const bookingMilestones = ['journeyStartedAt', 'arrivedAt', 'identityDecidedAt', 'startedAt', 'outcomeReportedAt', 'completedAt'];
+
+function isEarlierBookingSnapshot(current, incoming) {
+  // These timestamps persist once recorded. Disputes are authoritative even if earlier fields are absent.
+  return current?.id === incoming.id && current.status !== 'DISPUTED' && incoming.status !== 'DISPUTED' &&
+    bookingMilestones.some(field => current[field] != null && incoming[field] == null);
+}
+
 function BookingFacts({ booking }) {
   return (
     <dl className="grid gap-3 text-sm sm:grid-cols-2">
@@ -171,8 +179,8 @@ function BookingTracking({ booking, role, userId, onStart, onFailure, onDecision
 
   const counterpart = provider ? booking.customer : booking.provider;
   const stage = (
-    <section key={title} aria-labelledby="tracking-stage" className={`${panel} space-y-4 self-start tracking-stage-enter`}>
-      <div className="space-y-2" role="status">
+    <section aria-labelledby="tracking-stage" className={`${panel} space-y-4 self-start`}>
+      <div key={title} className="space-y-2 tracking-stage-enter" role="status">
         <h2 id="tracking-stage" className="text-xl font-bold text-navy">{title}</h2>
         <p className="text-sm text-ink">{description}</p>
         {booking.identityDecidedAt && booking.arrivedAt && <p className="text-sm text-muted">
@@ -372,7 +380,14 @@ function BookingContent({ role, bookingId, tracking, userId }) {
         const data = detail
           ? await getBooking(role, bookingId, controller.signal)
           : await listBookings(role, { page, status, signal: controller.signal });
-        if (!controller.signal.aborted) setResult({ queryKey, data, refresh });
+        if (!controller.signal.aborted) {
+          setResult(current => ({
+            queryKey,
+            data: detail && current?.queryKey === queryKey && isEarlierBookingSnapshot(current.data, data)
+              ? current.data : data,
+            refresh,
+          }));
+        }
       } catch (error) {
         if (controller.signal.aborted) return;
         const httpStatus = error.response?.status;

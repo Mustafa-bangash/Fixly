@@ -29,7 +29,9 @@ async function compile(path, modules = common) {
 
 const card = await compile('../src/components/reviews/ReviewCard.jsx');
 const replacements = { ...common, './ReviewCard.jsx': card };
-const { default: ReviewForm } = await import(await compile('../src/components/reviews/BookingReviewActions.jsx', replacements));
+const { default: ReviewForm } = await import(await compile('../src/components/reviews/BookingReviewActions.jsx', { ...replacements,
+  '../photos/CameraPhotoCapture.jsx': url('export default () => null;'),
+}));
 const list = await compile('../src/components/reviews/ProviderReviewList.jsx', replacements);
 const { default: ProviderReviews } = await import(await compile('../src/pages/provider/ProviderReviewsPage.jsx', {
   '../../components/reviews/ProviderReviewList.jsx': list,
