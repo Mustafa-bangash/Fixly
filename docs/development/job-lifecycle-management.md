@@ -59,7 +59,7 @@ The request remains visible in My Requests as In Progress. Compare Offers retain
 4. As the customer, open **My Bookings**, filter to **In progress**, and open the booking. Confirm the same start time and the absence of a Start Job action. Check **My Requests** and **Compare Offers** for the updated request status and existing selected provider.
 5. Verify the provider no longer sees the request in Available Jobs. An unrelated provider opening the booking URL should see the unavailable state.
 
-Browser verification with existing accounts remains pending. Completion, payments, ratings, booking cancellation, and dispute handling are outside this phase.
+Browser verification with existing accounts remains pending. See [Service outcome and completion evidence](job-completion-evidence.md) for the subsequent provider report, customer confirmation, and completion concern transitions.
 
 ## Automated verification
 

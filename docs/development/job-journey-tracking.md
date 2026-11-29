@@ -6,12 +6,13 @@ Customers and providers share a dedicated Service Tracking page, opened from Boo
 
 | Persisted journey stage | Job and repair request | Allowed write |
 | --- | --- | --- |
-| `null` | Existing business lifecycle | Existing `/start` transition and replay for eligible legacy bookings |
+| `null` | Existing business lifecycle | Existing `/start` for eligible legacy bookings, followed by the outcome and customer decisions once repair starts |
 | `CONFIRMED` | Both `CONFIRMED`, no repair or journey start time | Start Journey while the development preview is enabled |
 | `ON_THE_WAY` | Both `CONFIRMED`, with a journey timestamp and no repair start time | Confirm arrival or replay Start Journey |
 | `ARRIVED` | Both `CONFIRMED` | Customer identity decision |
-| `IDENTITY_CONFIRMED` | Both `CONFIRMED` until repair starts | Start Job with [before-repair evidence](repair-progress-evidence.md) |
+| `IDENTITY_CONFIRMED` | Both `CONFIRMED` until repair starts, then both `IN_PROGRESS` | Start Job with [before-repair evidence](repair-progress-evidence.md), then record the service outcome |
 | `IDENTITY_MISMATCH` | Both `CONFIRMED` | Replay the same mismatch report |
+| `SERVICE_OUTCOME` | Both `IN_PROGRESS` until confirmation, then both `COMPLETED` | Customer confirmation or concern while in progress. After completion, matching retries replay the recorded result. |
 
 See the [arrival and identity verification guide](provider-arrival-verification.md) for the later preview stages and guarded repair start. Existing in-progress, completed and disputed bookings retain their persisted statuses and timestamps. A historical booking with no journey data shows travel and verification as unavailable. Filters still use the Job status, so a travelling booking appears under Confirmed.
 
@@ -85,9 +86,9 @@ Animations are scoped to tracking. Short CSS keyframes animate entrance, changed
 | On the Way | `journeyStage: ON_THE_WAY` makes this the current step and shows `journeyStartedAt`. Upcoming for enrolled bookings awaiting departure and unavailable for legacy bookings. |
 | Arrival | Completes when the provider manually records `arrivedAt`. |
 | Identity Verification | Current after arrival, completed on confirmation, and recorded on mismatch. |
-| Repair in Progress | `IN_PROGRESS` is current and shows `startedAt`. A historical start is recorded for disputed bookings and completed for completed bookings. Upcoming for eligible legacy bookings and identity-confirmed journeys. |
-| Service Outcome | Unavailable. The booking contract has no separate service outcome record. |
-| Service Completed | `COMPLETED` shows a checkmark and uses `completedAt` when present. A completion timestamp on a disputed booking is shown as recorded. Upcoming for confirmed or in-progress legacy bookings. |
+| Repair in Progress | Current after repair starts and completed when the provider reports an outcome. The stage uses the recorded `startedAt`. A historical start is recorded for disputed bookings and completed for completed bookings. Upcoming for eligible legacy bookings and identity-confirmed journeys. |
+| Service Outcome | Current once the provider finalizes after-repair evidence and reports an outcome. Completed after customer confirmation. |
+| Service Completed | `COMPLETED` shows a checkmark and uses `completedAt` when present. A completion timestamp on a disputed booking is shown as recorded. Upcoming during repair and while customer confirmation is pending. Also upcoming for legacy confirmed bookings. |
 
 Both roles see the same milestone states and persisted times. The stage panel supplies the role-specific heading, status and eligible action. Start Journey applies the validated response and refreshes booking detail. A failed transition leaves the displayed progress in place until the server reports a new stage.
 
@@ -102,7 +103,7 @@ Both roles see the same milestone states and persisted times. The stage panel su
 
 The destination map reuses MapLibre GL JS and OpenFreeMap Liberty. During On the Way, the [live location feature](live-location-tracking.md) adds consent-based sharing, snapshot refresh and private OSRM routing. A manual or legacy address still uses saved text. Any ETA quoted in an accepted bid remains labeled as a quote.
 
-Future mobile clients can use the same lifecycle REST contract with bearer authentication and UTC timestamps. The live location contract also supports native clients. After-repair evidence, completion, reviews and payment verification remain deferred.
+Future mobile clients can use the same lifecycle REST contract with bearer authentication and UTC timestamps. The live location contract also supports native clients. See [Service outcome and completion evidence](job-completion-evidence.md) for the final two journey stages and completion concerns.
 
 ## Automated verification
 

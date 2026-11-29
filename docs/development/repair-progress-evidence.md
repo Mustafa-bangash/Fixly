@@ -68,4 +68,4 @@ The evidence integration suite uses real PostgreSQL, authenticated HTTP and Sock
 
 ## Limitations
 
-Evidence requires a network connection. HEIC, AVIF and animated images are unsupported. Live Cloudinary delivery and physical mobile camera capture require the manual walkthrough. After-repair evidence, service outcome, completion, payments, reviews, and admin investigation tools remain outside this phase.
+Evidence requires a network connection. HEIC, AVIF and animated images are unsupported. Live Cloudinary delivery and physical mobile camera capture require the manual walkthrough. See [Service outcome and completion evidence](job-completion-evidence.md) for the shared after-repair upload and customer decision workflows.

@@ -1021,3 +1021,161 @@ test('legacy journey repairs display a missing evidence record without offering 
   assert.match(h.text, /No before-repair evidence was recorded for this repair/);
   assert.equal(h.element('form'), undefined);
 });
+
+function outcomeDetail(role, { completed = false, concern = false } = {}) {
+  const base = repairProgressDetail(role).booking;
+  const status = completed ? 'COMPLETED' : 'IN_PROGRESS';
+  return { booking: {
+    ...base, status, journeyStage: 'SERVICE_OUTCOME', serviceOutcome: 'UNRESOLVED',
+    outcomeReportedAt: new Date(Date.parse(base.startedAt) + 1000).toISOString(),
+    completedAt: completed ? new Date(Date.parse(base.startedAt) + 2000).toISOString() : null,
+    completionConcernOpen: concern, request: { ...base.request, status },
+  } };
+}
+
+test('provider validates and retries after-repair evidence and sees both finalized stages on reopen', async t => {
+  let reported = false;
+  let completed = false;
+  const keys = [];
+  const privateAfter = { ...evidence, description: 'Private final repair description' };
+  const path = `/provider/bookings/${bookingId}/tracking`;
+  const answer = config => {
+    if (config.url.endsWith('/before-repair-evidence')) return { evidence };
+    if (config.url.endsWith('/after-repair-evidence')) return { evidence: privateAfter };
+    if (config.method === 'get') return reported ? outcomeDetail('provider', { completed }) : repairProgressDetail('provider');
+    assert(config.url.endsWith('/service-outcome'));
+    assert.equal(config.data.get('outcome'), 'UNRESOLVED');
+    assert.equal(config.data.get('description'), 'Final description');
+    assert.equal(config.data.getAll('photos').length, 1);
+    keys.push(config.headers.get('Idempotency-Key'));
+    config.onUploadProgress({ loaded: 1, total: 2 });
+    if (keys.length === 1) throw httpError(503);
+    reported = true;
+    return { replayed: false, ...outcomeDetail('provider') };
+  };
+  const h = harness('provider', path, answer);
+  t.after(h.unmount);
+  await h.settle();
+  h.element('button', 'Record Service Outcome').props.onClick();
+  h.render();
+  const submit = () => h.element('form').props.onSubmit({ preventDefault() {} });
+  await submit();
+  h.render();
+  assert.match(h.text, /Add at least one after-repair photo/);
+  selectPhotos(h, 'Take a photo', [jpegFile()]);
+  await submit();
+  h.render();
+  assert.match(h.text, /Enter a final repair description/);
+  h.element('textarea').props.onChange({ target: { value: ' Final description ' } });
+  h.render();
+  await submit();
+  h.render();
+  assert.match(h.text, /Select a service outcome/);
+  h.element('select').props.onChange({ target: { value: 'UNRESOLVED' } });
+  h.render();
+  const first = submit();
+  h.render();
+  assert(h.element('progress'));
+  await first;
+  await h.settle();
+  await h.settle();
+  assert(h.element('button', 'Retry Submit Service Outcome'));
+  await submit();
+  await h.settle();
+  await h.settle();
+  assert.equal(keys.length, 2);
+  assert.equal(keys[0], keys[1]);
+  assert.match(h.text, /Service OutcomeCurrent step/);
+  assert.match(h.text, /Reported outcome Unresolved/);
+  assert.match(h.text, /Saved before-repair evidence.*Saved after-repair evidence.*Private final repair description/);
+  assert.equal(h.element('button', 'Confirm Completion'), undefined);
+  completed = true;
+  h.socketEvents.get('journey:changed')({ bookingId });
+  h.render();
+  await h.settle();
+  assert(h.element('h2', 'Service Completed'));
+  h.unmount();
+  const reopened = harness('provider', path, answer);
+  t.after(reopened.unmount);
+  await reopened.settle();
+  await reopened.settle();
+  assert.match(reopened.text, /Service Completed.*Private final repair description/);
+  assert.equal(reopened.element('form'), undefined);
+});
+
+test('customer reconciles reported outcome and confirms an unresolved repair without reading evidence', async t => {
+  let reported = false;
+  let completed = false;
+  const path = `/bookings/${bookingId}/tracking`;
+  const answer = config => {
+    if (config.method === 'get') {
+      assert.equal(config.url, `/customer/bookings/${bookingId}`);
+      return reported ? outcomeDetail('customer', { completed }) : repairProgressDetail('customer');
+    }
+    assert(config.url.endsWith('/confirm-completion'));
+    assert.deepEqual(JSON.parse(config.data), {});
+    completed = true;
+    return { replayed: false, ...outcomeDetail('customer', { completed }) };
+  };
+  const h = harness('customer', path, answer);
+  t.after(h.unmount);
+  await h.settle();
+  assert.equal(h.element('button', 'Confirm Completion'), undefined);
+  reported = true;
+  h.socketEvents.get('journey:changed')({ bookingId });
+  h.render();
+  await h.settle();
+  assert.match(h.text, /Service OutcomeCurrent step.*Reported outcome Unresolved/);
+  h.element('button', 'Confirm Completion').props.onClick();
+  h.render();
+  assert.equal(h.dialog.open, true);
+  assert.match(h.text, /acknowledges that the service has ended.*partially resolved or unresolved/);
+  await h.element('form').props.onSubmit({ preventDefault() {}, currentTarget: { elements: {} } });
+  await h.settle();
+  assert.equal(h.dialog.open, false);
+  assert.deepEqual(h.steps.map(step => text(step.props.children[1])), Array(7).fill('✓'));
+  assert.match(h.text, /Reported outcome Unresolved/);
+  assert.equal(h.element('button', 'Raise a Concern'), undefined);
+
+  h.unmount();
+  const reopened = harness('customer', path, answer);
+  t.after(reopened.unmount);
+  await reopened.settle();
+  assert(reopened.element('h2', 'Service Completed'));
+  assert.equal(reopened.element('form'), undefined);
+});
+
+test('customer must give a concern reason and sees completion blocked after refresh', async t => {
+  let concern = false;
+  const path = `/bookings/${bookingId}/tracking`;
+  const answer = config => {
+    if (config.method === 'get') return outcomeDetail('customer', { concern });
+    assert(config.url.endsWith('/completion-concern'));
+    assert.deepEqual(JSON.parse(config.data), { reason: 'Still leaking', description: '' });
+    concern = true;
+    return { replayed: false, ...outcomeDetail('customer', { concern }) };
+  };
+  const h = harness('customer', path, answer);
+  t.after(h.unmount);
+  await h.settle();
+  h.element('button', 'Raise a Concern').props.onClick();
+  h.render();
+  assert(h.element('h3', 'Raise a concern about this service?'));
+  let validation;
+  const reason = { value: ' ', setCustomValidity: value => { validation = value; }, reportValidity() {} };
+  const event = { preventDefault() {}, currentTarget: { elements: { reason, description: { value: '' } } } };
+  await h.element('form').props.onSubmit(event);
+  assert.match(validation, /Enter a reason/);
+  assert(h.calls.every(call => call.method === 'get'));
+  reason.value = 'Still leaking';
+  await h.element('form').props.onSubmit(event);
+  await h.settle();
+  assert.match(h.text, /Completion is blocked while it is open/);
+  assert.equal(h.element('button', 'Confirm Completion'), undefined);
+  h.unmount();
+  const reopened = harness('customer', path, answer);
+  t.after(reopened.unmount);
+  await reopened.settle();
+  assert.match(reopened.text, /Completion is blocked while it is open/);
+  assert.equal(reopened.element('button', 'Raise a Concern'), undefined);
+});

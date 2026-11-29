@@ -1,7 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { decideIdentity, markArrival } from '../../api/bookingApi.js';
+import { confirmCompletion, decideIdentity, markArrival, raiseCompletionConcern } from '../../api/bookingApi.js';
 
 const actions = {
+  complete: {
+    label: 'Confirm Completion',
+    title: 'Confirm service completion?',
+    description: 'Confirming completion acknowledges that the service has ended. The problem may still be partially resolved or unresolved.',
+    submit: 'Confirm Completion',
+  },
+  concern: {
+    label: 'Raise a Concern',
+    title: 'Raise a concern about this service?',
+    description: 'Your concern will be saved and completion will be blocked while it is open.',
+    submit: 'Submit Concern',
+  },
   arrival: {
     label: "I've Arrived",
     title: 'Confirm your arrival?',
@@ -22,12 +34,13 @@ const actions = {
   },
 };
 
-export default function JourneyDecisionActions({ bookingId, role, button, onSuccess, onFailure }) {
+export default function JourneyDecisionActions({ bookingId, role, button, onSuccess, onFailure, completion = false }) {
   const dialog = useRef(null);
   const request = useRef(null);
-  const [action, setAction] = useState(role === 'provider' ? 'arrival' : 'confirm');
+  const [action, setAction] = useState(completion ? 'complete' : role === 'provider' ? 'arrival' : 'confirm');
   const [pending, setPending] = useState(false);
   const copy = actions[action];
+  const needsReason = action === 'mismatch' || action === 'concern';
   useEffect(() => () => request.current?.abort(), []);
 
   function open(next) {
@@ -39,10 +52,8 @@ export default function JourneyDecisionActions({ bookingId, role, button, onSucc
     event.preventDefault();
     if (request.current) return;
     const fields = event.currentTarget.elements;
-    const input = action === 'mismatch'
-      ? { decision: 'MISMATCH', reason: fields.reason.value, description: fields.description.value }
-      : { decision: 'CONFIRMED' };
-    if (action === 'mismatch' && !input.reason.trim()) {
+    const details = needsReason ? { reason: fields.reason.value, description: fields.description.value } : {};
+    if (needsReason && !details.reason.trim()) {
       fields.reason.setCustomValidity('Enter a reason for the report.');
       fields.reason.reportValidity();
       return;
@@ -52,7 +63,9 @@ export default function JourneyDecisionActions({ bookingId, role, button, onSucc
     setPending(true);
     try {
       const booking = action === 'arrival' ? await markArrival(bookingId, controller.signal)
-        : await decideIdentity(bookingId, input, controller.signal);
+        : action === 'complete' ? await confirmCompletion(bookingId, controller.signal)
+          : action === 'concern' ? await raiseCompletionConcern(bookingId, details, controller.signal)
+            : await decideIdentity(bookingId, { decision: action === 'mismatch' ? 'MISMATCH' : 'CONFIRMED', ...details }, controller.signal);
       if (!controller.signal.aborted) {
         dialog.current?.close();
         onSuccess(booking);
@@ -70,7 +83,7 @@ export default function JourneyDecisionActions({ bookingId, role, button, onSucc
 
   return (
     <div className="flex flex-wrap gap-2">
-      {(role === 'provider' ? ['arrival'] : ['confirm', 'mismatch']).map(key =>
+      {(completion ? ['complete', 'concern'] : role === 'provider' ? ['arrival'] : ['confirm', 'mismatch']).map(key =>
         <button key={key} type="button" className={button} onClick={() => open(key)}>{actions[key].label}</button>)}
       <dialog ref={dialog} aria-labelledby="journey-decision-title"
         className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-line bg-white p-5 text-ink backdrop:bg-black/50"
@@ -78,7 +91,7 @@ export default function JourneyDecisionActions({ bookingId, role, button, onSucc
         <form className="space-y-3" onSubmit={submit} aria-busy={pending}>
           <h3 id="journey-decision-title" className="text-lg font-bold text-navy">{copy.title}</h3>
           <p className="text-sm">{copy.description}</p>
-          {action === 'mismatch' && <>
+          {needsReason && <>
             <label className="block text-sm font-semibold">Reason
               <input className="mt-1 w-full rounded-lg border border-line p-2" name="reason" required maxLength={120}
                 onInput={event => event.currentTarget.setCustomValidity('')} />

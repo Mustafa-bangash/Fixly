@@ -8,6 +8,22 @@ export const bookingStatuses = {
   DISPUTED: 'Disputed',
 };
 
+export const serviceOutcomeLabels = {
+  RESOLVED: 'Resolved',
+  PARTIALLY_RESOLVED: 'Partially resolved',
+  UNRESOLVED: 'Unresolved',
+};
+
+function validOutcome(booking) {
+  if (booking.serviceOutcome == null) return booking.journeyStage !== 'SERVICE_OUTCOME';
+  return Object.hasOwn(serviceOutcomeLabels, booking.serviceOutcome) &&
+    (booking.journeyStage == null || booking.journeyStage === 'SERVICE_OUTCOME') &&
+    Date.parse(booking.outcomeReportedAt) >= Date.parse(booking.startedAt) &&
+    booking.request?.status === booking.status &&
+    (booking.status === 'IN_PROGRESS' && booking.completedAt == null ||
+      booking.status === 'COMPLETED' && Date.parse(booking.completedAt) >= Date.parse(booking.outcomeReportedAt));
+}
+
 function bookingEndpoint(role) {
   if (role !== 'customer' && role !== 'provider') throw new Error('Invalid booking role');
   return `/${role}/bookings`;
@@ -25,14 +41,14 @@ function validJourney(booking) {
   if (!Number.isFinite(arrival) || arrival < departed) return false;
   if (journeyStage === 'ARRIVED') return identityDecidedAt == null && identityDecision == null;
   return Date.parse(identityDecidedAt) >= arrival &&
-    ((journeyStage === 'IDENTITY_CONFIRMED' && identityDecision === 'CONFIRMED') ||
+    ((['IDENTITY_CONFIRMED', 'SERVICE_OUTCOME'].includes(journeyStage) && identityDecision === 'CONFIRMED') ||
       (journeyStage === 'IDENTITY_MISMATCH' && identityDecision === 'MISMATCH'));
 }
 
 function validSummary(booking) {
   return isProviderRequestId(booking?.id) &&
     Object.hasOwn(bookingStatuses, booking.status) &&
-    validJourney(booking) &&
+    validJourney(booking) && validOutcome(booking) &&
     typeof booking.agreedPrice === 'string' && /^\d+(\.\d+)?$/.test(booking.agreedPrice) &&
     Number.isFinite(Date.parse(booking.confirmedAt)) &&
     typeof booking.request?.category?.name === 'string';
@@ -67,15 +83,7 @@ export async function getBooking(role, bookingId, signal) {
 
 export async function startBooking(bookingId, requestId, signal, evidence) {
   if (!isProviderRequestId(bookingId)) throw new Error('Invalid booking ID');
-  let body = {};
-  const config = { signal };
-  if (evidence) {
-    body = new FormData();
-    body.set('description', evidence.description);
-    evidence.photos.forEach(photo => body.append('photos', photo));
-    config.headers = { 'Content-Type': undefined, 'Idempotency-Key': evidence.key };
-    config.onUploadProgress = evidence.onUploadProgress;
-  }
+  const { body, config } = evidence ? evidenceRequest(evidence, signal) : { body: {}, config: { signal } };
   const { data } = await api.post(`${bookingEndpoint('provider')}/${encodeURIComponent(bookingId)}/start`, body, config);
   const booking = data?.booking;
   if (typeof data?.replayed !== 'boolean' || booking?.id !== bookingId || booking.status !== 'IN_PROGRESS' ||
@@ -112,9 +120,45 @@ async function writeJourney(role, bookingId, action, input, signal) {
   return booking;
 }
 
-export async function getBeforeRepairEvidence(bookingId, signal) {
+function evidenceRequest(evidence, signal) {
+  const body = new FormData();
+  body.set('description', evidence.description);
+  if (evidence.outcome !== undefined) body.set('outcome', evidence.outcome);
+  evidence.photos.forEach(photo => body.append('photos', photo));
+  return { body, config: {
+    signal, headers: { 'Content-Type': undefined, 'Idempotency-Key': evidence.key },
+    onUploadProgress: evidence.onUploadProgress,
+  } };
+}
+
+export function recordServiceOutcome(bookingId, signal, evidence) {
+  const { body, config } = evidenceRequest(evidence, signal);
+  return writeOutcome('provider', bookingId, 'service-outcome', body, config);
+}
+
+export const confirmCompletion = (bookingId, signal) =>
+  writeOutcome('customer', bookingId, 'confirm-completion', {}, { signal });
+export const raiseCompletionConcern = (bookingId, input, signal) =>
+  writeOutcome('customer', bookingId, 'completion-concern', input, { signal });
+
+async function writeOutcome(role, bookingId, action, input, config) {
   if (!isProviderRequestId(bookingId)) throw new Error('Invalid booking ID');
-  const { data } = await api.get(`${bookingEndpoint('provider')}/${encodeURIComponent(bookingId)}/before-repair-evidence`, { signal });
+  const { data } = await api.post(`${bookingEndpoint(role)}/${encodeURIComponent(bookingId)}/${action}`, input, config);
+  const booking = data?.booking;
+  if (typeof data?.replayed !== 'boolean' || booking?.id !== bookingId ||
+      !Object.hasOwn(serviceOutcomeLabels, booking.serviceOutcome) ||
+      !Number.isFinite(Date.parse(booking.outcomeReportedAt)) ||
+      booking.request?.status !== booking.status || typeof booking.completionConcernOpen !== 'boolean' ||
+      (action === 'confirm-completion' && (booking.status !== 'COMPLETED' ||
+        !Number.isFinite(Date.parse(booking.completedAt))))) {
+    throw new Error('Invalid service outcome response');
+  }
+  return booking;
+}
+
+export async function getRepairEvidence(bookingId, signal, stage) {
+  if (!isProviderRequestId(bookingId)) throw new Error('Invalid booking ID');
+  const { data } = await api.get(`${bookingEndpoint('provider')}/${encodeURIComponent(bookingId)}/${stage}-repair-evidence`, { signal });
   const evidence = data?.evidence;
   if (evidence !== null && (typeof evidence?.description !== 'string' ||
       !Number.isFinite(Date.parse(evidence.savedAt)) || !Number.isFinite(Date.parse(evidence.expiresAt)) ||
