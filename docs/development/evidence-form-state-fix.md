@@ -28,6 +28,12 @@ npm run build
 
 Tests exercise inline capture with mocked media and canvas, bounded JPEG output, gallery selection, late permission cancellation, and cleanup. Captured evidence and descriptions survive hidden/visible transitions, focus, back/forward-cache events and repeated booking reconciliation. Both evidence stages retain previews, upload progress and retry keys. Review tests verify that a captured photo, stars and text survive reconciliation and that the form clears on access loss.
 
+## Physical Android acceptance
+
+The project maintainer confirmed in Android Chrome that **Take a photo** opened the inline camera for before-repair evidence. The captured image remained in the preview after capture, and **Start Job** submitted successfully. This confirms the before-repair path on the tested device. The earlier reset still has no renderer or navigation trace.
+
+After-repair evidence and customer review camera acceptance remain pending.
+
 ## Remaining limitations
 
-Inline camera access requires a secure origin and browser camera permission. The gallery remains available as a fallback. A full document reload, renderer termination, navigation away, loss of access or a committed lifecycle change ends the in-memory draft. The Android report predates this fix. Physical Android camera behavior and memory pressure after the change have not been verified.
+Inline camera access requires a secure origin and browser camera permission. The gallery remains available as a fallback. A full document reload, renderer termination, navigation away, loss of access or a committed lifecycle change ends the in-memory draft. The before-repair Android walkthrough did not establish behavior under renderer termination or memory pressure.
