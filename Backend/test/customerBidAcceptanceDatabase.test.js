@@ -161,7 +161,10 @@ test("customer bid acceptance on disposable PostgreSQL", {
       assert.equal(listed.body.bids.find(item => item.id === choice.id).statusLabel, label);
       assert.equal(detail.body.bid.statusLabel, label);
       assert.equal(detail.body.bid.statusMessage, message);
-      assert.deepEqual(Object.keys(detail.body.bid.request).sort(), ["biddingDeadline", "category", "status"]);
+      assert.deepEqual(Object.keys(detail.body.bid.request).sort(), [
+        "biddingDeadline", "category", "categoryId", "categoryNameSnapshot", "status",
+        "subcategory", "subcategoryId", "subcategoryNameSnapshot",
+      ]);
       assert.equal(detail.body.bid.canViewRequest, false);
     }
     assert.deepEqual(await state(row), saved);

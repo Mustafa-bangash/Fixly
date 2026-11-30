@@ -1,6 +1,7 @@
 import { lockProviderAccess } from "./providerModerationPolicy.js";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
+import { requestServiceSelect, withServiceDisplay } from "./marketplaceCatalog.js";
 import { eligibleCategoryIds, isRepairRequestId, providerRequestEligibility } from "./providerRequestEligibility.js";
 
 /**
@@ -93,7 +94,7 @@ export async function listMyConversations({ userId, role }) {
   }
 
   if (role === "CUSTOMER") {
-    return prisma.conversation.findMany({
+    const conversations = await prisma.conversation.findMany({
       where: {
         customerId: userId,
       },
@@ -104,6 +105,7 @@ export async function listMyConversations({ userId, role }) {
         request: {
           select: {
             id: true,
+            ...requestServiceSelect,
             description: true,
             status: true,
           },
@@ -133,10 +135,11 @@ export async function listMyConversations({ userId, role }) {
         },
       },
     });
+    return conversations.map(row => ({ ...row, request: withServiceDisplay(row.request) }));
   }
 
   if (role === "PROVIDER") {
-    return prisma.conversation.findMany({
+    const conversations = await prisma.conversation.findMany({
       where: {
         providerId: userId,
       },
@@ -147,6 +150,7 @@ export async function listMyConversations({ userId, role }) {
         request: {
           select: {
             id: true,
+            ...requestServiceSelect,
             description: true,
             status: true,
           },
@@ -172,6 +176,7 @@ export async function listMyConversations({ userId, role }) {
         },
       },
     });
+    return conversations.map(row => ({ ...row, request: withServiceDisplay(row.request) }));
   }
 
   throw new AppError("You are not allowed to access conversations", 403);

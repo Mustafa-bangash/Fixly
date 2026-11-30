@@ -81,10 +81,19 @@ before(async () => {
   mock(prisma.conversation, 'findMany', async ({ where, include }) => {
     if (where.providerId) assert.deepEqual(include.customer.select, { id: true, fullName: true, profilePhotoUrl: true });
     if (where.customerId) assert.deepEqual(include.provider.select.user.select, { fullName: true, profilePhotoUrl: true });
-    assert.deepEqual(include.request.select, { id: true, description: true, status: true });
+    assert.deepEqual(include.request.select, {
+      id: true, description: true, status: true,
+      categoryId: true, subcategoryId: true, categoryNameSnapshot: true, subcategoryNameSnapshot: true,
+      category: { select: { id: true, name: true } },
+      subcategory: { select: { id: true, name: true } },
+    });
     return [...conversations.values()].filter(row => Object.entries(where).every(([field, value]) => row[field] === value))
       .map(row => ({ ...row, ...(where.providerId ? { customer: sharedFields } : { provider: { userId: row.providerId,
-        user: { fullName: 'Provider', profilePhotoUrl: null } } }), messages: [] }));
+        user: { fullName: 'Provider', profilePhotoUrl: null } } }),
+        request: { id: requestId, description: 'Fixture request', status: request.status, categoryId: request.categoryId,
+          subcategoryId: null, categoryNameSnapshot: null, subcategoryNameSnapshot: null,
+          category: { id: request.categoryId, name: 'Plumbing' }, subcategory: null },
+        messages: [] }));
   });
   mock(prisma.conversation, 'upsert', async ({ where, create, update }) => {
     assert.deepEqual(update, {});

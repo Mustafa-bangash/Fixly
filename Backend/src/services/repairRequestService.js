@@ -3,6 +3,7 @@ import { noProviderRating, providerRatingAggregates } from "./providerRatings.js
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
 import { isRepairRequestId } from "./providerRequestEligibility.js";
+import { marketplaceCatalogError, requestServiceSelect, withServiceDisplay } from "./marketplaceCatalog.js";
 
 import { serviceAreas, serviceLocationSelect, validateServiceLocation } from "./serviceLocation.js";
 
@@ -13,6 +14,25 @@ const ALLOWED_EMERGENCY_TYPES = [
 ];
 
 const NORMAL_BIDDING_DURATION_MINUTES = 48 * 60;
+
+async function draftClassification(tx, { categoryId, subcategoryId = null }) {
+  if (typeof categoryId !== "string" || !categoryId.trim()) {
+    throw new AppError("Service category is required", 400);
+  }
+  categoryId = categoryId.trim();
+  if (subcategoryId !== null) {
+    if (typeof subcategoryId !== "string" || !subcategoryId.trim()) {
+      throw new AppError("Invalid service subcategory ID", 400);
+    }
+    subcategoryId = subcategoryId.trim();
+    const child = await tx.serviceSubcategory.findFirst({
+      where: { id: subcategoryId, categoryId },
+      select: { id: true },
+    });
+    if (!child) throw new AppError("Subcategory does not belong to the selected category", 400);
+  }
+  return { categoryId, subcategoryId };
+}
 
 function getEmergencyBiddingDuration() {
   const configuredDuration = Number(
@@ -92,6 +112,7 @@ function validateSubmissionFields(request) {
 export async function createRepairRequestDraft({
   userId,
   categoryId,
+  subcategoryId,
   description,
   isComplexJob = false,
   isEmergency = false,
@@ -164,19 +185,11 @@ export async function createRepairRequestDraft({
     );
   }
 
-  const category = await prisma.serviceCategory.findUnique({
-    where: { id: categoryId.trim() },
-    select: { id: true },
-  });
-
-  if (!category) {
-    throw new AppError("Service category not found", 404);
-  }
-
-  return prisma.repairRequest.create({
+  const classification = await draftClassification(prisma, { categoryId, subcategoryId });
+  return withServiceDisplay(await prisma.repairRequest.create({
     data: {
       customerId: userId,
-      categoryId: category.id,
+      ...classification,
       description: cleanedDescription,
       isComplexJob,
       isEmergency,
@@ -190,7 +203,7 @@ export async function createRepairRequestDraft({
     select: {
       id: true,
       customerId: true,
-      categoryId: true,
+      ...requestServiceSelect,
       description: true,
       isComplexJob: true,
       isEmergency: true,
@@ -202,7 +215,36 @@ export async function createRepairRequestDraft({
       biddingDurationMinutes: true,
       biddingDeadline: true,
     },
-  });
+  }).catch(error => { throw marketplaceCatalogError(error); }));
+}
+
+export async function updateDraftClassification({ userId, requestId, input }) {
+  if (!userId) throw new AppError("Authentication required", 401);
+  if (!isRepairRequestId(requestId)) throw new AppError("Invalid repair request ID", 400);
+  if (!input || typeof input !== "object" || Array.isArray(input) ||
+      Object.keys(input).some(key => !["categoryId", "subcategoryId"].includes(key))) {
+    throw new AppError("Invalid service classification fields", 400);
+  }
+
+  return prisma.$transaction(async tx => {
+    const [draft] = await tx.$queryRaw`SELECT status, "lastActivityAt" FROM public."RepairRequest"
+      WHERE id = ${requestId} AND "customerId" = ${userId} FOR UPDATE`;
+    if (!draft) throw new AppError("Repair request not found", 404);
+    const now = new Date();
+    if (draft.status === "EXPIRED" ||
+        (draft.status === "DRAFT" && draft.lastActivityAt.getTime() <= now.getTime() - 24 * 60 * 60 * 1000)) {
+      throw new AppError("This draft has expired", 410);
+    }
+    if (draft.status !== "DRAFT") throw new AppError("Only active drafts can change the service", 409);
+
+    const classification = await draftClassification(tx, input);
+    const updated = await tx.repairRequest.update({
+      where: { id: requestId },
+      data: { ...classification, lastActivityAt: now },
+      select: { id: true, status: true, ...requestServiceSelect },
+    });
+    return { draft: withServiceDisplay(updated) };
+  }, { isolationLevel: "ReadCommitted" }).catch(error => { throw marketplaceCatalogError(error); });
 }
 
 export async function updateDraftServiceLocation({ userId, requestId, input }) {
@@ -260,12 +302,13 @@ export async function submitRepairRequest({ userId, requestId }) {
   );
 
   const result = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM public."RepairRequest" WHERE id = ${requestId.trim()} FOR UPDATE`;
     const request = await tx.repairRequest.findUnique({
       where: { id: requestId.trim() },
       select: {
         id: true,
         customerId: true,
-        categoryId: true,
+        ...requestServiceSelect,
         description: true,
         isComplexJob: true,
         isEmergency: true,
@@ -481,7 +524,7 @@ export async function submitRepairRequest({ userId, requestId }) {
       select: {
         id: true,
         customerId: true,
-        categoryId: true,
+        ...requestServiceSelect,
         description: true,
         isComplexJob: true,
         isEmergency: true,
@@ -498,7 +541,7 @@ export async function submitRepairRequest({ userId, requestId }) {
       request: submittedRequest,
       alreadySubmitted: false,
     };
-  });
+  }, { isolationLevel: "ReadCommitted" }).catch(error => { throw marketplaceCatalogError(error); });
 
   // Throw after the transaction commits, so expiry changes are preserved.
   if (result.expired) {
@@ -509,7 +552,7 @@ export async function submitRepairRequest({ userId, requestId }) {
   }
 
   return {
-    ...result.request,
+    ...withServiceDisplay(result.request),
     alreadySubmitted: result.alreadySubmitted,
   };
 }
@@ -519,14 +562,20 @@ export async function submitRepairRequest({ userId, requestId }) {
  * Get service categories for the repair request form.
  */
 export async function getServiceCategories() {
-  return prisma.serviceCategory.findMany({
+  return prisma.$transaction(tx => tx.serviceCategory.findMany({
+    where: { status: "ACTIVE" },
     select: {
       id: true,
       name: true,
       description: true,
+      subcategories: {
+        where: { status: "ACTIVE" },
+        orderBy: { name: "asc" },
+        select: { id: true, categoryId: true, name: true, description: true },
+      },
     },
     orderBy: { name: "asc" },
-  });
+  }), { isolationLevel: "RepeatableRead" });
 }
 
 // Public read projections deliberately exclude ownership and cleanup internals.
@@ -535,7 +584,7 @@ const REQUEST_STATUSES = new Set([
   "IN_PROGRESS", "COMPLETED", "CANCELLED", "EXPIRED",
 ]);
 const publicRequestSelect = {
-  id: true, categoryId: true, description: true,
+  id: true, ...requestServiceSelect, description: true,
   isComplexJob: true, isEmergency: true, emergencyType: true,
   status: true, serviceArea: true, detailedAddress: true,
   latitude: true, longitude: true, createdAt: true, submittedAt: true,
@@ -598,7 +647,7 @@ function publicRequest(row, includeMedia = false, ratingAggregates) {
   const photoCount = media.filter(item => item.mediaType === "PHOTO").length;
   const videoCount = media.filter(item => item.mediaType === "VIDEO").length;
   return {
-    ...request,
+    ...withServiceDisplay(request),
     bidCount: _count.bids,
     mediaCount: media.length,
     photoCount,

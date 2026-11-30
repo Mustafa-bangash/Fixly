@@ -39,8 +39,7 @@ filtering step exists.
 
 `ProviderProfile.userId` references User. `ProviderSkill.providerId` references that
 profile and `categoryId` references ServiceCategory. RepairRequest has one category
-referencing the same ServiceCategory. Although onboarding submits category names,
-its existing backend resolves them to saved category IDs; feed matching uses only
+referencing the same ServiceCategory. Onboarding can submit stable IDs or legacy exact names. See the [service catalog contract](Module-4.3-Service-and-Category-Management/Feature-01-Service-Category-and-Subcategory-Management.md). Feed matching uses only
 those IDs. `Job` represents assigned work and is not the feed source.
 
 Existing indexes include RepairRequest `[status, categoryId]` and

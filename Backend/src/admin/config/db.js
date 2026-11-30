@@ -1,3 +1,4 @@
+
 import pg from "pg";
 
 export function createAuthDatabase(config, { requireSafeTelemetry = false } = {}) {
@@ -14,14 +15,17 @@ export function createAuthDatabase(config, { requireSafeTelemetry = false } = {}
 
       const { rows: [logging] } = await client.query(`
         SELECT current_setting('log_parameter_max_length') AS parameters,
-          current_setting('log_statement') AS statements
+               current_setting('log_parameter_max_length_on_error') AS error_parameters,
+               current_setting('log_statement') AS statements
       `);
 
-      if (logging.parameters !== "0" || logging.statements !== "none") {
+      if (
+        logging.parameters !== "0" ||
+        logging.error_parameters !== "0" ||
+        logging.statements !== "none"
+      ) {
         throw new Error("Unsafe Admin database logging configuration");
       }
-
-      await client.query("SET log_parameter_max_length_on_error = 0");
     },
   });
 

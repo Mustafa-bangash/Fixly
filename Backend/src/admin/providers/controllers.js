@@ -11,6 +11,11 @@ function handle(action, unavailable = "PROVIDER_READ_UNAVAILABLE") {
       if (error instanceof ProviderReadError) {
         return res.status(error.status).json({ error: { code: error.code, message: error.message } });
       }
+      if (error?.code === "P4302" && error.message === "FIXLY_MARKETPLACE_SERVICE_UNAVAILABLE") {
+        return res.status(409).json({ error: {
+          code: "SKILL_CATEGORY_UNAVAILABLE", message: "New assessments require an available service category.",
+        } });
+      }
       if (["42501", "42P01", "42883", "42703"].includes(error?.code)) {
         const message = unavailable === "PROVIDER_INTERVIEW_UNAVAILABLE"
           ? "Provider interview management is unavailable."

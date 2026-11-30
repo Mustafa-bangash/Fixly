@@ -172,7 +172,7 @@ Merge assessment: customer functionality is suitable for merging into developmen
 
 ## Provider skill selection
 
-Send the complete set of skill category names in the existing profile update.
+Send the complete set of skill category IDs in `skillCategoryIds` or use the legacy exact-name `skills` field. Send only one field. See the [service catalog contract](Module-4.3-Service-and-Category-Management/Feature-01-Service-Category-and-Subcategory-Management.md) for retained unavailable skills and selection errors.
 Deselection hides a skill from active profile lists and eligibility and cancels
 any scheduled assessment atomically. Selecting it again restores the same skill ID,
 decision and review metadata. A pending skill reactivated after final approval

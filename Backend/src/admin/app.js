@@ -1,11 +1,21 @@
+
 import cors from "cors";
 import express from "express";
 import { authRoutes } from "./auth/routes.js";
 import { customerRoutes } from "./customers/routes.js";
 import { providerRoutes } from "./providers/routes.js";
+import { categoryRoutes } from "./categories/routes.js";
 import { handleError } from "./middleware/errors.js";
 
-export function createAdminApp({ origin, trustedProxies = [], auth, db, moderationDb, fetchDocument } = {}) {
+export function createAdminApp({
+  origin,
+  trustedProxies = [],
+  auth,
+  db,
+  moderationDb,
+  fetchDocument,
+  catalogDb,
+} = {}) {
   const admin = express();
   admin.disable("x-powered-by");
   // Keep trusted-proxy handling local to Admin. Marketplace req.ip is unchanged.
@@ -41,6 +51,8 @@ export function createAdminApp({ origin, trustedProxies = [], auth, db, moderati
   if (auth) admin.use("/auth", authRoutes({ origin, auth }));
   if (auth && db) admin.use("/customers", customerRoutes({ origin, auth, db }));
   if (auth && db) admin.use("/providers", providerRoutes({ origin, auth, db, moderationDb, fetchDocument }));
+  if (auth) admin.use("/categories", categoryRoutes({ origin, auth, catalogDb }));
+
   admin.use((_req, res) => {
     res.status(404).json({ error: { code: "NOT_FOUND", message: "Route not found" } });
   });

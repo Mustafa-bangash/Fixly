@@ -1,15 +1,21 @@
+
 import { createAuthService } from "./auth/service.js";
 import { createAuthDatabase } from "./config/db.js";
 import { readAuthConfig, validateScopedDatabaseUrl } from "./config/env.js";
+import { initializeCatalogDatabase } from "./categories/db.js";
 
 export async function initializeAdmin() {
   let db;
   let moderationDb;
   let noticeDb;
+  let catalogDb;
+
   try {
     const config = readAuthConfig();
     if (!config) return undefined;
+
     db = createAuthDatabase(config, { requireSafeTelemetry: true });
+
     const { rows: [role] } = await db.query(`
       SELECT current_user = 'fixly_admin_auth_runtime'
         AND session_user = current_user
@@ -31,45 +37,111 @@ export async function initializeAdmin() {
         AND pg_catalog.has_function_privilege(current_user, 'public.fixly_admin_session_revoke(text)', 'EXECUTE')
         AS ok
     `);
-    if (!role.ok) throw new Error("Invalid runtime permissions");
-    moderationDb = await openProviderRuntime(config, process.env.ADMIN_MODERATION_DATABASE_URL, "fixly_admin_feature_runtime", [
-      "public.fixly_admin_provider_moderation(text,text,uuid,text,integer,uuid,text,boolean,text,integer)",
-      "public.fixly_admin_emergency_follow_ups(text,text,uuid,uuid,integer)",
-    ]);
-    noticeDb = await openProviderRuntime(config, process.env.ADMIN_MODERATION_NOTICE_DATABASE_URL, "fixly_provider_notice_runtime", [
-      "public.fixly_claim_provider_notice(uuid)", "public.fixly_finish_provider_notice(uuid,uuid,boolean)",
-    ]);
+
+    if (!role.ok) {
+      throw new Error("Invalid runtime permissions");
+    }
+
+    const auth = await createAuthService({
+      db,
+      key: config.key,
+    });
+
+    moderationDb = await openProviderRuntime(
+      config,
+      process.env.ADMIN_MODERATION_DATABASE_URL,
+      "fixly_admin_feature_runtime",
+      [
+        "public.fixly_admin_provider_moderation(text,text,uuid,text,integer,uuid,text,boolean,text,integer)",
+        "public.fixly_admin_emergency_follow_ups(text,text,uuid,uuid,integer)",
+      ]
+    );
+
+    noticeDb = await openProviderRuntime(
+      config,
+      process.env.ADMIN_MODERATION_NOTICE_DATABASE_URL,
+      "fixly_provider_notice_runtime",
+      [
+        "public.fixly_claim_provider_notice(uuid)",
+        "public.fixly_finish_provider_notice(uuid,uuid,boolean)",
+      ]
+    );
+
+    catalogDb = await initializeCatalogDatabase(config);
+
     return {
       moderationDb,
       noticeDb,
+      catalogDb,
       origin: config.origin,
       trustedProxies: config.trustedProxies,
       db,
-      auth: await createAuthService({ db, key: config.key }),
+      auth,
     };
   } catch {
-    await Promise.allSettled([db, moderationDb, noticeDb].filter(Boolean).map(pool => pool.close()));
-    console.error("Admin auth unavailable. Verify database connectivity, configuration, migration and runtime grants.");
+    await Promise.allSettled(
+      [db, moderationDb, noticeDb, catalogDb]
+        .filter(Boolean)
+        .map(pool => pool.close())
+    );
+
+    console.error(
+      "Admin auth unavailable. Verify database connectivity, configuration, migration and runtime grants."
+    );
+
     return undefined;
   }
 }
 
-async function openProviderRuntime(config, databaseUrl, name, requiredSignatures, optionalSignatures = []) {
+async function openProviderRuntime(
+  config,
+  databaseUrl,
+  name,
+  requiredSignatures,
+  optionalSignatures = []
+) {
   if (!databaseUrl) return undefined;
+
   let db;
+
   try {
-    validateScopedDatabaseUrl(databaseUrl, config.databaseUrl, name);
-    db = createAuthDatabase({ ...config, databaseUrl }, { requireSafeTelemetry: true });
-    await checkProviderRuntime(db, name, requiredSignatures, optionalSignatures);
+    validateScopedDatabaseUrl(
+      databaseUrl,
+      config.databaseUrl,
+      name
+    );
+
+    db = createAuthDatabase(
+      { ...config, databaseUrl },
+      { requireSafeTelemetry: true }
+    );
+
+    await checkProviderRuntime(
+      db,
+      name,
+      requiredSignatures,
+      optionalSignatures
+    );
+
     return db;
   } catch {
     await Promise.allSettled(db ? [db.close()] : []);
-    console.error("Scoped Admin provider capability unavailable. Verify database connectivity and runtime grants.", { role: name });
+
+    console.error(
+      "Scoped Admin provider capability unavailable. Verify database connectivity and runtime grants.",
+      { role: name }
+    );
+
     return undefined;
   }
 }
 
-async function checkProviderRuntime(db, name, requiredSignatures, optionalSignatures) {
+async function checkProviderRuntime(
+  db,
+  name,
+  requiredSignatures,
+  optionalSignatures
+) {
   const { rows: [{ ok }] } = await db.query(`
     SELECT current_user = $1 AND session_user = current_user
       AND NOT (SELECT rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls
@@ -105,6 +177,13 @@ async function checkProviderRuntime(db, name, requiredSignatures, optionalSignat
             ])
             OR pg_catalog.has_function_privilege(current_user, p.oid, 'EXECUTE WITH GRANT OPTION'))
       ) AS ok
-  `, [name, requiredSignatures, [...requiredSignatures, ...optionalSignatures]]);
-  if (!ok) throw new Error("Invalid scoped provider runtime privileges");
+  `, [
+    name,
+    requiredSignatures,
+    [...requiredSignatures, ...optionalSignatures],
+  ]);
+
+  if (!ok) {
+    throw new Error("Invalid scoped provider runtime privileges");
+  }
 }

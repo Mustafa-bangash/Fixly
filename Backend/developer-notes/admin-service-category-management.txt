@@ -1,0 +1,104 @@
+﻿1. FUNCTIONALITY
+Module 4.3 Feature 01 manages service categories and their children from Admin.
+See docs/Module-4.3-Service-and-Category-Management for the HTTP contracts.
+
+2. ARCHITECTURE
+src/admin/categories/routes.js reuses Admin session, Origin, CSRF, permissions
+and pagination. categories/db.js opens a scoped pool through config/db.js.
+The marketplace uses its existing Prisma pool and authentication. Its shared
+marketplaceCatalog.js projection renders historical labels across request,
+provider discovery and bids, booking, conversation and completed history reads.
+Existing skill verification, bidding and booking workflows keep their category
+relationships. Provider assessment scheduling maps the trigger's catalog error.
+
+3. SCHEMA AND MIGRATIONS
+20261204000000_service_category_management adds lifecycle/revision and seed
+identity to ServiceCategory, ServiceSubcategory, ServiceSubcategoryAvailability,
+ServiceCatalogAudit and request snapshot/child columns. A composite request FK
+checks the child/parent pair. Triggers enforce immutable identity, lifecycle,
+label capture and append-only audit. Existing references retain their IDs.
+20261205000000_admin_service_catalog exposes scoped read/write routines and a
+private live-session helper.
+20261206000000_marketplace_service_catalog validates request and skill writes
+and new assessment inserts. It protects published classification and historical
+snapshots on alternate SQL write paths. Prisma models the relations while
+the SQL migrations own triggers, Unicode expression indexes and grants.
+
+4. NORMALIZATION AND CONCURRENCY
+PostgreSQL 18+ and UTF-8 are required. The migration normalizes using NFKC,
+casefold with pg_catalog.pg_unicode_fast and explicit Unicode whitespace folding.
+The same SQL function drives preflight, uniqueness and Admin search. Recheck
+the expression indexes after PostgreSQL major upgrades. Blank normalized names
+and collisions block migration atomically. Review and map collisions before
+deploying.
+Writes take staff/user and session locks before catalog targets and check the
+revision under lock. Marketplace draft classification and submit lock the
+request first. Eligibility checks share-lock the parent then the child to
+serialize against catalog changes. Skill reactivation and actual inserts are
+checked. Existing assessment updates and retained skill selections can proceed.
+Catalog and audit writes commit together.
+
+5. SECURITY AND AUDIT
+Use a separate fixly_admin_catalog_runtime login and base Admin auth login.
+The catalog login gets schema usage and execution on the two public-facing
+catalog routines. It has no direct catalog, audit, audit sequence, User,
+AdminStaff or AdminSession access, and cannot execute private actor or audit
+helpers. Startup and provisioning check effective privileges, including
+column grants. The migration owner and trusted operational writers can perform
+direct catalog operations. Keep their credentials out of application runtimes.
+The database hashes the bound opaque session token, checks live expiry and staff
+permissions, and records the authenticated staff ID independently of caller
+context. Audit stores action, reason, timestamp and before/after. Seed writes use
+system:category-seed. Direct legacy category creation without explicit context
+attributes to the database session. Audit has no automatic retention job.
+The scoped pool rejects connections unless log_parameter_max_length and
+log_parameter_max_length_on_error are both zero. Disable bind capture in
+proxies, tracing and database monitoring. The combined provider overlay also
+requires log_statement=none for scoped Admin connections.
+
+6. SEED AND LEGACY DATA
+The guarded CLI targets loopback port 5432, database fixly_db, in development
+or with NODE_ENV unset. It confirms actual server identity before writes.
+The seed takes an advisory transaction lock and only inserts missing canonical
+entries. Seed keys preserve identity after renames or retirement. Migration
+assigns keys to existing matching normalized canonical names. Descriptions and
+custom data are preserved. A legacy alias such as Electrical keeps its own ID
+and has no Electrician seed key. A subsequent seed can add Electrician alongside
+it. Review aliases and approve any data alignment before optional bootstrap.
+Old request snapshots remain null. Read projections use the live label when
+no historical snapshot exists.
+
+7. VERIFICATION AND LIMITATIONS
+Task 5A used PostgreSQL 19.0 UTF-8. Fresh and populated upgrades, Prisma validate,
+generate, schema drift, Unicode collision rollback, LATIN1 rejection, scoped
+roles, unsafe telemetry and reconnect, concurrent revisions and marketplace
+writes passed. The full run passed 359 of 366 tests, with zero introduced
+regressions. Six baseline profile cases mock the outer client while writes use
+an interactive transaction. They cover partial name/phone, duplicate phone,
+address/coordinates/clearing, bio/radius/clearing, coordinate boundaries/zero,
+and rollback on mixed-invalid input. The seventh is repairRequest.test.js's
+data-URL loader failing to resolve the relative providerRatings import.
+Frontend updates and production provisioning remain rollout dependencies.
+Archive is terminal. There is no reparenting, alias translation or historical
+label reconstruction. See the Task 5B integration report for combined evidence.
+
+8. DEPLOYMENT
+1. Confirm PostgreSQL version, UTF-8 encoding, intended owner, legacy aliases,
+   blank labels and normalized collisions on the target. Test a populated clone.
+2. Apply migrations using the trusted owner and generate Prisma from the same
+   checkout. Confirm the migration ledger and schema drift before starting apps.
+3. Provision the unprivileged catalog login without memberships, schema CREATE
+   or database ownership. Run prisma/admin-service-catalog-grants.sql as owner
+   with psql -X -v ON_ERROR_STOP=1. Verify effective grants after provisioning
+   and after later grant changes. On a combined release, use the reviewed
+   integration patch and its matching auth, activity and moderation grants.
+4. Verify marketplace reads on both catalog tables and projection columns and
+   normal repair-request insert/classification update permissions. Keep direct
+   catalog and audit writes away from marketplace and Admin auth roles.
+5. Configure ADMIN_CATALOG_DATABASE_URL on the same host, port and database as
+   ADMIN_DATABASE_URL using the dedicated login. Match production TLS policy.
+   Verify logging settings at connection startup and across the fleet.
+6. Assign admin:access and the required categories:* permissions explicitly.
+   Smoke-test authorized reads, writes and unavailable-role behavior. Enable
+   catalog changes after the Admin and marketplace clients support stable IDs,
+   retained skills and retired-draft replacement.

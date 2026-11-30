@@ -100,6 +100,10 @@ model ServiceCategory {
   description                   String?
   defaultReminderIntervalMonths Int?
   peakSeasonStartMonth          Int?
+  status                        ServiceCatalogStatus @default(ACTIVE)
+  revision                      Int                  @default(1)
+  seedKey                       String?              @unique
+  subcategories                 ServiceSubcategory[]
 
   providerSkills               ProviderSkill[]
   repairRequests               RepairRequest[]
@@ -107,6 +111,39 @@ model ServiceCategory {
   repeatProblemRecommendations RepeatProblemRecommendation[]
   repeatProblemFlags           RepeatProblemFlag[]
   maintenanceReminders         MaintenanceReminder[]
+}
+
+enum ServiceCatalogStatus {
+  ACTIVE
+  DISABLED
+  ARCHIVED
+}
+
+model ServiceSubcategory {
+  id             String               @id @default(uuid())
+  categoryId     String
+  category       ServiceCategory      @relation(fields: [categoryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  name           String
+  description    String?
+  status         ServiceCatalogStatus @default(ACTIVE)
+  revision       Int                  @default(1)
+  repairRequests RepairRequest[]
+
+  @@unique([categoryId, id])
+}
+
+model ServiceCatalogAudit {
+  id         BigInt   @id @default(autoincrement())
+  entityType String
+  entityId   String
+  actor      String
+  action     String
+  reason     String
+  before     Json?
+  after      Json
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId, id])
 }
 
 model ProviderSkill {
@@ -308,6 +345,10 @@ model RepairRequest {
   customer      User            @relation(fields: [customerId], references: [id])
   categoryId    String
   category      ServiceCategory @relation(fields: [categoryId], references: [id])
+  subcategoryId String?
+  subcategory   ServiceSubcategory? @relation(fields: [categoryId, subcategoryId], references: [categoryId, id], onDelete: Restrict, onUpdate: Restrict)
+  categoryNameSnapshot    String?
+  subcategoryNameSnapshot String?
   description   String
   isComplexJob  Boolean         @default(false)
   isEmergency   Boolean         @default(false)
@@ -338,6 +379,7 @@ model RepairRequest {
   biddingDeadline        DateTime?
 
   @@index([status, categoryId])
+  @@index([categoryId, subcategoryId])
   @@index([customerId])
   @@index([status, lastActivityAt])
   @@index([status, biddingDeadline])

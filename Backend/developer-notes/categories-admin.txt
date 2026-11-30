@@ -1,12 +1,13 @@
 1. FUNCTIONALITY NAME
-Category catalog and operational seeding - public catalog and guarded category seed implemented; admin seed is a separate utility.
+Public service catalog, guarded category seed and separate Admin bootstrap.
+See admin-service-category-management.txt for staff catalog management.
 
 2. PURPOSE
 Supply stable database-backed category IDs and bootstrap administrative identity without treating seeds as normal application startup.
 
 3. HIGH-LEVEL ARCHITECTURE
-GET categories -> ServiceCategory -> landing/dashboard/repair form
-approved local CLI seed -> target+server identity guard -> advisory lock -> upserts
+GET categories -> active ServiceCategory and ServiceSubcategory -> landing/dashboard/repair form
+approved local CLI seed -> target+server identity guard -> advisory lock -> insert missing seed rows
 admin environment -> seedAdmin.js -> bcrypt -> verified ADMIN User
 
 4. SOURCE CODE MAP
@@ -18,18 +19,18 @@ src/routes/repairRequestRoutes.js: public /categories before /:requestId.
 src/routes/authRoutes.js: /admin/login uses expected-role loginController.
 
 5. EXECUTION FLOW
-1. Catalog GET selects id/name/description sorted by name.
+1. Catalog GET selects active categories and active children sorted by name.
 2. Category CLI requires loopback PostgreSQL:5432/fixly_db, NODE_ENV unset/development.
 3. Read-only server identity check precedes writes; transaction advisory lock
-   serializes cooperating seed runs. Existing normalized duplicates/unapproved
-   names stop the seed; approved rows preserved, missing rows upserted.
+   serializes cooperating seed runs. Matching seed identities are preserved and
+   missing canonical entries are inserted. Existing labels remain unchanged.
 4. Admin utility reads required environment fields, rejects existing other-role
    email, preserves existing ADMIN, otherwise hashes password and creates verified User.
 Neither utility is invoked from app.js.
 
 6. DATABASE AND DATA MODEL
-ServiceCategory.name unique; references from requests/skills/history/reminders/
-repeat-problem models mean renames/deletions require deliberate data planning.
+Normalized category names are unique. Stable IDs preserve request, skill and
+history relationships. Archived categories reserve their names.
 Canonical eight: Plumbing, Electrician, Carpenter, Painter, Sofa Cleaning,
 Washroom Cleaning, Deep House Cleaning, Water Tank Cleaning.
 Admin seed creates User(role ADMIN,isVerified true), no provider/customer profile.
@@ -37,14 +38,14 @@ Admin seed creates User(role ADMIN,isVerified true), no provider/customer profil
 7. API CONTRACTS
 GET /api/repair-requests/categories -> 200 {categories}, no authentication.
 POST /api/auth/admin/login {identifier,password} -> normal cookie login, only ADMIN.
-No public seed endpoint, category CRUD or admin-management dashboard API.
+The seed is CLI-only. Staff catalog operations use /api/admin/categories.
 Admin environment variable names: ADMIN_FULL_NAME, ADMIN_EMAIL, ADMIN_PHONE, ADMIN_PASSWORD; no values
 belong in docs. Seed commands are deliberately not executed in this task.
 
 8. FRONTEND/BACKEND COMMUNICATION
-Frontend approvedServiceCategories normalizes canonical names and hides unapproved
-ones; IDs always come from GET. Landing service names/preselection aliases are
-presentation metadata. See frontend public-emergency.txt and repair-requests.txt.
+Current clients filter legacy names in some views. Move landing, dashboard and
+request intake to catalog-backed IDs and optional child selection before staff
+activate renamed or new services.
 
 9. SECURITY AND VALIDATION
 Category target guard is intentionally narrow and CLI-specific; seedCategories
@@ -53,23 +54,22 @@ reuse full signup validation or the category local-target guard; review target
 and credentials separately before any deliberate execution.
 
 10. ERROR HANDLING AND EDGE CASES
-Unapproved legacy names or normalized duplicates abort without partial writes.
-Seed does not automatically rename/delete legacy categories; old alignment report
-records a separately approved operation. Admin duplicate phone can fail DB unique
+Normalized legacy collisions block migration. The seed preserves unmatched
+legacy aliases such as Electrical and can insert Electrician as a separate row. Admin duplicate phone can fail DB unique
 constraint; error logger is not the auth controller sanitizer.
 
 11. TESTING
 node --import tsx --test test/seedCategories.test.js
-Covers eight names/descriptions, idempotent preservation, normalization conflicts
-and target restrictions using mock Prisma. No dedicated admin-seed test exists.
+Covers canonical labels, descriptions and target restrictions. The disposable
+PostgreSQL catalog suite verifies preservation and alias behavior. No dedicated admin-seed test exists.
 
 12. MAINTENANCE GUIDE
-Change catalog constants, frontend approved-name filters/aliases and affected
-fixtures together; preserve referenced IDs. Never rerun an alignment/deletion
+Preserve referenced IDs. Review legacy aliases before applying any separately
+approved data mapping. Never rerun an alignment/deletion
 procedure merely because a historical report describes it. Confirm local target
 before authorized seed execution; do not import seedAdmin as a harmless library.
 
 13. KNOWN LIMITATIONS
-No admin UI/category management, provider matching or broadcast worker. Historical
-category-alignment report is not a reusable migration or proof of current DB state.
+Catalog management is available through the Admin API. Client rollout remains
+separate. Historical alignment reports document the data checked at the time.
 Admin seed lacks the same validation/locality safeguards as customer signup.
