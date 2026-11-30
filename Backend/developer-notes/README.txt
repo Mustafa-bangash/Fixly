@@ -70,6 +70,8 @@ INDEX AND RECOMMENDED READING ORDER
 
 18. admin-provider-skill-and-final-approval.txt
     Admin skill review, final professional approval and skill assessments.
+19. admin-provider-activity-monitoring.txt
+    Admin bid and booking reports, inclusive Karachi dates, and audited database reads.
 
 IMPLEMENTATION STATUS AT INSPECTION
 - Implemented code: customer authentication/profile/address/photo; repair draft,
@@ -118,3 +120,4 @@ privacy, API contract and current test results (2026-11-17); details/UI pending.
 Read testing-operations.txt for discrepancies and safe test/migration guidance.
 
 admin-provider-interview-management.txt - Module 4.2 Feature 3 API revisions, interviewer integrity, permissions, activation and test results.
+admin-provider-account-moderation.txt - Module 4.2 Feature 6 state changes, enforcement, outbox and deployment.

@@ -94,7 +94,7 @@ async function cleanupAsset(providerId, asset) {
   }
 }
 
-export async function uploadProviderDocument({ providerId, documentType, file }) {
+export async function uploadProviderDocument({ providerId, documentType, file, tokenVersion, expiresAt }) {
   if (!DOCUMENT_TYPES.includes(documentType)) {
     throw new AppError("Invalid verification document type", 400);
   }
@@ -107,7 +107,7 @@ export async function uploadProviderDocument({ providerId, documentType, file })
   const asset = { publicId: uploaded.public_id, resourceType: uploaded.resource_type, format: uploaded.format };
   let saved;
   try {
-    saved = await repository.saveUpload(providerId, documentType, asset);
+    saved = await repository.saveUpload(providerId, documentType, asset, tokenVersion, expiresAt);
   } catch (error) {
     await cleanupAsset(providerId, asset);
     throw error;

@@ -4,6 +4,8 @@
 
 Staff can browse and search providers, view profiles and submitted skills, and securely preview identity documents that belong to the selected provider.
 
+Provider bids, bookings and activity summaries require providers:activity:read. The inclusive Karachi date filters and audited reporting endpoints are described in [Feature 05](Feature-05-Provider-Activity-Monitoring.md).
+
 ## 2. Frontend Functionality
 
 - Show provider name, service city, verification flag, and account creation date. Support browsing before a search term is entered.
@@ -152,3 +154,5 @@ A provider can have empty `skills` and `documents` arrays. Nullable profile and 
 Provider details list active skills only and include the skill review revision, rejection reason and assessment requirement used by [Feature 4](Feature-04-Provider-Skill-and-Final-Approval.md).
 
 For assessment status, load the skill assessment endpoint separately. It can return a cancelled appointment for a removed skill whose ID is already known.
+
+Use the separate [Feature 6 moderation endpoint](Feature-06-Provider-Account-Moderation.md) for account state, revision and history. The moderation read permission governs access to those endpoints.

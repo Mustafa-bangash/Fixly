@@ -34,7 +34,7 @@ function validateBid(input) {
   return { price, note: proposal, etaMinutes: etaMinutes ?? null };
 }
 
-export async function submitProviderBid({ userId, requestId, input }) {
+export async function submitProviderBid({ userId, requestId, input, tokenVersion, expiresAt }) {
   if (!userId) throw new AppError("Authentication required", 401);
   if (!isRepairRequestId(requestId)) throw new AppError("Invalid repair request ID", 400);
   const { price, note, etaMinutes } = validateBid(input);
@@ -52,13 +52,15 @@ export async function submitProviderBid({ userId, requestId, input }) {
       },
     });
 
-    const eligible = await lockEligibleBidProvider(tx, { providerId: userId, categoryId: request.categoryId });
+    const eligible = await lockEligibleBidProvider(tx, { providerId: userId, categoryId: request.categoryId, tokenVersion });
     if (!eligible) throw new AppError("You are not eligible to bid on this request.", 403);
 
     const unavailable = "This request is no longer open for bidding.";
     if (bidLifecycleBlockReason({ ...request, assigned: Boolean(request.job) || request.bids.length > 0 })) {
       throw new AppError(unavailable, 409);
     }
+
+    if (expiresAt !== undefined && expiresAt <= Date.now()) throw new AppError("Authentication required", 401);
 
     // Use a fresh PostgreSQL clock at insertion, including after any lock wait.
     // Prisma stores biddingDeadline as a timestamp without time zone in UTC.

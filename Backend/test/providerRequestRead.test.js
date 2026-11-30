@@ -60,14 +60,15 @@ before(async () => {
   process.env.JWT_SECRET = 'isolated-provider-feed-secret';
   verificationDb = new PGlite();
   await verificationDb.exec(`
-    CREATE TABLE "User" (id text PRIMARY KEY, role text, "isVerified" boolean);
+    CREATE TABLE "User" (id text PRIMARY KEY, role text, "isVerified" boolean,
+      "providerModerationState" text DEFAULT 'ACTIVE', "tokenVersion" integer DEFAULT 0);
     CREATE TABLE "ProviderProfile" ("userId" text PRIMARY KEY, "isVerified" boolean);
-    CREATE TABLE "ProviderSkill" ("providerId" text, "categoryId" text, "verificationStatus" text, "removedAt" timestamp);
+    CREATE TABLE "ProviderSkill" ("providerId" text, "categoryId" text, "verificationStatus" text, "removedAt" timestamp, id text);
   `);
   prisma.$queryRaw = async (strings, ...values) => {
     const sql = Prisma.sql(strings, ...values);
     return verificationDb.transaction(async tx => {
-      await tx.query('INSERT INTO "User" VALUES ($1, $2, $3)', ['provider', 'PROVIDER', accountVerified]);
+      await tx.query('INSERT INTO "User" (id, role, "isVerified") VALUES ($1, $2, $3)', ['provider', 'PROVIDER', accountVerified]);
       await tx.query('INSERT INTO "ProviderProfile" VALUES ($1, $2)', ['provider', profileVerified]);
       for (const { providerId, categoryId, verificationStatus } of skills) {
         await tx.query('INSERT INTO "ProviderSkill" VALUES ($1, $2, $3)', [providerId, categoryId, verificationStatus]);
@@ -79,11 +80,12 @@ before(async () => {
   };
   prisma.user.findUnique = async ({ where }) => where.id === 'deleted' ? null : ({
     id: where.id, role: ['customer', 'admin'].includes(where.id) ? where.id.toUpperCase() : 'PROVIDER',
-    isVerified: where.id !== 'unverified', tokenVersion: 0,
+    isVerified: where.id !== 'unverified', tokenVersion: 0, providerModerationState: 'ACTIVE',
   });
   prisma.providerSkill.findMany = async ({ where, select }) => {
     calls.skills++;
-    assert.deepEqual(where, { providerId: 'provider', removedAt: null, verificationStatus: { in: ['PENDING', 'APPROVED'] } });
+    assert.deepEqual(where, { providerId: 'provider', removedAt: null, verificationStatus: { in: ['PENDING', 'APPROVED'] },
+      provider: { user: { providerModerationState: 'ACTIVE' } } });
     assert.deepEqual(select, { categoryId: true });
     return skills.filter(s => s.providerId === where.providerId && where.verificationStatus.in.includes(s.verificationStatus))
       .map(s => ({ categoryId: s.categoryId }));

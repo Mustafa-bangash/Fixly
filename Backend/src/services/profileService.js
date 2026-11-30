@@ -1,3 +1,4 @@
+import { lockProviderAccess } from "./providerModerationPolicy.js";
 import { logProfilePhotoFailure } from "../utils/profilePhotoDiagnostics.js";
 import cloudinary from "../config/cloudinary.js";
 import sharp from "sharp";
@@ -78,7 +79,7 @@ export async function getMyProfile(userId) {
 }
 
 /** Update only the authenticated user's editable profile fields. */
-export async function updateMyProfile(userId, input) {
+export async function updateMyProfile(userId, input, tokenVersion, expiresAt) {
   if (!userId) {
     throw new AppError("Authentication required", 401);
   }
@@ -295,6 +296,8 @@ export async function updateMyProfile(userId, input) {
 
     try {
     return await prisma.$transaction(async (tx) => {
+      if (current.role === "PROVIDER")
+        await lockProviderAccess(tx, userId, tokenVersion, { update: Object.keys(data).length > 0, expiresAt });
       // Update ordinary profile fields, if any.
       if (Object.keys(data).length > 0) {
         await tx.user.update({
@@ -413,7 +416,7 @@ async function cleanupPhoto(publicId) {
   }
 }
 
-export async function changeMyProfilePhoto(userId, file, remove = false) {
+export async function changeMyProfilePhoto(userId, file, remove = false, tokenVersion, expiresAt) {
   const current = await getMyProfile(userId);
   if (!["CUSTOMER", "PROVIDER"].includes(current.role))
     throw new AppError("Profile photo editing is not allowed", 403);
@@ -496,11 +499,15 @@ export async function changeMyProfilePhoto(userId, file, remove = false) {
   let profile;
   try {
     // Compare-and-set avoids overwriting a concurrent photo change.
-    profile = await prisma.user.update({
+    const save = db => db.user.update({
       where: { id: userId, profilePhotoUrl: current.profilePhotoUrl },
       data: { profilePhotoUrl: url },
       select: publicProfileFields,
     });
+    profile = current.role === "PROVIDER" ? await prisma.$transaction(async tx => {
+      await lockProviderAccess(tx, userId, tokenVersion, { update: true, expiresAt });
+      return save(tx);
+    }) : await save(prisma);
   } catch (error) {
     logProfilePhotoFailure("database.photo_update", error);
     // A network error can occur after the database committed. Re-read before

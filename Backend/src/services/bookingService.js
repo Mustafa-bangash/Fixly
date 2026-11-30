@@ -1,3 +1,4 @@
+import { lockProviderAccess } from "./providerModerationPolicy.js";
 import { noProviderRating, providerRatingAggregates } from "./providerRatings.js";
 import { prisma } from "../config/prisma.js";
 import { JobStatus } from "../generated/prisma/enums.ts";
@@ -195,13 +196,13 @@ function validateTransitionInput(action, input, query) {
   return { decision, reason: reason.trim(), description: description?.trim() || null };
 }
 
-async function transitionBooking({ userId, bookingId, input, query = {} }, action) {
+async function transitionBooking({ userId, bookingId, input, query = {}, tokenVersion, expiresAt }, action) {
   const role = action === "Identity Verification" ? "CUSTOMER" : "PROVIDER";
   scope(userId, role);
   if (!isRepairRequestId(bookingId)) throw new AppError("Invalid booking ID", 400);
   const decision = validateTransitionInput(action, input, query);
 
-  return withLockedBooking({ userId, bookingId, role, action }, async (tx, job, request) => {
+  return withLockedBooking({ userId, bookingId, role, action, tokenVersion, expiresAt }, async (tx, job, request) => {
     if (action === "Start Journey") return recordJourneyStart(tx, { job, request, providerId: userId });
     if (action === "Arrival") return recordArrival(tx, job, request);
     if (action === "Identity Verification") return recordIdentity(tx, job, request, decision);
@@ -215,7 +216,7 @@ async function transitionBooking({ userId, bookingId, input, query = {} }, actio
   });
 }
 
-export async function withLockedBooking({ userId, bookingId, role = "PROVIDER", action, allowCompleted = false, allowHistoricalCompletion = false }, operation) {
+export async function withLockedBooking({ userId, bookingId, role = "PROVIDER", action, allowCompleted = false, allowHistoricalCompletion = false, tokenVersion, expiresAt }, operation) {
   try {
     return await prisma.$transaction(async tx => {
       // Keep request-first ordering with cancellation, selection and messaging.
@@ -253,6 +254,9 @@ export async function withLockedBooking({ userId, bookingId, role = "PROVIDER", 
         throw new AppError(startConflict, 409);
       }
 
+      if (role === "PROVIDER") {
+        await lockProviderAccess(tx, job.providerId, tokenVersion, { expiresAt });
+      }
       return operation(tx, job, request);
     }, { isolationLevel: "ReadCommitted" });
   } catch (error) {

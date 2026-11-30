@@ -806,7 +806,7 @@ const publicOfferSelect = {
   id: true, status: true, price: true, etaMinutes: true, note: true, createdAt: true,
   provider: { select: {
     userId: true, isVerified: true, completedJobsCount: true,
-    user: { select: { fullName: true, profilePhotoUrl: true } },
+    user: { select: { fullName: true, profilePhotoUrl: true, providerModerationState: true } },
     skills: {
       where: { verificationStatus: "APPROVED", removedAt: null },
       orderBy: [{ category: { name: "asc" } }, { id: "asc" }],
@@ -875,6 +875,8 @@ export async function getMyRepairRequestOffers({ userId, requestId, query = {} }
     const ratings = await providerRatingAggregates(tx, rows.map(row => row.provider.userId));
     const offers = rows.map(row => ({
       id: row.id, status: row.status, price: row.price.toFixed(), etaMinutes: row.etaMinutes,
+      ...(row.status === "PENDING" && ["RESTRICTED", "SUSPENDED", "DEACTIVATED"].includes(row.provider.user.providerModerationState) &&
+        { availability: "UNAVAILABLE" }),
       note: row.note, createdAt: row.createdAt,
       provider: {
         id: row.provider.userId,

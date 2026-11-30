@@ -318,3 +318,5 @@ behavior and deployed refresh were not exercised. New customer conversations
 are visible on the existing inbox load or focus refresh, with no new inbox
 notification behavior. The history endpoint still supplies up to 100 messages,
 and the existing persisted-message reconciliation governs uncertain delivery.
+
+[Provider account moderation](Module-4.2-Service-Provider-Management/Feature-06-Provider-Account-Moderation.md) makes existing pre-bid conversations read-only under the existing participant privacy rules and prevents new pre-bid conversations with sanctioned providers.

@@ -1,3 +1,4 @@
+import { lockProviderAccess } from "./providerModerationPolicy.js";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
 import { requestServiceSelect, withServiceDisplay } from "./marketplaceCatalog.js";
@@ -12,6 +13,8 @@ export async function createOrGetConversation({
   providerId,
   userId,
   role,
+  tokenVersion,
+  expiresAt,
 }) {
   if (!userId || !role) {
     throw new AppError("Authentication required", 401);
@@ -44,6 +47,7 @@ export async function createOrGetConversation({
         if (existing) {
           const participantId = isCustomer ? existing.customerId : existing.providerId;
           if (participantId !== userId) throw new AppError("Repair request not found", 404);
+          if (!isCustomer) await lockProviderAccess(tx, userId, tokenVersion, { expiresAt });
           return existing;
         }
 
@@ -61,6 +65,9 @@ export async function createOrGetConversation({
         });
         if (!request) throw new AppError("Repair request not found", 404);
 
+        await tx.$queryRaw`SELECT id FROM "RepairRequest" WHERE id = ${requestId} FOR SHARE`;
+        const state = await lockProviderAccess(tx, targetProviderId, isCustomer ? undefined : tokenVersion, { expiresAt });
+        if (state !== "ACTIVE") throw new AppError("Repair request not found", 404);
         return tx.conversation.upsert({
           where,
           create: { requestId, customerId: request.customerId, providerId: targetProviderId },
@@ -70,7 +77,9 @@ export async function createOrGetConversation({
     } catch (error) {
       // A competing insert may surface as a unique or serialization conflict.
       // Retry with a fresh snapshot and recheck access before returning the winner.
-      if (attempt === 3 || !["P2002", "P2034"].includes(error?.code)) throw error;
+      const serializationFailure = error?.code === "P2010" &&
+        (error.meta?.code === "40001" || error.meta?.driverAdapterError?.cause?.originalCode === "40001");
+      if (attempt === 3 || (!serializationFailure && !["P2002", "P2034"].includes(error?.code))) throw error;
     }
   }
 }

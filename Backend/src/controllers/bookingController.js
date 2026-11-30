@@ -36,6 +36,8 @@ function bookingOperation(operation, getInput) {
       const result = await operation({
         userId: req.user.id,
         role: req.user.role,
+        tokenVersion: req.authSession?.tokenVersion,
+        expiresAt: req.authSession?.expiresAt,
         bookingId: req.params.bookingId,
         query: req.query,
         session: req.authSession,

@@ -47,3 +47,13 @@ export function readAuthConfig(env = process.env) {
 
   return { origin, databaseUrl, databaseTls, key, trustedProxies };
 }
+
+export function validateScopedDatabaseUrl(value, authDatabaseUrl, login) {
+  const db = new URL(authDatabaseUrl);
+  const parsed = parseUrl(value);
+  if (!parsed || parsed.protocol !== db.protocol || parsed.username !== login ||
+      parsed.host !== db.host || parsed.pathname !== db.pathname || parsed.search || parsed.hash) {
+    throw new Error("Invalid scoped Admin database configuration");
+  }
+  return value;
+}
