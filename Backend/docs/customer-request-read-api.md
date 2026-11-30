@@ -145,7 +145,7 @@ All error bodies use `{ "message": "..." }`.
 
 Authentication failures retain the existing middleware contract; malformed token payloads can also return `Invalid authentication token`. Unexpected authentication infrastructure errors return 500 with `Authentication failed. Please try again.` No raw error is returned.
 
-Existing public categories and authenticated draft/create/upload/submit contracts are unchanged. These endpoints do not implement bid acceptance, cancellation, payments, tracking, ratings, warranty claims or history workflows.
+Request reads add optional subcategory and nullable classification snapshots. See the [service catalog contract](Module-4.3-Service-and-Category-Management/Feature-01-Service-Category-and-Subcategory-Management.md) for draft classification, availability and label fallback. These endpoints do not implement bid acceptance, cancellation, payments, tracking, ratings, warranty claims or history workflows.
 
 
 ## Opt-in completed-repair history (Phase 7.2)

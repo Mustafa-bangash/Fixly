@@ -1,6 +1,7 @@
 import { positiveInteger } from "../utils/pagination.js";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
+import { requestServiceSelect, withServiceDisplay } from "./marketplaceCatalog.js";
 import {
   bidLifecycleBlockReason, bidProviderBlockReason, eligibleCategoryIds, isRepairRequestId, providerRequestEligibility,
 } from "./providerRequestEligibility.js";
@@ -8,7 +9,7 @@ import {
 // Discovery is visible before hiring: never select exact location or customer data.
 const providerRequestSelect = {
   id: true,
-  categoryId: true,
+  ...requestServiceSelect,
   description: true,
   isComplexJob: true,
   isEmergency: true,
@@ -46,7 +47,7 @@ export async function listProviderRepairRequests({ userId, query = {} }) {
       take: limit,
       select: providerRequestSelect,
     });
-    return { requests, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+    return { requests: requests.map(withServiceDisplay), pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
   }, { isolationLevel: "RepeatableRead" });
 }
 
@@ -86,6 +87,6 @@ export async function getProviderRepairRequest({ userId, requestId, query = {} }
     const reason = !hasAcceptedBid && myBid ? "BID_SUBMITTED" :
       bidLifecycleBlockReason({ ...details, assigned: hasAcceptedBid }) ??
       await bidProviderBlockReason(tx, { providerId: userId, categoryId: details.categoryId });
-    return { request: { ...details, myBid, hasAcceptedBid, bidEligibility: { canSubmit: reason === null, reason } } };
+    return { request: { ...withServiceDisplay(details), myBid, hasAcceptedBid, bidEligibility: { canSubmit: reason === null, reason } } };
   }, { isolationLevel: "RepeatableRead" });
 }

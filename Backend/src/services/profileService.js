@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "../config/prisma.js";
 import { PHONE_REGEX } from "../utils/validators.js";
 import { AppError } from "../utils/apperror.js";
+import { marketplaceCatalogError } from "./marketplaceCatalog.js";
 
 const publicProfileFields = {
   id: true,
@@ -43,6 +44,7 @@ const publicProfileFields = {
           verificationStatus: true,
           category: {
             select: {
+              id: true,
               name: true,
             },
           },
@@ -96,6 +98,7 @@ export async function updateMyProfile(userId, input) {
     "serviceCity",
     "serviceAreas",
     "skills",
+    "skillCategoryIds",
   ];
   const fields = Object.keys(input);
   if (!fields.length)
@@ -121,38 +124,19 @@ export async function updateMyProfile(userId, input) {
     throw new AppError("You cannot update these profile fields", 403);
   }
 
-  let requestedCategories = null;
-
-if (Object.hasOwn(input, "skills")) {
-  if (
-    !Array.isArray(input.skills) ||
-    input.skills.some(skill => typeof skill !== "string" || !skill.trim()) ||
-    new Set(input.skills).size !== input.skills.length
-  ) {
-    throw new AppError("Skills must be an array of unique category names.");
+  const useSkillIds = Object.hasOwn(input, "skillCategoryIds");
+  const useSkillNames = Object.hasOwn(input, "skills");
+  if (useSkillIds && useSkillNames) {
+    throw new AppError("Provide either skillCategoryIds or skills", 400);
   }
-
-  requestedCategories = await prisma.serviceCategory.findMany({
-    where: {
-      name: {
-        in: input.skills,
-      },
-    },
-    select: {
-      id: true,
-      name: true,
-    },
-  });
-
-  if (requestedCategories.length !== input.skills.length) {
-    const foundNames = new Set(requestedCategories.map(category => category.name));
-    const invalidSkills = input.skills.filter(name => !foundNames.has(name));
-
-    throw new AppError(
-      `Invalid service categories: ${invalidSkills.join(", ")}`,400
-    );
+  const requestedSkills = useSkillIds ? input.skillCategoryIds : input.skills;
+  if ((useSkillIds || useSkillNames) && (
+    !Array.isArray(requestedSkills) ||
+    requestedSkills.some(skill => typeof skill !== "string" || !skill.trim()) ||
+    new Set(requestedSkills).size !== requestedSkills.length
+  )) {
+    throw new AppError("Skills must be an array of unique category names or IDs.", 400);
   }
-}
 
   const data = {};
   if (Object.hasOwn(input, "fullName")) {
@@ -320,17 +304,25 @@ if (Object.hasOwn(input, "skills")) {
       }
 
       // Save selected provider skills, if included in the request.
-      if (requestedCategories !== null) {
-        const categoryIds = requestedCategories.map(
-          (category) => category.id,
-        );
-
+      if (requestedSkills !== undefined) {
         // Serialize selection changes with document, interview and approval writes.
         const [profile] = await tx.$queryRaw`
           SELECT "isVerified" FROM public."ProviderProfile"
           WHERE "userId" = ${userId} FOR NO KEY UPDATE
         `;
         if (!profile) throw new AppError("Technician profile not found", 404);
+
+        const lookupField = useSkillIds ? "id" : "name";
+        const requestedCategories = await tx.serviceCategory.findMany({
+          where: { [lookupField]: { in: requestedSkills } },
+          select: { id: true, name: true },
+          orderBy: { id: "asc" },
+        });
+        if (requestedCategories.length !== requestedSkills.length) {
+          const found = new Set(requestedCategories.map(category => category[lookupField]));
+          throw new AppError(`Invalid service categories: ${requestedSkills.filter(value => !found.has(value)).join(", ")}`, 400);
+        }
+        const categoryIds = requestedCategories.map(category => category.id);
 
         await tx.providerSkill.updateMany({
           data: { removedAt: new Date(), reviewRevision: { increment: 1 } },
@@ -384,7 +376,7 @@ if (Object.hasOwn(input, "skills")) {
       throw new AppError("User not found", 404);
     }
 
-    throw error;
+    throw marketplaceCatalogError(error);
   }
 }
 

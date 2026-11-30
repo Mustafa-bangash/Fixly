@@ -1,6 +1,7 @@
 import { createAuthService } from "./auth/service.js";
 import { createAuthDatabase } from "./config/db.js";
 import { readAuthConfig } from "./config/env.js";
+import { initializeCatalogDatabase } from "./categories/db.js";
 
 export async function initializeAdmin() {
   let db;
@@ -25,11 +26,13 @@ export async function initializeAdmin() {
         AS ok
     `);
     if (!role.ok) throw new Error("Invalid runtime permissions");
+    const auth = await createAuthService({ db, key: config.key });
     return {
       origin: config.origin,
       trustedProxies: config.trustedProxies,
       db,
-      auth: await createAuthService({ db, key: config.key }),
+      auth,
+      catalogDb: await initializeCatalogDatabase(config),
     };
   } catch {
     if (db) await db.close();

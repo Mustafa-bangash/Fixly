@@ -127,7 +127,7 @@ Versions below are resolved from the tracked lockfiles unless otherwise noted. C
 | 🎨 Styling and icons | Tailwind CSS **4.3.3** client / **4.3.5** Admin, Lucide React **1.77.0** Admin | Responsive styling and Admin iconography |
 | 🧭 Client state and validation | Redux Toolkit **2.13.0**, Zod **4.6.7**, Axios **1.20.0** | Session and application state, form schemas and REST calls |
 | ⚙️ API | Node.js **22.12+** on the 22.x line for local setup, Express **5.2.1**, tsx **4.23.15** | REST services and the development runner |
-| 🗄️ Persistence | PostgreSQL **14** documented in local verification, Prisma **7.10.0**, pg **8.23.1** | Marketplace data, migrations and the restricted Admin database connection |
+| 🗄️ Persistence | PostgreSQL **18+** with UTF-8, Prisma **7.10.0**, pg **8.23.1** | Marketplace data, migrations and the restricted Admin database connection |
 | 🔄 Real-time | Socket.IO and client **4.8.4** | Private chat and booking/location notifications |
 | 🗺️ Maps and routing | MapLibre GL JS **6.19.0**, OpenFreeMap tiles, OSRM **6.0.0** | Map rendering and optional private road routes, distance and ETA |
 | 📸 Media | Cloudinary SDK **2.11.0**, Sharp **0.35.5**, Multer **2.4.0**, FFmpeg / ffprobe | Storage, file upload handling, image decoding and request video processing |
@@ -171,7 +171,7 @@ Fixly/
 
 ### 1. Install prerequisites and dependencies
 
-Use Node.js 22.12 or later on the 22.x release line, npm, and a local PostgreSQL server with `psql`, `createuser` and `createdb`. Install FFmpeg and ffprobe on `PATH` to exercise request video uploads. Prepare your own Cloudinary account for media and a Brevo API key with an authorized sender for email flows. Docker Engine and Compose v2 are needed only for local OSRM.
+Use Node.js 22.12 or later on the 22.x release line, npm, and a local PostgreSQL 18+ UTF-8 server with `psql`, `createuser` and `createdb`. Install FFmpeg and ffprobe on `PATH` to exercise request video uploads. Prepare your own Cloudinary account for media and a Brevo API key with an authorized sender for email flows. Docker Engine and Compose v2 are needed only for local OSRM.
 
 From the repository root:
 
@@ -239,7 +239,7 @@ npx prisma generate --config prisma7.config.ts
 npx tsx prisma/seedCategories.js
 ```
 
-The category seed is guarded for development on loopback PostgreSQL port **5432**, database **`fixly_db`**. It preserves matching categories and stops if existing data needs a reviewed alignment.
+The category seed is guarded for development on loopback PostgreSQL port **5432**, database **`fixly_db`**. It inserts missing canonical categories and preserves existing entries. Review aliases such as Electrical before seeding because Electrician can be added alongside them.
 
 ### 4. Start the backend and both web apps
 
@@ -271,7 +271,8 @@ The Admin API is optional for the marketplace setup. Its health endpoint is `/ap
 
 3. Set `ADMIN_FRONTEND_ORIGIN=http://127.0.0.1:5174` for the approved local test origin, and set `ADMIN_DATABASE_URL=postgresql://fixly_admin_auth_runtime:replace-with-url-encoded-password@127.0.0.1:5432/fixly_db`. Set `ADMIN_AUTH_KEY` to a generated 32-byte base64url value. The database host, port and name must match `DATABASE_URL`. `ADMIN_TRUSTED_PROXY_IPS` is optional and accepts exact trusted IPs.
 4. Use a trusted local operator to provision a verified `ADMIN` user and the matching enabled `AdminStaff` row, with normalized email, dedicated bcrypt password hash, `admin:access`, and the required feature permissions. The optional `npx tsx prisma/seedAdmin.js` can create the underlying local `User` using privately supplied `ADMIN_FULL_NAME`, `ADMIN_EMAIL`, `ADMIN_PHONE` and `ADMIN_PASSWORD`. The separate staff password material can be generated privately with `node src/admin/scripts/password-material.js`.
-5. Restart Express and exercise `/api/admin/auth/session` and the authorized feature endpoints with an API client. The prototype browser UI does not use these endpoints. [Admin authentication and staff provisioning](Backend/developer-notes/admin-authentication-implementation.txt) · [Admin feature permissions](Backend/docs/Module-4.2-Service-Provider-Management/Feature-04-Provider-Skill-and-Final-Approval.md)
+5. For optional service catalog access, provision the distinct `fixly_admin_catalog_runtime` login, install `prisma/admin-service-catalog-grants.sql` as owner, and set `ADMIN_CATALOG_DATABASE_URL` for the same database target. Configure both PostgreSQL bind parameter logging limits to zero and assign catalog permissions explicitly. [Service catalog and rollout](Backend/docs/Module-4.3-Service-and-Category-Management/Feature-01-Service-Category-and-Subcategory-Management.md)
+6. Restart Express and exercise `/api/admin/auth/session` and the authorized feature endpoints with an API client. The prototype browser UI does not use these endpoints. [Admin authentication and staff provisioning](Backend/developer-notes/admin-authentication-implementation.txt) · [Admin feature permissions](Backend/docs/Module-4.2-Service-Provider-Management/Feature-04-Provider-Skill-and-Final-Approval.md)
 
 </details>
 

@@ -18,6 +18,7 @@ let server, base, rows, skills, calls, verificationDb, profileVerified, accountV
 const skill = (categoryId, verificationStatus = 'PENDING', providerId = 'provider') => ({ categoryId, verificationStatus, providerId });
 const fixture = (id, categoryId = 'plumbing', extra = {}) => ({
   id, categoryId, description: 'Repair request', status: 'OPEN', job: null,
+  subcategoryId: null, categoryNameSnapshot: null, subcategoryNameSnapshot: null, subcategory: null,
   category: { id: categoryId, name: categoryId, description: null },
   serviceArea: 'Karachi', detailedAddress: 'PRIVATE', latitude: 24, longitude: 67,
   customerId: 'PRIVATE', customer: { email: 'PRIVATE', phone: 'PRIVATE' },
@@ -26,6 +27,7 @@ const fixture = (id, categoryId = 'plumbing', extra = {}) => ({
   biddingDurationMinutes: null, biddingDeadline: null, ...extra,
 });
 function project(row, select) {
+  if (row === null) return null;
   return Object.fromEntries(Object.entries(select).map(([key, spec]) => {
     if (key === 'bids') {
       assert.deepEqual(spec, { where: { providerId: 'provider', status: 'PENDING' }, take: 1, select: { id: true, status: true } });
@@ -180,7 +182,7 @@ test('deadline equal to captured cutoff is excluded', async () => {
 });
 test('projection excludes exact location, identity and private relations', async () => {
   skills = [skill('plumbing')]; rows = [fixture('p')]; const row = (await get()).body.requests[0];
-  assert.deepEqual(Object.keys(row).sort(), ['id', 'categoryId', 'description', 'isComplexJob', 'isEmergency',
+  assert.deepEqual(Object.keys(row).sort(), ['id', 'categoryId', 'subcategoryId', 'categoryNameSnapshot', 'subcategoryNameSnapshot', 'subcategory', 'description', 'isComplexJob', 'isEmergency',
     'emergencyType', 'status', 'serviceArea', 'createdAt', 'submittedAt', 'biddingDurationMinutes', 'biddingDeadline', 'category'].sort());
   assert.deepEqual(Object.keys(row.category).sort(), ['description', 'id', 'name']);
   assert.equal(JSON.stringify(row).includes('PRIVATE'), false);
@@ -358,7 +360,7 @@ test('details select only safe fields and only available associated photos/video
   const result = await get(`/${requestId}`); assert.equal(result.status, 200);
   const row = result.body.request;
   assert.deepEqual(Object.keys(result.body), ['request']);
-  assert.deepEqual(Object.keys(row).sort(), ['id', 'categoryId', 'description', 'isComplexJob', 'isEmergency',
+  assert.deepEqual(Object.keys(row).sort(), ['id', 'categoryId', 'subcategoryId', 'categoryNameSnapshot', 'subcategoryNameSnapshot', 'subcategory', 'description', 'isComplexJob', 'isEmergency',
     'emergencyType', 'status', 'serviceArea', 'createdAt', 'submittedAt', 'biddingDurationMinutes', 'biddingDeadline', 'category', 'media', 'myBid', 'hasAcceptedBid', 'bidEligibility'].sort());
   assert.equal(row.myBid, null);
   assert.equal(row.hasAcceptedBid, false);

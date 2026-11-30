@@ -7,13 +7,14 @@ import { isRepairRequestId } from "./providerRequestEligibility.js";
 
 import { journeyPreviewEnabled } from "./journeyPreview.js";
 import { serviceLocationSelect } from "./serviceLocation.js";
+import { requestServiceSelect, withServiceDisplay } from "./marketplaceCatalog.js";
 
 const requestSummary = {
   id: true,
   customerId: true,
   status: true,
   serviceArea: true,
-  category: { select: { id: true, name: true } },
+  ...requestServiceSelect,
 };
 
 const bidSummary = { id: true, requestId: true, providerId: true, price: true, status: true };
@@ -55,14 +56,14 @@ export function hasAlignedRelations(job) {
 
 function serializeBooking(job) {
   const { id, requestId, acceptedBidId, status, confirmedAt, startedAt, completedAt } = job;
-  const { id: repairId, status: requestStatus, serviceArea, category } = job.request;
+  const { customerId, ...request } = job.request;
 
   return {
     id, requestId, acceptedBidId, status, confirmedAt, startedAt, completedAt,
     ...serializeJourney(job),
     ...(job.serviceOutcome && { serviceOutcome: job.serviceOutcome, outcomeReportedAt: job.outcomeReportedAt }),
     agreedPrice: job.acceptedBid.price.toFixed(),
-    request: { id: repairId, status: requestStatus, serviceArea, category },
+    request: withServiceDisplay(request),
   };
 }
 

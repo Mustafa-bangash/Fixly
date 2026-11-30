@@ -1,13 +1,14 @@
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
 import { positiveInteger } from "../utils/pagination.js";
+import { requestServiceSelect, withServiceDisplay } from "./marketplaceCatalog.js";
 import { eligibleCategoryIds, isRepairRequestId, providerRequestEligibility } from "./providerRequestEligibility.js";
 
 const bidSelect = {
   id: true, requestId: true, price: true, status: true, createdAt: true,
   request: { select: {
     status: true, biddingDeadline: true, customerId: true,
-    category: { select: { id: true, name: true } },
+    ...requestServiceSelect,
     job: { select: {
       status: true, customerId: true, providerId: true,
       acceptedBid: { select: { id: true, requestId: true, providerId: true, status: true } },
@@ -30,7 +31,7 @@ function serializeBid(bid, providerId) {
     statusLabel = "Job Awarded to Another Provider";
     statusMessage = "The customer selected another provider for this job. Better luck next time! Explore more available jobs.";
   }
-  return { ...bid, request, price: bid.price.toFixed(), statusLabel, statusMessage };
+  return { ...bid, request: withServiceDisplay(request), price: bid.price.toFixed(), statusLabel, statusMessage };
 }
 
 export async function listProviderBids({ userId, query = {} }) {

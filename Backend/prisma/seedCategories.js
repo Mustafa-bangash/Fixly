@@ -1,4 +1,5 @@
 import { pathToFileURL } from "node:url";
+import { randomUUID } from "node:crypto";
 
 export const SERVICE_CATEGORIES = [
   { name: "Plumbing", description: "Pipes, leaks, taps, drains, and water systems." },
@@ -23,34 +24,25 @@ export function categorySeedTarget(databaseUrl, environment) {
   return { host: target.hostname, port: target.port || "5432", database, environment: environment || "development (NODE_ENV unset)" };
 }
 
-const normalizedName = name => name.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
-
+// Bootstrap identity comes from the seed key or normalized canonical name.
+// Legacy aliases such as Electrical remain separate rows. Seeding can add
+// Electrician alongside Electrical unless the data is aligned before seeding.
 export async function seedCategories(prisma) {
   return prisma.$transaction(async tx => {
-    // Serialize cooperating seed runs, including case-insensitive name checks.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(52140601)`;
-    const existing = await tx.serviceCategory.findMany({ select: { name: true } });
-    const approved = new Set(SERVICE_CATEGORIES.map(category => normalizedName(category.name)));
-    const normalizedExisting = existing.map(category => normalizedName(category.name));
-    if (normalizedExisting.some(name => !approved.has(name)) || new Set(normalizedExisting).size !== normalizedExisting.length) {
-      throw new Error("Existing categories require an approved alignment plan before seeding; no categories were changed.");
-    }
-    const names = new Set(existing.map(category => normalizedName(category.name)));
+    await tx.$queryRaw`
+      SELECT set_config('fixly.catalog_actor', 'system:category-seed', true),
+             set_config('fixly.catalog_reason', 'Bootstrap service categories', true)
+    `;
     const inserted = [];
     const preserved = [];
-    for (const category of SERVICE_CATEGORIES) {
-      const key = normalizedName(category.name);
-      if (names.has(key)) {
-        preserved.push(category.name);
-        continue;
-      }
-      await tx.serviceCategory.upsert({
-        where: { name: category.name },
-        update: {},
-        create: category,
-      });
-      names.add(key);
-      inserted.push(category.name);
+    for (const { name, description } of SERVICE_CATEGORIES) {
+      const created = await tx.$executeRaw`
+        INSERT INTO public."ServiceCategory" ("id", "name", "description", "seedKey")
+        VALUES (${randomUUID()}, ${name}, ${description}, public.fixly_catalog_normalize(${name}))
+        ON CONFLICT DO NOTHING
+      `;
+      (created ? inserted : preserved).push(name);
     }
     return { inserted, preserved, count: await tx.serviceCategory.count() };
   });
@@ -77,7 +69,7 @@ async function main() {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch(() => {
     // Raw database errors can contain connection details or credentials.
-    console.error("Category seed stopped. Verify the local target, database availability, and approval of any existing-category alignment. No raw connection details were logged.");
+    console.error("Category seed stopped. Verify the local target, database availability, and applied migrations. No raw connection details were logged.");
     process.exitCode = 1;
   });
 }

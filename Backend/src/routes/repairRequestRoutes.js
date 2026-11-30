@@ -13,6 +13,7 @@ import {
   getMyRepairRequestController,
   createRepairRequestDraftController,
   updateDraftServiceLocationController,
+  updateDraftClassificationController,
   getServiceCategoriesController,
   submitRepairRequestController,
   cancelRepairRequestController,
@@ -31,6 +32,9 @@ router.post(
 
 router.patch("/:requestId/location", requireAuth, requireRole("CUSTOMER"),
   requireCustomerRequestAccess, updateDraftServiceLocationController);
+
+router.patch("/:requestId/classification", requireAuth, requireRole("CUSTOMER"),
+  requireCustomerRequestAccess, updateDraftClassificationController);
 
 router.post(
   "/:requestId/submit",

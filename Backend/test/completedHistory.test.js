@@ -15,6 +15,7 @@ function fixture(id = first, customerId = 'customer', status = 'COMPLETED') {
     id, customerId, status, categoryId: 'category', description: 'Repair a door', isComplexJob: false, isEmergency: false,
     emergencyType: null, serviceArea: 'Islamabad', detailedAddress: 'Fixture address', latitude: null, longitude: null,
     createdAt: new Date('2026-01-01'), submittedAt: new Date('2026-01-02'), biddingDurationMinutes: 2880, biddingDeadline: new Date('2026-01-04'),
+    subcategoryId: null, categoryNameSnapshot: null, subcategoryNameSnapshot: null, subcategory: null,
     category: { id: 'category', name: 'Carpenter', description: null },
     media: [{ id: 'photo', mediaType: 'PHOTO', fileUrl: 'https://example.test/photo.jpg', stage: 'BEFORE', createdAt: new Date('2026-01-02'), cleanupStatus: 'NOT_REQUIRED', cleanupLastError: 'PRIVATE' }],
     bids: [

@@ -5,6 +5,7 @@ import {
   getMyRepairRequest,
   createRepairRequestDraft,
   updateDraftServiceLocation,
+  updateDraftClassification,
   getServiceCategories,
   submitRepairRequest,
   cancelRepairRequest,
@@ -41,6 +42,7 @@ export async function createRepairRequestDraftController(req, res) {
   try {
     const {
       categoryId,
+      subcategoryId,
       description,
       isComplexJob,
       isEmergency,
@@ -53,6 +55,7 @@ export async function createRepairRequestDraftController(req, res) {
     const draft = await createRepairRequestDraft({
       userId: req.user.id,
       categoryId,
+      subcategoryId,
       description,
       isComplexJob,
       isEmergency,
@@ -82,6 +85,17 @@ export async function updateDraftServiceLocationController(req, res) {
   }
 }
 
+export async function updateDraftClassificationController(req, res) {
+  res.set("Cache-Control", "private, no-store");
+  try {
+    return res.json(await updateDraftClassification({
+      userId: req.user.id, requestId: req.params.requestId, input: req.body,
+    }));
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+
 /**
  * POST /api/repair-requests/:requestId/submit
  */
@@ -101,6 +115,11 @@ export async function submitRepairRequestController(req, res) {
       request: {
         id: submittedRequest.id,
         categoryId: submittedRequest.categoryId,
+        subcategoryId: submittedRequest.subcategoryId,
+        categoryNameSnapshot: submittedRequest.categoryNameSnapshot,
+        subcategoryNameSnapshot: submittedRequest.subcategoryNameSnapshot,
+        category: submittedRequest.category,
+        subcategory: submittedRequest.subcategory,
         description: submittedRequest.description,
         isComplexJob: submittedRequest.isComplexJob,
         isEmergency: submittedRequest.isEmergency,

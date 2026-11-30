@@ -9,9 +9,9 @@ import { AUTH_COOKIE_NAME } from '../src/utils/cookieOptions.js';
 const saved={ user:prisma.user.findUnique, count:prisma.repairRequest.count, many:prisma.repairRequest.findMany, one:prisma.repairRequest.findFirst, tx:prisma.$transaction, secret:process.env.JWT_SECRET };
 const a='00000000-0000-4000-8000-000000000001',b='00000000-0000-4000-8000-000000000002';
 let rows,server,base;
-function fixture(id=a,customerId='customer',status='OPEN') { return {id,customerId,status,categoryId:'category',description:'Door repair',isComplexJob:false,isEmergency:false,emergencyType:null,serviceArea:'Islamabad',detailedAddress:'Test address',latitude:null,longitude:null,createdAt:new Date('2026-01-01'),submittedAt:null,biddingDurationMinutes:null,biddingDeadline:null,category:{id:'category',name:'Carpenter',description:null},bids:[{status:'PENDING'},{status:'ACCEPTED'},{status:'WITHDRAWN'}],media:['PHOTO','VIDEO','PHOTO','PHOTO'].map((mediaType,i)=>({id:`m${i}`,mediaType,fileUrl:'https://res.cloudinary.com/test/image/upload/photo.jpg',stage:'BEFORE',createdAt:new Date(),cleanupStatus:['NOT_REQUIRED','NOT_REQUIRED','FAILED','PENDING'][i],cleanupLastError:'secret'})),passwordHash:'secret'}; }
+function fixture(id=a,customerId='customer',status='OPEN') { return {id,customerId,status,categoryId:'category',subcategoryId:null,categoryNameSnapshot:null,subcategoryNameSnapshot:null,subcategory:null,description:'Door repair',isComplexJob:false,isEmergency:false,emergencyType:null,serviceArea:'Islamabad',detailedAddress:'Test address',latitude:null,longitude:null,createdAt:new Date('2026-01-01'),submittedAt:null,biddingDurationMinutes:null,biddingDeadline:null,category:{id:'category',name:'Carpenter',description:null},bids:[{status:'PENDING'},{status:'ACCEPTED'},{status:'WITHDRAWN'}],media:['PHOTO','VIDEO','PHOTO','PHOTO'].map((mediaType,i)=>({id:`m${i}`,mediaType,fileUrl:'https://res.cloudinary.com/test/image/upload/photo.jpg',stage:'BEFORE',createdAt:new Date(),cleanupStatus:['NOT_REQUIRED','NOT_REQUIRED','FAILED','PENDING'][i],cleanupLastError:'secret'})),passwordHash:'secret'}; }
 function matches(row,where){return Object.entries(where).every(([key,value])=>row[key]===value);}
-function project(row,select){return Object.fromEntries(Object.entries(select).map(([key,spec])=>{
+function project(row,select){if(row===null)return null;return Object.fromEntries(Object.entries(select).map(([key,spec])=>{
  if(spec===true)return [key,row[key]];
  if(key==='_count'){assert.deepEqual(spec.select.bids.where,{status:{not:'WITHDRAWN'}});return [key,{bids:row.bids.filter(bid=>bid.status!=='WITHDRAWN').length}];}
  if(key==='job')return [key,row.job ?? null];
@@ -57,9 +57,9 @@ test('unexpected read errors return safe 500 and sanitized logs',async()=>{const
 
 test('public categories route remains accessible and cookie authentication works', async () => {
   const originalCategories = prisma.serviceCategory.findMany;
-  prisma.serviceCategory.findMany = async () => [{ id: 'category', name: 'Carpenter', description: null }];
+  prisma.serviceCategory.findMany = async () => [{ id: 'category', name: 'Carpenter', description: null, subcategories: [] }];
   try {
-    assert.deepEqual(await get('/categories', null), { status: 200, body: { categories: [{ id: 'category', name: 'Carpenter', description: null }] } });
+    assert.deepEqual(await get('/categories', null), { status: 200, body: { categories: [{ id: 'category', name: 'Carpenter', description: null, subcategories: [] }] } });
     rows = [fixture()];
     const token = jwt.sign({ id: 'customer', role: 'CUSTOMER', tokenVersion: 0 }, process.env.JWT_SECRET);
     const response = await fetch(base, { headers: { Cookie: `${AUTH_COOKIE_NAME}=${token}` } });

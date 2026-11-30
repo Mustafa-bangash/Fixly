@@ -41,6 +41,7 @@ INDEX AND RECOMMENDED READING ORDER
     Counterpart: ../../Frontend/Fixly-Client/developer-notes/profiles.txt
 09. categories-admin.txt
     Public catalog, guarded category seed and separate admin bootstrap.
+    See admin-service-category-management.txt for lifecycle and deployment.
     Counterpart: ../../Frontend/Fixly-Client/developer-notes/public-emergency.txt
 10. repair-requests.txt
     Draft creation, validation, submission and owned reads.

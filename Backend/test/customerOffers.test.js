@@ -11,7 +11,7 @@ import { AUTH_COOKIE_NAME } from '../src/utils/cookieOptions.js';
 
 const ownerId = 'customer', requestId = '11111111-1111-4111-8111-111111111111';
 const missingId = '22222222-2222-4222-8222-222222222222';
-const saved = { user: prisma.user.findUnique, transaction: prisma.$transaction, categories: prisma.serviceCategory.findMany, secret: process.env.JWT_SECRET };
+const saved = { user: prisma.user.findUnique, transaction: prisma.$transaction, secret: process.env.JWT_SECRET };
 let requests, bids, ratings, queries, server, base;
 function provider(id = 'provider-1') {
   return { userId: id, isVerified: false, completedJobsCount: 7, baseLatitude: 33, baseLongitude: 73, reliabilityScore: 8,
@@ -58,6 +58,11 @@ function project(row, select) {
   }));
 }
 const tx = {
+  serviceCategory: { findMany: async ({ where, select }) => {
+    assert.deepEqual(where, { status: 'ACTIVE' });
+    assert.deepEqual(select.subcategories.where, { status: 'ACTIVE' });
+    return [{ id: 'category', name: 'Carpenter', description: null, subcategories: [] }];
+  } },
   repairRequest: { findFirst: async args => { queries.push({ kind: 'request', ...args }); const request = requests.find(row => matches(row, args.where)); return request ? project(request, args.select) : null; } },
   bid: {
     count: async args => { queries.push({ kind: 'count', ...args }); return bids.filter(row => matches(row, args.where)).length; },
@@ -72,13 +77,12 @@ before(async () => {
   process.env.JWT_SECRET = 'isolated-customer-offers-secret';
   prisma.user.findUnique = async ({ where }) => ({ id: where.id, role: where.id === 'provider' ? 'PROVIDER' : where.id === 'admin' ? 'ADMIN' : 'CUSTOMER', isVerified: true, tokenVersion: 0 });
   prisma.$transaction = async (callback, options) => { assert.deepEqual(options, { isolationLevel: 'RepeatableRead' }); return callback(tx); };
-  prisma.serviceCategory.findMany = async () => [{ id: 'category', name: 'Carpenter', description: null }];
   const app = express(); app.use(cookieParser()); app.use('/api/repair-requests', routes);
   server = app.listen(0, '127.0.0.1'); await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
   base = `http://127.0.0.1:${server.address().port}/api/repair-requests`;
 });
 after(async () => {
-  await new Promise(resolve => server.close(resolve)); prisma.user.findUnique = saved.user; prisma.$transaction = saved.transaction; prisma.serviceCategory.findMany = saved.categories;
+  await new Promise(resolve => server.close(resolve)); prisma.user.findUnique = saved.user; prisma.$transaction = saved.transaction;
   if (saved.secret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = saved.secret;
 });
 beforeEach(() => {
@@ -201,6 +205,7 @@ test('sensitive provider and financial fields never enter the public DTO', async
 });
 test('GETs cannot write or create jobs: transaction exposes read operations only and fixtures remain unchanged', async () => {
   const before = JSON.stringify({ requests, bids, ratings }); await get(); assert.equal(JSON.stringify({ requests, bids, ratings }), before);
-  assert.deepEqual(Object.keys(tx), ['repairRequest', 'bid', 'rating']); assert.ok(queries.every(query => ['request', 'count', 'list', 'ratings'].includes(query.kind)));
+  assert.deepEqual(Object.keys(tx), ['serviceCategory', 'repairRequest', 'bid', 'rating']);
+  assert.deepEqual(Object.keys(tx.serviceCategory), ['findMany']); assert.ok(queries.every(query => ['request', 'count', 'list', 'ratings'].includes(query.kind)));
 });
-test('existing public categories route stays mounted and accessible', async () => { const response = await fetch(base + '/categories'); assert.equal(response.status, 200); assert.deepEqual(await response.json(), { categories: [{ id: 'category', name: 'Carpenter', description: null }] }); });
+test('existing public categories route stays mounted and accessible', async () => { const response = await fetch(base + '/categories'); assert.equal(response.status, 200); assert.deepEqual(await response.json(), { categories: [{ id: 'category', name: 'Carpenter', description: null, subcategories: [] }] }); });
