@@ -1,143 +1,77 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import api from '../../api/axiosInstance.js';
 
-const MOCK_EARNINGS = [
-  { id: 'J-1031', title: 'AC servicing', cat: 'AC', cust: 'Ahmed K.', amount: 4200, commission: 420, net: 3780, status: 'Paid', date: '25 Oct 2026' },
-  { id: 'J-1028', title: 'Bathroom pipe repair', cat: 'Plumber', cust: 'Sara M.', amount: 2800, commission: 280, net: 2520, status: 'Paid', date: '22 Oct 2026' },
-  { id: 'J-1025', title: 'Electrical wiring fix', cat: 'Electrician', cust: 'Hamza R.', amount: 3500, commission: 350, net: 3150, status: 'Paid', date: '18 Oct 2026' },
-  { id: 'J-1019', title: 'Door hinge repair', cat: 'Carpenter', cust: 'Fatima B.', amount: 1800, commission: 180, net: 1620, status: 'Paid', date: '14 Oct 2026' },
-  { id: 'J-1042', title: 'Kitchen sink leak', cat: 'Plumber', cust: 'Sana A.', amount: 3500, commission: 350, net: 3150, status: 'Unpaid', date: '29 Oct 2026' },
-];
-
-const SEGMENTS = ['All', 'Paid', 'Unpaid'];
-
-const SUMMARY = {
-  totalEarned: 45200,
-  paid: 40700,
-  commission: 4520,
-  unpaid: 4500,
-};
+import { formatPKR, formatPaymentDate } from '../../utils/paymentMoney.js';
 
 export default function ProviderEarningsPage() {
-  const [segment, setSegment] = useState('All');
-
-  const filtered = MOCK_EARNINGS.filter((e) => segment === 'All' || e.status === segment);
-
-  return (
-    <div className="space-y-8">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold text-navy">Earnings &amp; Commission</h1>
-        <p className="mt-1 text-muted">Track your income, commission deductions, and payment status.</p>
-      </div>
-
-      {/* Summary Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-xl border border-line bg-white p-5 shadow-2xs">
-          <p className="text-xs font-semibold text-muted uppercase tracking-wide">Total Earned</p>
-          <p className="mt-2 text-2xl font-bold text-navy">PKR {SUMMARY.totalEarned.toLocaleString()}</p>
-        </div>
-        <div className="rounded-xl border border-line bg-white p-5 shadow-2xs">
-          <p className="text-xs font-semibold text-muted uppercase tracking-wide">Paid</p>
-          <p className="mt-2 text-2xl font-bold text-green-700">PKR {SUMMARY.paid.toLocaleString()}</p>
-        </div>
-        <div className="rounded-xl border border-line bg-white p-5 shadow-2xs">
-          <p className="text-xs font-semibold text-muted uppercase tracking-wide">Commission (10%)</p>
-          <p className="mt-2 text-2xl font-bold text-danger">PKR {SUMMARY.commission.toLocaleString()}</p>
-        </div>
-        <div className="rounded-xl border border-line bg-white p-5 shadow-2xs">
-          <p className="text-xs font-semibold text-muted uppercase tracking-wide">Unpaid</p>
-          <p className="mt-2 text-2xl font-bold text-yellow-600">PKR {SUMMARY.unpaid.toLocaleString()}</p>
-        </div>
-      </div>
-
-      {/* Segment Filter */}
-      <div className="flex items-center gap-1 rounded-xl border border-line bg-white p-1 shadow-2xs w-fit">
-        {SEGMENTS.map((s) => (
-          <button
-            key={s}
-            type="button"
-            onClick={() => setSegment(s)}
-            className={`rounded-lg px-5 py-2 text-sm font-semibold transition-colors cursor-pointer ${
-              segment === s ? 'bg-navy text-white' : 'text-navy hover:bg-navy-light'
-            }`}
-          >
-            {s}
-          </button>
-        ))}
-      </div>
-
-      {/* Table */}
-      <div className="rounded-xl border border-line bg-white shadow-2xs overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-line bg-page">
-                <th className="px-4 py-3 text-left text-xs font-semibold text-muted uppercase tracking-wide">Job</th>
-                <th className="px-4 py-3 text-left text-xs font-semibold text-muted uppercase tracking-wide">Service</th>
-                <th className="px-4 py-3 text-left text-xs font-semibold text-muted uppercase tracking-wide">Customer</th>
-                <th className="px-4 py-3 text-right text-xs font-semibold text-muted uppercase tracking-wide">Amount</th>
-                <th className="px-4 py-3 text-right text-xs font-semibold text-muted uppercase tracking-wide">Commission</th>
-                <th className="px-4 py-3 text-right text-xs font-semibold text-muted uppercase tracking-wide">Net</th>
-                <th className="px-4 py-3 text-center text-xs font-semibold text-muted uppercase tracking-wide">Status</th>
-                <th className="px-4 py-3 text-left text-xs font-semibold text-muted uppercase tracking-wide">Date</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="px-4 py-10 text-center text-sm text-muted">
-                    No earnings found for the selected filter.
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((row, i) => (
-                  <tr
-                    key={row.id}
-                    className={`border-b border-line last:border-0 ${i % 2 === 0 ? 'bg-white' : 'bg-page/50'}`}
-                  >
-                    <td className="px-4 py-3 font-semibold text-navy whitespace-nowrap">
-                      <div className="text-xs text-muted">{row.id}</div>
-                      <div className="text-sm font-semibold text-navy">{row.title}</div>
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      <span className="rounded-full bg-brand-light px-2.5 py-0.5 text-xs font-semibold text-brand">
-                        {row.cat}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-navy whitespace-nowrap">{row.cust}</td>
-                    <td className="px-4 py-3 text-right font-semibold text-navy whitespace-nowrap">
-                      PKR {row.amount.toLocaleString()}
-                    </td>
-                    <td className="px-4 py-3 text-right text-danger whitespace-nowrap">
-                      − PKR {row.commission.toLocaleString()}
-                    </td>
-                    <td className="px-4 py-3 text-right font-bold text-green-700 whitespace-nowrap">
-                      PKR {row.net.toLocaleString()}
-                    </td>
-                    <td className="px-4 py-3 text-center whitespace-nowrap">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                          row.status === 'Paid'
-                            ? 'bg-green-100 text-green-700'
-                            : 'bg-yellow-100 text-yellow-700'
-                        }`}
-                      >
-                        {row.status}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-muted whitespace-nowrap">{row.date}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Note */}
-      <p className="text-xs text-muted">
-        💡 Commission of 10% is deducted per completed job. Net amount is transferred to your registered account after payment confirmation.
-      </p>
+  const [filters, setFilters] = useState({ status: 'all', from: '', to: '', page: 1 });
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      setLoading(true);
+      setError('');
+      try {
+        const params = Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== ''));
+        const { data } = await api.get('/provider/bookings/earnings', { params, signal: controller.signal });
+        if (!controller.signal.aborted) setResult(data);
+      } catch {
+        if (!controller.signal.aborted) setError('Unable to load earnings. Please retry.');
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }
+    void load();
+    const timer = setInterval(load, 30000);
+    const foreground = () => { if (document.visibilityState === 'visible') void load(); };
+    window.addEventListener('focus', foreground);
+    document.addEventListener('visibilitychange', foreground);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      window.removeEventListener('focus', foreground);
+      document.removeEventListener('visibilitychange', foreground);
+    };
+  }, [filters, attempt]);
+  const change = event => setFilters(old => ({ ...old, [event.target.name]: event.target.value, page: 1 }));
+  return <section className="space-y-6">
+    <h1 className="text-2xl font-bold text-navy">Earnings &amp; Payments</h1>
+    <p>Confirmed earnings include mutually confirmed cash settlements without payment disagreements. Monthly earnings use the settlement month in Asia/Karachi. All dates use Pakistan time (UTC+05:00).</p>
+    {result && <div className="grid gap-4 sm:grid-cols-3">
+      {[['Confirmed cash earnings', result.summary.total], [`This month (${result.summary.month})`, result.summary.monthly], ['Pending cash payments', result.summary.pending]].map(([label, amount]) =>
+        <div key={label} className="rounded-xl border border-line bg-white p-5"><h2>{label}</h2><p className="text-xl font-bold">{formatPKR(amount)}</p></div>)}
+    </div>}
+    <div className="flex flex-wrap gap-4">
+      <label>Status <select name="status" value={filters.status} onChange={change}>
+        {['all', 'confirmed', 'pending', 'disputed', 'historical'].map(value => <option key={value} value={value}>{value}</option>)}
+      </select></label>
+      <label>Service outcome from <input type="date" name="from" value={filters.from} onChange={change} /></label>
+      <label>Through <input type="date" name="to" value={filters.to} onChange={change} /></label>
+      <button type="button" onClick={() => setAttempt(old => old + 1)}>Refresh</button>
     </div>
-  );
+    {loading && <p role="status">Loading payments…</p>}
+    {error && <p role="alert">{error} <button type="button" onClick={() => setAttempt(old => old + 1)}>Retry</button></p>}
+    {!loading && !error && result && <>
+      <div className="overflow-x-auto rounded-xl border border-line bg-white">
+        <table className="w-full text-left text-sm"><caption className="p-3 text-left">Payment history · {result.total} bookings</caption>
+          <thead><tr>{['Service / booking', 'Original agreed price', 'Final agreed amount', 'Status', 'Booked', 'Service outcome', 'Completed', 'Settled'].map(label => <th className="p-3" scope="col" key={label}>{label}</th>)}</tr></thead>
+          <tbody>{result.payments.map(row => <tr key={row.bookingId} className="border-t border-line">
+            <td className="p-3"><Link className="underline" to={`/provider/bookings/${row.bookingId}`}>{row.service}<span className="block">{row.bookingId}</span></Link></td>
+            <td className="p-3">{formatPKR(row.originalAmount)}</td><td className="p-3">{formatPKR(row.amount)}</td><td className="p-3">{row.status}</td>
+            {[row.bookedAt, row.outcomeAt, row.completedAt, row.paidAt].map((value, index) => <td className="p-3" key={index}>{formatPaymentDate(value)}</td>)}
+          </tr>)}</tbody>
+        </table>
+        {result.payments.length === 0 && <p className="p-6">No payments match these filters.</p>}
+      </div>
+      <nav aria-label="Payment history pages" className="flex gap-4">
+        <button disabled={filters.page === 1} onClick={() => setFilters(old => ({ ...old, page: old.page - 1 }))}>Previous</button>
+        <span>Page {filters.page}</span>
+        <button disabled={filters.page * result.pageSize >= result.total} onClick={() => setFilters(old => ({ ...old, page: old.page + 1 }))}>Next</button>
+      </nav>
+    </>}
+  </section>;
 }

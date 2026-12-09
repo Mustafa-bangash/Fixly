@@ -71,3 +71,7 @@ No feature regression was identified in these failures. The tests and navigation
 The automated results support committing and merging the feature against this baseline. A merge gate requiring an entirely green frontend suite would still see the four failures above. Detailed manual acceptance remains deferred.
 
 Cash confirmations are participant attestations. There is no transfer processing, installment schedule, confirmation reset or Admin resolution endpoint.
+
+## Provider earnings extension
+
+The provider Earnings & Payments page derives summary totals and paginated history from existing cash records and confirmation actions. Payment disagreements exclude settlements from confirmed earnings. See [provider earnings and payment history](provider-earnings-payment-history.md) for business rules, REST filters, verification and limitations.

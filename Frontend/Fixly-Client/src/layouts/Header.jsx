@@ -122,7 +122,7 @@ export default function Header() {
                         : 'text-muted hover:text-navy hover:bg-navy-light/60'
                     }`}
                   >
-                    Earnings & Commission
+                    Earnings & Payments
                   </Link>
                   <Link
                     to={ROUTES.providerReviews}
@@ -364,7 +364,7 @@ export default function Header() {
                   onClick={() => setMobileMenuOpen(false)}
                   className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light"
                 >
-                  Earnings & Commission
+                  Earnings & Payments
                 </Link>
                 <Link
                   to={ROUTES.providerReviews}

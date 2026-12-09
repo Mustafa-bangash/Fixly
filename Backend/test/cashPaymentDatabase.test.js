@@ -132,4 +132,57 @@ test("Cash payments over HTTP and real PostgreSQL", {
   assert.deepEqual(historicalRead.confirmations, []);
   assert.equal((await api(historicalPath, customer, { version: 0, action: "propose", ...proposal })).status, 409);
   assert.deepEqual(await prisma.payment.findUnique({ where: { id: legacy.id } }), legacy);
+  await t.test("provider earnings scope, exact totals, revisions, filters and pagination", async () => {
+    const endpoint = "/provider/bookings/earnings";
+    assert.equal((await api(endpoint, null)).status, 401);
+    assert.equal((await api(endpoint, customer)).status, 403);
+    assert.equal((await api(endpoint, otherProvider)).body.total, 0);
+    let response = await api(endpoint, provider);
+    assert.equal(response.status, 200);
+    assert.equal(response.body.summary.total, "1000.00");
+    assert.equal(response.body.summary.monthly, "1000.00");
+    assert.equal(response.body.payments.find(row => row.bookingId === job.id).status, "disputed");
+    assert.equal(response.body.payments.find(row => row.bookingId === historical.id).status, "historical");
+    const revised = await booking({ status: "IN_PROGRESS", outcome: "RESOLVED" });
+    const revise = (actor, version, action, fields = {}) => api(
+      `/${actor.role.toLowerCase()}/bookings/${revised.id}/payment`, actor, { version, action, ...fields });
+    await revise(provider, 0, "propose", { amount: "1234.56", reason: "Parts" });
+    response = await api(endpoint + "?status=pending", provider);
+    assert.equal(response.body.summary.pending, "1000.00");
+    assert.equal(response.body.payments[0].amount, "1000.00");
+    await revise(customer, 1, "accept");
+    await revise(provider, 2, "confirm", { amount: "1234.56" });
+    assert.equal((await api(endpoint, provider)).body.summary.total, "1000.00");
+    await revise(customer, 3, "confirm", { amount: "1234.56" });
+    assert.equal((await api(endpoint, provider)).body.summary.total, "2234.56");
+    const zero = await booking({ status: "IN_PROGRESS", outcome: "RESOLVED" });
+    await prisma.payment.create({ data: { jobId: zero.id, amount: "0", method: "CASH", cashManaged: true,
+      status: "PAID", paidAt: happened, actions: { create: [
+        { version: 0, role: "CUSTOMER", action: "confirm", amount: "0" },
+        { version: 1, role: "PROVIDER", action: "confirm", amount: "0" },
+      ] } } });
+    assert.equal((await api(endpoint + "?status=confirmed", provider)).body.total, 3);
+    assert.equal((await api(endpoint + "?from=2000-01-01&to=2000-01-02", provider)).body.total, 0);
+    for (const query of ["page=0", "status=paid", "from=invalid", "from=2026-02-30", "from=2026-12-10&to=2026-01-01", "providerId=other"]) {
+      assert.equal((await api(endpoint + "?" + query, provider)).status, 400);
+    }
+    const boundaryBookings = [];
+    for (const instant of ["2026-11-30T18:59:59.999Z", "2026-11-30T19:00:00.000Z",
+      "2026-12-01T18:59:59.999Z", "2026-12-01T19:00:00.000Z"]) {
+      const boundary = await booking({ status: "IN_PROGRESS", outcome: "RESOLVED" });
+      await prisma.job.update({ where: { id: boundary.id }, data: { confirmedAt: new Date(Date.parse(instant) - 120000), startedAt: new Date(Date.parse(instant) - 60000), outcomeReportedAt: new Date(instant) } });
+      boundaryBookings.push(boundary.id);
+    }
+    const localDay = (await api(endpoint + "?from=2026-12-01&to=2026-12-01", provider)).body;
+    assert.deepEqual(localDay.payments.map(row => row.bookingId).sort(), boundaryBookings.slice(1, 3).sort());
+    for (let index = 0; index < 21; index++) await booking({ status: "IN_PROGRESS", outcome: "RESOLVED" });
+    const first = (await api(endpoint, provider)).body;
+    const second = (await api(endpoint + "?page=2", provider)).body;
+    assert.equal(first.payments.length, 20);
+    assert.equal(second.payments.length, first.total - 20);
+    assert.equal(new Set([...first.payments, ...second.payments].map(row => row.bookingId)).size, first.total);
+    await revise(provider, 4, "dispute", { reason: "Concern after settlement" });
+    assert.equal((await api(endpoint, provider)).body.summary.total, "1000.00");
+  });
+
 });

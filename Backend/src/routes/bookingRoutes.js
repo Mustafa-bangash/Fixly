@@ -1,3 +1,4 @@
+import { readProviderEarnings } from "../controllers/bookingController.js";
 import { createBookingReview, readBookingReview, reviewSubmitRate } from "../controllers/reviewController.js";
 import { Router } from "express";
 import { readCashPayment, changeCashPayment, confirmCompletionController, raiseCompletionConcernController, decideIdentityController, getBookingController, listBookingsController, markArrivalController, startBookingController, startJourneyController } from "../controllers/bookingController.js";
@@ -13,6 +14,7 @@ export function createBookingRouter(role) {
     next();
   });
   router.get("/", ...access, listBookingsController);
+  if (role === "PROVIDER") router.get("/earnings", ...access, readProviderEarnings);
   router.get("/:bookingId", ...access, getBookingController);
   router.get("/:bookingId/payment", ...access, readCashPayment);
   router.post("/:bookingId/payment", ...access, changeCashPayment);

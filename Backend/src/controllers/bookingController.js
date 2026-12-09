@@ -1,3 +1,5 @@
+import { providerEarnings } from "../services/providerEarningsService.js";
+export const readProviderEarnings = bookingOperation(providerEarnings);
 import { cashPayment } from "../services/cashPaymentService.js";
 import { confirmCompletion, raiseCompletionConcern } from "../services/serviceCompletionService.js";
 import { decideIdentity, getBooking, listBookings, markArrival, startBooking, startJourney } from "../services/bookingService.js";
