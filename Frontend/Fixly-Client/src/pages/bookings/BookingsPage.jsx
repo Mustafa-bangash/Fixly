@@ -1,3 +1,4 @@
+import CashPayment from './CashPayment.jsx';
 import { ratingText } from '../../utils/reviews.js';
 import BookingReviewActions from '../../components/reviews/BookingReviewActions.jsx';
 import { useEffect, useRef, useState } from 'react';
@@ -401,7 +402,7 @@ function BookingContent({ role, bookingId, tracking, userId }) {
     return () => controller.abort();
   }, [bookingId, detail, dispatch, invalid, page, queryKey, refresh, role, status, tracking]);
 
-  useBookingJourneyUpdates(tracking && result?.queryKey === queryKey && result.data ? bookingId : null, setRefresh);
+  useBookingJourneyUpdates(detail && result?.queryKey === queryKey && result.data ? bookingId : null, setRefresh);
 
   useEffect(() => {
     if (tracking) heading.current?.focus();
@@ -495,6 +496,8 @@ function BookingContent({ role, bookingId, tracking, userId }) {
             : detail ? <BookingDetails booking={result.data} role={role} userId={userId} trackingPath={trackingPath}
               onStart={handleStarted} onFailure={handleStartFailure} onRefresh={() => setRefresh(value => value + 1)} />
             : <BookingList data={result.data} status={status} detailRoute={detailRoute} setPage={setPage} />}
+      {detail && result?.queryKey === queryKey && result.data?.serviceOutcome && !result.failed && !unavailable && !denied &&
+        <CashPayment key={`${userId}-${bookingId}`} bookingId={bookingId} role={role} refresh={refresh} />}
     </div>
   );
 }

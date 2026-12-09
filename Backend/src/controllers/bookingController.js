@@ -1,8 +1,14 @@
+import { cashPayment } from "../services/cashPaymentService.js";
 import { confirmCompletion, raiseCompletionConcern } from "../services/serviceCompletionService.js";
 import { decideIdentity, getBooking, listBookings, markArrival, startBooking, startJourney } from "../services/bookingService.js";
 import { clearBookingRoute } from "../services/bookingRouting.js";
 import { AppError } from "../utils/apperror.js";
 
+export const readCashPayment = bookingOperation(cashPayment);
+export const changeCashPayment = bookingOperation(args => cashPayment(args, true), req => {
+  if (!req.is("application/json")) throw new AppError("Expected a JSON payment action.", 400);
+  return req.body;
+});
 export const listBookingsController = bookingOperation(listBookings);
 export const getBookingController = bookingOperation(getBooking);
 export const startBookingController = bookingOperation(startBooking, emptyJsonBody("Start Job"));

@@ -75,6 +75,7 @@ const journeyUpdates = url((await read('../src/hooks/useBookingJourneyUpdates.js
   .replace("'../api/axiosInstance.js'", JSON.stringify(axiosUrl)));
 const { default: Page } = await import(await componentUrl('BookingsPage.jsx', {
   ...mocks, './LiveServiceTracking.jsx': trackingUrl,
+  './CashPayment.jsx': await componentUrl('CashPayment.jsx', { ...mocks, '../../api/axiosInstance.js': axiosUrl }),
   '../../components/reviews/BookingReviewActions.jsx': reviewActions,
   './JourneyDecisionActions.jsx': await componentUrl('JourneyDecisionActions.jsx', mocks),
   './BeforeRepairEvidence.jsx': await componentUrl('BeforeRepairEvidence.jsx', {
@@ -1415,3 +1416,28 @@ test('customer review draft survives tracking reconciliation and disappears when
   assert.match(h.text, /Your booking access could not be confirmed/);
   assert.equal(h.element('form'), undefined);
 });
+
+for (const role of ['customer', 'provider']) {
+  test(`${role} can confirm zero settlement from completed booking details`, async t => {
+    const path = role === 'provider' ? '/provider/bookings' : '/bookings';
+    const other = role === 'provider' ? 'CUSTOMER' : 'PROVIDER';
+    const payment = { originalAmount: '1234.56', amount: '0', status: 'Not Paid', version: 3,
+      managed: true, history: [], proposal: null, confirmations: [other] };
+    const h = harness(role, `${path}/${bookingId}`, config => {
+      if (config.url.endsWith('/review')) return { eligible: true, review: null };
+      if (!config.url.endsWith('/payment')) return outcomeDetail(role, { completed: true });
+      if (config.method === 'get') return { payment };
+      assert.deepEqual(JSON.parse(config.data), { action: 'confirm', version: 3, amount: '0' });
+      return { payment: { ...payment, version: 4, status: 'Paid', confirmations: [other, role.toUpperCase()] } };
+    });
+    t.after(h.unmount);
+    await h.settle();
+    await h.settle();
+    assert.match(h.text, /Original accepted bidPKR 1234.56/);
+    assert.match(h.text, /Zero settlement. No cash transfer is due/);
+    await h.element('button', 'Confirm zero settlement').props.onClick();
+    await h.settle();
+    assert.match(h.text, /Cash paymentPaid/);
+    assert.equal(h.element('button', 'Confirm zero settlement'), undefined);
+  });
+}

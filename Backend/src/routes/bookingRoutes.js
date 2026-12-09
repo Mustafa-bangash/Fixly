@@ -1,6 +1,6 @@
 import { createBookingReview, readBookingReview, reviewSubmitRate } from "../controllers/reviewController.js";
 import { Router } from "express";
-import { confirmCompletionController, raiseCompletionConcernController, decideIdentityController, getBookingController, listBookingsController, markArrivalController, startBookingController, startJourneyController } from "../controllers/bookingController.js";
+import { readCashPayment, changeCashPayment, confirmCompletionController, raiseCompletionConcernController, decideIdentityController, getBookingController, listBookingsController, markArrivalController, startBookingController, startJourneyController } from "../controllers/bookingController.js";
 import { consentLocation, getLocation, getRoadRoute, locationRateLimit, postLocation } from "../controllers/liveLocationController.js";
 import { evidenceUploadRate, readAfterRepairEvidence, recordServiceOutcome, readBeforeRepairEvidence, startWithEvidence } from "../controllers/repairEvidenceController.js";
 import { requireAuth, requireRole } from "../middleware/authMiddleware.js";
@@ -14,6 +14,8 @@ export function createBookingRouter(role) {
   });
   router.get("/", ...access, listBookingsController);
   router.get("/:bookingId", ...access, getBookingController);
+  router.get("/:bookingId/payment", ...access, readCashPayment);
+  router.post("/:bookingId/payment", ...access, changeCashPayment);
   router.get("/:bookingId/location", ...access, locationRateLimit, getLocation);
   router.put("/:bookingId/location/sharing", ...access, locationRateLimit, consentLocation);
   router.post("/:bookingId/location", ...access, locationRateLimit, postLocation);

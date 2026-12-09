@@ -117,7 +117,7 @@ test('unpaid, disputed and missing payments never claim Amount Paid and cannot p
     const h = harness({ records: [record] }); await h.settle(); h.click('View Details'); await h.settle();
     assert.equal(text(h.tree).includes('Amount Paid'), false); assert.equal(text(h.tree).includes('(Paid)'), false); assert.equal(text(h.tree).includes('9999.99'), false);
     assert.equal(h.button('Print Receipt').props.disabled, true); h.click('Print Receipt'); assert.equal(h.prints, 0);
-    assert.match(text(h.tree), status === 'missing' ? /Not recorded/ : status === 'PENDING' ? /Pending/ : /Disputed/); h.unmount();
+    assert.match(text(h.tree), /Not Paid/); h.unmount();
   }
 });
 test('a PAID record with a missing paidAt or amount cannot produce a paid receipt', () => {
@@ -209,4 +209,13 @@ test('original History columns, responsive classes, modal sections and button po
   for (const value of classes) assert.ok(source.includes(`className="${value}"`), value);
   for (const section of ['Warranty Coverage Card', 'Provider Info Card', 'Job Details Grid', 'Modal for Warranty Claim']) assert.ok(source.includes(section));
   const h = harness(); await h.settle(); assert.equal(all(h.tree, node => node.type === 'img').length, 0); assert.equal(all(h.tree, node => node.type === 'span' && ['Job Details', 'Provider', 'Date', 'Price', 'Status & Warranty', 'Action'].includes(text(node))).length, 6); h.unmount();
+});
+
+test('zero cash settlement records Paid without a transfer receipt', () => {
+  const record = fixture();
+  Object.assign(record.completedJob.payment, { method: 'CASH', amount: '0.00', status: 'PAID' });
+  const view = completedRepairPresentation(record);
+  assert.equal(view.paymentStatus, 'Paid');
+  assert.equal(view.paymentMethod, 'Zero settlement');
+  assert.equal(view.receiptAvailable, false);
 });

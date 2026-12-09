@@ -747,7 +747,22 @@ model Payment {
   status         PaymentStatus   @default(PENDING)
   paidAt         DateTime?
 
+  cashManaged Boolean @default(false)
+  actions CashPaymentAction[]
   commission Commission?
+}
+
+model CashPaymentAction {
+  paymentId String
+  payment Payment @relation(fields: [paymentId], references: [id])
+  version Int
+  role Role
+  action String
+  amount Decimal?
+  reason String?
+  createdAt DateTime @default(now())
+
+  @@id([paymentId, version])
 }
 
 enum PaymentMethod {
@@ -816,6 +831,8 @@ model Dispute {
 enum DisputeKind {
   PROVIDER_IDENTITY_MISMATCH
   SERVICE_COMPLETION_CONCERN
+  CUSTOMER_PAYMENT_CONCERN
+  PROVIDER_PAYMENT_CONCERN
 }
 
 enum DisputeStatus {

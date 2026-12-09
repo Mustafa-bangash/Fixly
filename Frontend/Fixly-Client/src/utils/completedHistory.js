@@ -68,9 +68,10 @@ export function completedRepairPresentation(request, now = Date.now()) {
   const job = request.completedJob, provider = job.provider, payment = job.payment;
   const providerName = typeof provider?.fullName === 'string' && provider.fullName.trim() ? provider.fullName : null;
   const amount = decimal(payment?.amount);
-  const paymentStatus = payment ? ({ PAID: 'Paid', PENDING: 'Pending', DISPUTED: 'Disputed' }[payment.status] || 'Status unavailable') : 'Not recorded';
-  const receiptAvailable = payment?.status === 'PAID' && amount !== null && Number.isFinite(dateValue(payment.paidAt));
-  const method = payment?.method === 'CASH' ? 'Cash' : payment?.method === 'WALLET'
+  const paymentStatus = payment?.status === 'PAID' ? 'Paid' : 'Not Paid';
+  const zeroSettlement = payment?.method === 'CASH' && amount !== null && /^0(?:\.0+)?$/.test(amount);
+  const receiptAvailable = payment?.status === 'PAID' && !zeroSettlement && amount !== null && Number.isFinite(dateValue(payment.paidAt));
+  const method = zeroSettlement ? 'Zero settlement' : payment?.method === 'CASH' ? 'Cash' : payment?.method === 'WALLET'
     ? ({ JAZZCASH: 'JazzCash', EASYPAISA: 'Easypaisa' }[payment.walletProvider] || 'Wallet') : 'Not recorded';
   const warranty = warrantyPresentation(job.warranty, now);
   const providerRating = provider?.ratingCount > 0 && Number.isFinite(provider.ratingAverage) && provider.ratingAverage >= 1 && provider.ratingAverage <= 5 ? provider.ratingAverage : null;
