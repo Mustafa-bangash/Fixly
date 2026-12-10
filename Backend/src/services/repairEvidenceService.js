@@ -1,12 +1,11 @@
 import { createHash } from "node:crypto";
-import cloudinary from "../config/cloudinary.js";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
 import { signAuthenticatedAsset } from "../utils/providerDocumentPreview.js";
 import { isRepairRequestId } from "./providerRequestEligibility.js";
 import { startLockedBooking, transitionTime, withLockedBooking } from "./bookingService.js";
 import { serviceOutcomeResult } from "./serviceCompletionService.js";
-import { deleteAuthenticatedImage, uploadAuthenticatedImage } from "./uploadService.js";
+import { cleanPrivateEvidence, requirePrivateEvidenceStorage as requirePrivateStorage, uploadPrivateEvidence } from "./privateEvidence.js";
 
 import { photoByteLimit, photoLimit, validatePhoto } from "./validatedPhoto.js";
 
@@ -15,13 +14,6 @@ export const evidenceByteLimit = photoByteLimit;
 const uploadLease = 15 * 60_000;
 const cleanupDelay = 5 * 60_000;
 const serviceOutcomes = new Set(["RESOLVED", "PARTIALLY_RESOLVED", "UNRESOLVED"]);
-
-function requirePrivateStorage() {
-  const config = cloudinary.config();
-  if (!config.cloud_name || !config.api_key || !config.api_secret) {
-    throw new AppError("Private photo storage is temporarily unavailable. Please try again later.", 503);
-  }
-}
 
 function assetId(batchId, index) {
   return `fixly/repair-evidence/${batchId}/${index + 1}`;
@@ -148,15 +140,7 @@ async function submitEvidence(args, input, files, stage) {
 
   const { batch } = reserved;
   try {
-    try {
-      for (const [index, file] of files.entries()) {
-        if (+batch.cleanupAt - Date.now() < 30_000) throw new Error("Upload lease ended");
-        const asset = await uploadAuthenticatedImage(file.buffer, assetId(batch.id, index));
-        if (asset.format !== payload.formats[index]) throw new Error("Unexpected image format");
-      }
-    } catch {
-      throw new AppError("The photos could not be saved. Please retry with the same photos.", 503);
-    }
+    await uploadPrivateEvidence(batch, files, payload.formats, assetId);
 
     return await lock(async (tx, job, request) => {
       await requireProviderSession(tx, args);
@@ -212,23 +196,4 @@ async function getRepairEvidence(args, stage) {
   } };
 }
 
-export async function cleanRepairEvidence() {
-  // Allow a grace period for remote uploads with an uncertain result to settle.
-  const now = new Date();
-  await prisma.repairEvidence.updateMany({
-    where: { state: "UPLOADING", cleanupAt: { lte: now } },
-    data: { state: "CLEANUP", cleanupAt: new Date(+now + cleanupDelay) },
-  });
-  const batches = await prisma.$queryRaw`
-    UPDATE "RepairEvidence" SET "cleanupAt" = ${new Date(+now + uploadLease)}
-    WHERE id IN (
-      SELECT id FROM "RepairEvidence" WHERE state = 'CLEANUP' AND "cleanupAt" <= ${now}
-      ORDER BY "cleanupAt" LIMIT 8 FOR UPDATE SKIP LOCKED
-    ) RETURNING id, formats`;
-  for (const batch of batches) {
-    const results = await Promise.allSettled(batch.formats.map((_, index) => deleteAuthenticatedImage(assetId(batch.id, index))));
-    if (results.every(result => result.status === "fulfilled")) {
-      await prisma.repairEvidence.deleteMany({ where: { id: batch.id, state: "CLEANUP" } });
-    }
-  }
-}
+export const cleanRepairEvidence = () => cleanPrivateEvidence("booking");

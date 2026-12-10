@@ -3,6 +3,8 @@ export const ROUTES = {
   home: '/',
   dashboard: '/dashboard',
   requests: '/requests',
+  customerWarrantyTracking: '/warranties/:bookingId/claims/:claimId/tracking',
+  providerWarrantyTracking: '/provider/warranty-claims/:bookingId/claims/:claimId/tracking',
   customerWarranties: '/warranties',
   providerWarrantyClaims: '/provider/warranty-claims',
   customerBookings: '/bookings',

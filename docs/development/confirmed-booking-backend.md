@@ -2,6 +2,8 @@
 
 ## Scope and architecture
 
+[Warranty repair tracking](warranty-repair-tracking.md) reuses the location privacy policy, bounded OSRM client and private evidence upload/cleanup infrastructure through isolated adapters. Warranty revisits have separate claim-linked state and never reopen these completed Jobs or RepairRequests, change their settlement/reviews, or increment normal completed-job statistics.
+
 The customer bid acceptance transaction creates a `Job` and links it to the selected `Bid`, the `RepairRequest`, and both participants. These endpoints read that persisted job. Bid acceptance also records enrollment for new bookings created with the [local journey preview enabled](job-journey-tracking.md). Pending and rejected bids do not generate bookings.
 
 The read service uses `Job`, `RepairRequest`, `Bid`, `ServiceCategory`, `User`, `ProviderProfile`, and `RequestMedia`. It uses the existing ownership indexes, Prisma client, authentication middleware, and pagination utility. Apply the [journey migration](job-journey-tracking.md#database-and-activation) for the journey fields.

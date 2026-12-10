@@ -36,7 +36,8 @@ async function scheduleView(tx, claim, a, now) {
     tx.warrantyRevisitProposal.findFirst({ where: { claimId: claim.id, status: 'PENDING' } }),
     tx.warrantyRevisitProposal.findFirst({ where: { claimId: claim.id, status: 'CONFIRMED' } }),
   ]);
-  const eligible = claim.workflowStatus === 'ACCEPTED';
+  const journey = await tx.warrantyRepairJourney.findUnique({ where: { claimId: claim.id }, select: { id: true } });
+  const eligible = claim.workflowStatus === 'ACCEPTED' && !journey;
   const actions = !eligible ? [] : !pending ? ['propose'] : pending.proposerId === a.userId ? [] :
     [...(+pending.appointmentAt > +now ? ['accept'] : []), 'reject', 'counter'];
   return { eligible, pending: proposalView(pending), confirmed: proposalView(confirmed), actions };
@@ -81,6 +82,7 @@ export async function changeRevisitSchedule(a, input) {
       return { proposalId: previous.proposalId, replayed: true, schedule: await scheduleView(tx, claim, a, now), serverNow: now };
     }
     if (claim.workflowStatus !== 'ACCEPTED') fail('Revisit scheduling requires an accepted warranty claim.');
+    if (await tx.warrantyRepairJourney.findUnique({ where: { claimId: claim.id }, select: { id: true } })) fail('Scheduling is locked after the warranty journey begins.');
     if (appointmentAt && +appointmentAt <= +now) fail('The revisit date and time must be in the future.', 400);
     const pending = await tx.warrantyRevisitProposal.findFirst({ where: { claimId: claim.id, status: 'PENDING' } });
     let result;

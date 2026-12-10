@@ -14,3 +14,7 @@ The React Compiler is not enabled on this template because of its impact on dev 
 ## Expanding the ESLint configuration
 
 If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+
+## Warranty repair tracking
+
+Customer and provider warranty portals link to separate claim-linked repair tracking pages. They reuse the live map/consent hook and camera/evidence form with warranty-specific transports; original booking records remain unchanged. See [Warranty repair tracking](../../docs/development/warranty-repair-tracking.md) for routes, required migrations, tests and deferred manual acceptance.

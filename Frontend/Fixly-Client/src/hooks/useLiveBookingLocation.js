@@ -71,7 +71,9 @@ function disposeSharing(session) {
   session?.wakeLock?.release();
 }
 
-export function useLiveBookingLocation(role, bookingId, refreshing = false, userId) {
+const bookingTransport = { changeSharing, locationSnapshot, publishPosition, revokeOnPageExit, roadRoute, channel: 'location', kind: 'booking' };
+
+export function useLiveBookingLocation(role, bookingId, refreshing = false, userId, transport = bookingTransport) {
   const [snapshot, setSnapshot] = useState(null);
   const [connection, setConnection] = useState('connecting');
   const [feedback, setFeedback] = useState('');
@@ -107,7 +109,7 @@ export function useLiveBookingLocation(role, bookingId, refreshing = false, user
     let subscription;
     const trackingPath = window.location.pathname;
     const record = readLocationRecovery();
-    let saved = record?.role === role && record.bookingId === bookingId && record.userId === userId
+    let saved = record?.role === role && (record.resourceKind ?? 'booking') === transport.kind && record.bookingId === bookingId && record.userId === userId
       ? record : null;
     if (record && !saved) clearLocationRecovery(record.lease);
     function cancelRead() {
@@ -124,7 +126,7 @@ export function useLiveBookingLocation(role, bookingId, refreshing = false, user
       reading = request;
       const recovery = resume;
       try {
-        const result = await locationSnapshot(role, bookingId, request.signal);
+        const result = await transport.locationSnapshot(role, bookingId, request.signal);
         if (request.signal.aborted) return;
         const receivedAt = Date.now();
         const serverTime = result.serverTime ?? receivedAt;
@@ -142,7 +144,7 @@ export function useLiveBookingLocation(role, bookingId, refreshing = false, user
           sharing.current = null;
           disposeSharing(session);
           clearLocationRecovery(session.lease);
-          revokeOnPageExit(role, bookingId, session.lease);
+          transport.revokeOnPageExit(role, bookingId, session.lease);
           setActive(false);
           setFeedback(result.eligible ? resumeSharingMessage : 'Location sharing is unavailable for this booking.');
         } else if (checkingResume && leaseMatches) {
@@ -191,7 +193,7 @@ export function useLiveBookingLocation(role, bookingId, refreshing = false, user
       const attempt = {};
       subscription = attempt;
       subscribedAt = Date.now();
-      socket.timeout(4000).emit('location:subscribe', bookingId, (error, result) => {
+      socket.timeout(4000).emit(`${transport.channel}:subscribe`, bookingId, (error, result) => {
         if (controller.signal.aborted || subscription !== attempt) return;
         subscription = null;
         subscribed = Boolean(!error && result?.ok);
@@ -270,9 +272,9 @@ export function useLiveBookingLocation(role, bookingId, refreshing = false, user
       sharing.current = null;
       disposeSharing(session);
       clearLocationRecovery(lease);
-      revokeOnPageExit(role, bookingId, lease);
+      transport.revokeOnPageExit(role, bookingId, lease);
       if (session && session.revision == null) {
-        void session.grant.finally(() => revokeOnPageExit(role, bookingId, lease)).catch(() => {});
+        void session.grant.finally(() => transport.revokeOnPageExit(role, bookingId, lease)).catch(() => {});
       }
     }
     function onLogout() {
@@ -280,7 +282,7 @@ export function useLiveBookingLocation(role, bookingId, refreshing = false, user
       setActive(false);
     }
     socket.on('connect', onConnect).on('disconnect', onDisconnect)
-      .on('connect_error', onDisconnect).on('location:changed', onChange);
+      .on('connect_error', onDisconnect).on(`${transport.channel}:changed`, onChange);
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('pageshow', onForeground);
     document.addEventListener('freeze', onSuspend);
@@ -321,7 +323,7 @@ export function useLiveBookingLocation(role, bookingId, refreshing = false, user
         sharing.current = null;
       }
     };
-  }, [role, bookingId, userId]);
+  }, [role, bookingId, userId, transport]);
 
   useEffect(() => {
     if (refreshing) void refresh.current?.();
@@ -344,7 +346,7 @@ export function useLiveBookingLocation(role, bookingId, refreshing = false, user
       if (pending) return;
       pending = true;
       try {
-        const next = await roadRoute(role, bookingId, controller.signal);
+        const next = await transport.roadRoute(role, bookingId, controller.signal);
         if (!controller.signal.aborted) setRoute({ epoch: routeEpoch, result: next });
       } catch {
         if (!controller.signal.aborted) setRoute({ epoch: routeEpoch, result: null });
@@ -353,7 +355,7 @@ export function useLiveBookingLocation(role, bookingId, refreshing = false, user
     void load();
     const poll = setInterval(load, 6000);
     return () => { controller.abort(); clearInterval(poll); };
-  }, [role, bookingId, routeEligible, routeEpoch]);
+  }, [role, bookingId, routeEligible, routeEpoch, transport]);
 
   async function stop(message = 'Location sharing stopped.') {
     const session = sharing.current;
@@ -365,7 +367,7 @@ export function useLiveBookingLocation(role, bookingId, refreshing = false, user
     setFeedback(message);
     try {
       await session?.grant.catch(() => {});
-      await changeSharing(role, bookingId, { enabled: false, lease: session?.lease ?? null });
+      await transport.changeSharing(role, bookingId, { enabled: false, lease: session?.lease ?? null });
     } catch {
       setFeedback('Sharing is paused on this device. Reconnect and try stopping again. Shared positions expire automatically.');
     } finally {
@@ -386,7 +388,7 @@ export function useLiveBookingLocation(role, bookingId, refreshing = false, user
       return;
     }
     const lease = crypto.randomUUID();
-    const grant = changeSharing(role, bookingId, { enabled: true, lease, revision: self.sharingRevision });
+    const grant = transport.changeSharing(role, bookingId, { enabled: true, lease, revision: self.sharingRevision });
     const session = createSharingSession(lease, grant);
     sharing.current = session;
     setActive(true);
@@ -397,7 +399,7 @@ export function useLiveBookingLocation(role, bookingId, refreshing = false, user
       if (sharing.current !== session) return;
       session.revision = outcome?.revision;
       void refresh.current?.();
-      saveLocationRecovery({ role, bookingId, userId, lease, revision: session.revision });
+      saveLocationRecovery({ role, bookingId, userId, lease, revision: session.revision, ...(transport.kind === 'warranty' && { resourceKind: 'warranty' }) });
       setupAcquisition(session);
     } catch {
       if (sharing.current === session) {
@@ -406,7 +408,7 @@ export function useLiveBookingLocation(role, bookingId, refreshing = false, user
         clearLocationRecovery(lease);
         setActive(false);
         setFeedback('Unable to start sharing. Check your connection and try sharing again.');
-        revokeOnPageExit(role, bookingId, lease);
+        transport.revokeOnPageExit(role, bookingId, lease);
         void refresh.current?.();
       }
     }
@@ -465,7 +467,7 @@ export function useLiveBookingLocation(role, bookingId, refreshing = false, user
         const upload = session.upload;
         inFlight = true;
         try {
-          const result = await publishPosition(role, bookingId, { ...sample, lease }, upload.signal);
+          const result = await transport.publishPosition(role, bookingId, { ...sample, lease }, upload.signal);
           if (upload.signal.aborted || sharing.current !== session) return;
           if (!result?.accepted) {
             setFeedback('Fixly did not accept this reading because it was stale, duplicated, or captured before sharing began. Try again.');

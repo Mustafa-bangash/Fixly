@@ -1,3 +1,5 @@
+import { cleanWarrantyEvidence } from './services/warrantyRepairService.js';
+import { cleanWarrantyLocations } from './services/warrantyRepairLocationService.js';
 import { cleanReviewUploads } from "./services/reviewService.js";
 import http from "http";
 import { Server } from "socket.io";
@@ -30,6 +32,7 @@ registerChatSocket(io);
 Object.assign(app.locals, registerLiveLocationSocket(io));
 function cleanTracking() {
   pruneBookingRoutes();
+  void cleanWarrantyLocations().catch(() => console.error("Warranty location cleanup failed"));
   void cleanBookingLocations().catch(() => console.error("Booking location cleanup failed"));
 }
 cleanTracking();
@@ -70,6 +73,7 @@ async function runScheduledDraftCleanup() {
 function runScheduledCleanup() {
   void runScheduledDraftCleanup();
   void cleanReviewUploads().catch(() => console.error("Review photo cleanup cycle failed"));
+  void cleanWarrantyEvidence().catch(() => console.error("Warranty evidence cleanup cycle failed"));
   void cleanRepairEvidence().catch(() => console.error("Repair evidence cleanup cycle failed"));
 }
 runScheduledCleanup();

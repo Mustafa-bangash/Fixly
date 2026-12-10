@@ -120,7 +120,7 @@ async function writeJourney(role, bookingId, action, input, signal) {
   return booking;
 }
 
-function evidenceRequest(evidence, signal) {
+export function evidenceRequest(evidence, signal) {
   const body = new FormData();
   body.set('description', evidence.description);
   if (evidence.outcome !== undefined) body.set('outcome', evidence.outcome);

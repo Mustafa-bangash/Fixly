@@ -20,7 +20,8 @@ export function providerLoginDestination(from) {
     ROUTES.providerBookingDetail.replace(':bookingId', '')];
   const safeDetail = detailPrefixes.some(prefix =>
     pathname.startsWith(prefix) && /^[A-Za-z0-9_-]+$/.test(pathname.slice(prefix.length)));
-  if (!fixedRoutes.includes(pathname) && !safeDetail) return ROUTES.providerDashboard;
+  const warrantyTracking = /^\/provider\/warranty-claims\/[0-9a-f-]{36}\/claims\/[0-9a-f-]{36}\/tracking$/i.test(pathname);
+  if (!fixedRoutes.includes(pathname) && !safeDetail && !warrantyTracking) return ROUTES.providerDashboard;
   if (typeof search !== 'string' || typeof hash !== 'string' ||
       (search && !search.startsWith('?')) || (hash && !hash.startsWith('#')) ||
       /[\\\r\n]/.test(`${pathname}${search}${hash}`)) return ROUTES.providerDashboard;

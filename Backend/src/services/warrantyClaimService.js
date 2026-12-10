@@ -79,7 +79,7 @@ export async function withLockedWarrantyClaim(a, operation) {
   return lock(a, async (tx, job, now) => {
     const claim = job.warranty?.claims.find(c => c.id === a.claimId && c.customerId === job.customerId);
     if (!claim) fail('Claim not found', 404);
-    return operation(tx, claim, now);
+    return operation(tx, claim, now, job);
   });
 }
 export async function submitClaim(a, input, files = []) {
@@ -157,6 +157,13 @@ export async function changeClaim(a, input) {
       ...(action === 'withdraw' && { withdrawnAt: now, resolvedAt: now }),
       ...(action === 'acknowledge' && { closedAt: now, resolvedAt: now }) };
     if (action === 'withdraw') {
+      const journey = await tx.warrantyRepairJourney.findUnique({ where: { claimId: c.id } });
+      if (journey?.startedAt) fail('The claim cannot be withdrawn after warranty repair starts.');
+      if (journey && !journey.withdrawnAt) {
+        await tx.warrantyRepairJourney.update({ where: { id: journey.id }, data: { stage: 'WITHDRAWN', withdrawnAt: now } });
+        await tx.warrantyRepairLocation.deleteMany({ where: { journeyId: journey.id } });
+        await tx.warrantyPartsAgreement.updateMany({ where: { journeyId: journey.id, status: 'PENDING' }, data: { status: 'CANCELLED', respondedAt: now } });
+      }
       // Preserve accepted appointment history while cancelling all outstanding scheduling atomically.
       await tx.warrantyRevisitProposal.updateMany({ where: { claimId: c.id, status: 'PENDING' },
         data: { status: 'CANCELLED', respondedAt: now, responderId: a.userId, finishedAt: now } });

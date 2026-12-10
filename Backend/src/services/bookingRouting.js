@@ -76,27 +76,30 @@ export function clearBookingRoute(bookingId) {
   cache.delete(bookingId);
 }
 
-export async function getBookingRoadRoute(actor, bookingId) {
+export const getBookingRoadRoute = (actor, bookingId) => getRoadRouteFor(actor, bookingId, getLocationSnapshot);
+
+// Same OSRM validation, cache limits and privacy recheck for isolated journey types.
+export async function getRoadRouteFor(actor, bookingId, getLocationSnapshot, cacheKey = bookingId) {
   const snapshot = await getLocationSnapshot(actor, bookingId, { rejectAfterArrival: true });
   const endpoint = process.env.BOOKING_OSRM_URL?.trim();
   const provider = snapshot.participants.find(person => person.role === "PROVIDER");
   const origin = provider?.position;
   const destination = snapshot.destination;
   if (!endpoint || !destination || !origin || origin.freshUntil <= Date.now() || origin.accuracy > 100) {
-    cache.delete(bookingId);
+    cache.delete(cacheKey);
     return { route: null };
   }
 
   const now = Date.now();
   pruneBookingRoutes(now);
-  let entry = cache.get(bookingId);
+  let entry = cache.get(cacheKey);
   const sameDestination = entry && entry.sharingStartedAt === provider.sharingStartedAt && distance(entry.destination, destination) < 1;
   const moved = sameDestination ? distance(entry.origin, origin) : Infinity;
   if (!entry || !sameDestination || (!entry.pending && now - entry.at >= 12_000 &&
       (moved >= 25 || offRoute(origin, entry.route?.geometry)))) {
-    if (cache.size >= 256 && !cache.has(bookingId)) return { route: null };
+    if (cache.size >= 256 && !cache.has(cacheKey)) return { route: null };
     entry = { origin, destination, sharingStartedAt: provider.sharingStartedAt, at: now, pending: true };
-    cache.set(bookingId, entry);
+    cache.set(cacheKey, entry);
     entry.result = requestRoadRoute(endpoint, origin, destination).then(route => {
       entry.pending = false;
       entry.route = route;
@@ -105,7 +108,7 @@ export async function getBookingRoadRoute(actor, bookingId) {
   }
   const route = await entry.result;
   const latest = await getLocationSnapshot(actor, bookingId, { rejectAfterArrival: true });
-  if (!route || cache.get(bookingId) !== entry) return { route: null };
+  if (!route || cache.get(cacheKey) !== entry) return { route: null };
   const currentProvider = latest.participants.find(person => person.role === "PROVIDER");
   const current = currentProvider?.position;
   if (!current || currentProvider.sharingStartedAt !== entry.sharingStartedAt || current.freshUntil <= Date.now() || current.accuracy > 100 ||

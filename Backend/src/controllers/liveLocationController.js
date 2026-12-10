@@ -9,16 +9,16 @@ export const locationRateLimit = rateLimit({
   message: { message: "Too many location requests. Try again shortly." },
 });
 
-function endpoint(operation, write = false) {
+export function createLocationEndpoint(operation, write = false, { parameter = "bookingId", publisher = "publishBookingLocation" } = {}) {
   return async (req, res) => {
     if (Object.keys(req.query).length || (write && (!req.is("application/json") ||
         !req.body || Buffer.byteLength(JSON.stringify(req.body)) > 1024))) {
       return res.status(400).json({ message: "Invalid location request" });
     }
     try {
-      const result = await operation({ ...req.user, ...req.authSession }, req.params.bookingId, req.body);
+      const result = await operation({ ...req.user, ...req.authSession }, req.params[parameter], req.body);
       if (result.changed) {
-        void req.app.locals.publishBookingLocation?.(req.params.bookingId)?.catch(() => {});
+        void req.app.locals[publisher]?.(req.params[parameter])?.catch(() => {});
       }
       return res.json(result);
     } catch (error) {
@@ -26,7 +26,7 @@ function endpoint(operation, write = false) {
     }
   };
 }
-export const getLocation = endpoint(getLocationSnapshot);
-export const consentLocation = endpoint(setLocationSharing, true);
-export const postLocation = endpoint(recordLocation, true);
-export const getRoadRoute = endpoint(getBookingRoadRoute);
+export const getLocation = createLocationEndpoint(getLocationSnapshot);
+export const consentLocation = createLocationEndpoint(setLocationSharing, true);
+export const postLocation = createLocationEndpoint(recordLocation, true);
+export const getRoadRoute = createLocationEndpoint(getBookingRoadRoute);

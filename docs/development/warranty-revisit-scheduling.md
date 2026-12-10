@@ -1,5 +1,7 @@
 # Warranty revisit scheduling — Increment 3
 
+Increment 4 adds [full warranty repair tracking](warranty-repair-tracking.md). A confirmed appointment now starts a separate claim-linked journey; scheduling is frozen once travel starts, and withdrawal also stops tracking. The implementation and verification below describe Increment 3 at completion.
+
 Implemented 10 December 2026 on the existing `feature/warranty-offering-activation` branch. `.git/HEAD` was read directly before implementation and checked again afterwards; no Git commands were executed. The development database was not migrated, reset or modified.
 
 ## Business rules

@@ -44,6 +44,7 @@ model User {
   revisitProposals WarrantyRevisitProposal[] @relation("RevisitProposer")
   revisitResponses WarrantyRevisitProposal[] @relation("RevisitResponder")
   revisitActions WarrantyRevisitAction[]
+  warrantyRepairActions WarrantyRepairAction[]
   repeatProblemFlags      RepeatProblemFlag[]
   maintenanceReminders    MaintenanceReminder[]
   notifications           Notification[]
@@ -714,6 +715,7 @@ model WarrantyClaim {
 
   revisitProposals WarrantyRevisitProposal[]
   revisitActions WarrantyRevisitAction[]
+  repairJourney WarrantyRepairJourney?
 
   @@unique([warrantyId, submissionKey])
   @@index([warrantyId, createdAt])
@@ -737,6 +739,7 @@ model WarrantyRevisitProposal {
   previousProposal WarrantyRevisitProposal? @relation("RevisitCounter", fields: [previousProposalId], references: [id], onDelete: Restrict)
   counterProposal WarrantyRevisitProposal? @relation("RevisitCounter")
   actions WarrantyRevisitAction[]
+  repairJourney WarrantyRepairJourney?
 
   @@index([claimId, createdAt, id])
 }
@@ -755,6 +758,90 @@ model WarrantyRevisitAction {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
 
   @@unique([claimId, actorId, submissionKey])
+}
+
+model WarrantyRepairJourney {
+  id String @id @default(uuid())
+  claimId String @unique
+  claim WarrantyClaim @relation(fields: [claimId], references: [id], onDelete: Restrict)
+  appointmentId String @unique
+  appointment WarrantyRevisitProposal @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
+  stage String @default("ON_THE_WAY")
+  journeyStartedAt DateTime @db.Timestamptz(3)
+  arrivedAt DateTime? @db.Timestamptz(3)
+  identityDecidedAt DateTime? @db.Timestamptz(3)
+  identityMismatchReason String?
+  identityMismatchDescription String?
+  startedAt DateTime? @db.Timestamptz(3)
+  serviceOutcome ServiceOutcome?
+  outcomeReportedAt DateTime? @db.Timestamptz(3)
+  completedAt DateTime? @db.Timestamptz(3)
+  withdrawnAt DateTime? @db.Timestamptz(3)
+  concernReason String?
+  concernDescription String?
+  concernAt DateTime? @db.Timestamptz(3)
+  evidence WarrantyRepairEvidence[]
+  locations WarrantyRepairLocation[]
+  actions WarrantyRepairAction[]
+  parts WarrantyPartsAgreement[]
+}
+
+model WarrantyRepairLocation {
+  journeyId String
+  journey WarrantyRepairJourney @relation(fields: [journeyId], references: [id], onDelete: Cascade)
+  role String
+  lease String
+  consentAt DateTime @db.Timestamptz(3)
+  expiresAt DateTime @db.Timestamptz(3)
+  tokenVersion Int
+  providerEpoch Int @default(0)
+  position Json?
+  receivedAt DateTime? @db.Timestamptz(3)
+  @@id([journeyId, role])
+  @@index([expiresAt])
+  @@index([receivedAt])
+}
+
+model WarrantyRepairEvidence {
+  id String @id @default(uuid())
+  journeyId String
+  journey WarrantyRepairJourney @relation(fields: [journeyId], references: [id], onDelete: Restrict)
+  stage String
+  state RepairEvidenceState @default(UPLOADING)
+  submissionKey String
+  payloadHash String
+  description String
+  formats String[]
+  outcome ServiceOutcome?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  finalizedAt DateTime? @db.Timestamptz(3)
+  cleanupAt DateTime? @db.Timestamptz(3)
+  @@index([journeyId, stage])
+  @@index([cleanupAt])
+}
+
+model WarrantyRepairAction {
+  id String @id @default(uuid())
+  journeyId String
+  journey WarrantyRepairJourney @relation(fields: [journeyId], references: [id], onDelete: Restrict)
+  actorId String
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  submissionKey String
+  payloadHash String
+  action String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  @@unique([journeyId, actorId, submissionKey])
+}
+
+model WarrantyPartsAgreement {
+  id String @id @default(uuid())
+  journeyId String
+  journey WarrantyRepairJourney @relation(fields: [journeyId], references: [id], onDelete: Restrict)
+  description String
+  amount Decimal @db.Decimal(12, 2)
+  status String @default("PENDING")
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  respondedAt DateTime? @db.Timestamptz(3)
 }
 
 enum ClaimStatus {

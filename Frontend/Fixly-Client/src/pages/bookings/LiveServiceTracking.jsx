@@ -26,17 +26,17 @@ function ParticipantStatus({ person, self, disconnected }) {
       <p className="text-muted">{spot ? <>
         {person.stale || disconnected ? 'Last known' : 'Live'} · ±{Math.round(spot.accuracy)} m
         {spot.accuracy > 100 && ' · Low accuracy'} · <time dateTime={new Date(spot.capturedAt).toISOString()}>
-          {new Date(spot.capturedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
+          {new Date(spot.capturedAt).toLocaleTimeString([], { timeZone: 'Asia/Karachi', hour: 'numeric', minute: '2-digit', second: '2-digit' })}
         </time>
       </> : person.sharing ? 'Location temporarily unavailable. Waiting for a fresh reading.' : 'Sharing paused'}</p>
     </li>
   );
 }
 
-export default function LiveServiceTracking({ booking, role, refreshing, userId }) {
+export default function LiveServiceTracking({ booking, role, refreshing, userId, transport }) {
   const { request } = booking;
   const { live, eligible, connection, feedback, active, stopping, start, stop, retry, route } =
-    useLiveBookingLocation(role, booking.id, refreshing, userId);
+    useLiveBookingLocation(role, booking.id, refreshing, userId, transport);
   const point = useMemo(() => savedServicePoint(request), [request]);
   const self = live.find(person => person.role === role.toUpperCase());
   const disconnected = connection !== 'connected';

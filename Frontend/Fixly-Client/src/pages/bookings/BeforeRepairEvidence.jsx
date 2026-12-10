@@ -10,12 +10,12 @@ const inputClass = 'mt-1 block w-full rounded-lg border border-line p-2 text-sm'
 const allowedPhoto = file => formats.includes(file.type) ||
   (!file.type && /\.(jpe?g|png|webp)$/i.test(file.name));
 
-export function RepairEvidenceForm({ booking, button, onSaved, onAccessFailure, onRefresh, after = false }) {
+export function RepairEvidenceForm({ booking, button, onSaved, onAccessFailure, onRefresh, after = false, onSubmitEvidence, startLabel }) {
   const [outcome, setOutcome] = useState('');
   const stage = after ? 'after' : 'before';
   const title = after ? 'After-repair' : 'Before-repair';
   const descriptionLabel = after ? 'Final repair description' : 'Initial problem description';
-  const action = after ? 'Submit Service Outcome' : 'Start Job';
+  const action = after ? 'Submit Service Outcome' : startLabel ?? 'Start Job';
   const [description, setDescription] = useState('');
   const [photos, setPhotos] = useState([]);
   const [error, setError] = useState('');
@@ -84,7 +84,7 @@ export function RepairEvidenceForm({ booking, button, onSaved, onAccessFailure, 
           if (!controller.signal.aborted && total) setProgress({ percent: Math.min(100, Math.floor(loaded * 100 / total)) });
         },
       };
-      const saved = await (after ? recordServiceOutcome(booking.id, controller.signal, evidence)
+      const saved = await (onSubmitEvidence ? onSubmitEvidence(controller.signal, evidence) : after ? recordServiceOutcome(booking.id, controller.signal, evidence)
         : startBooking(booking.id, booking.requestId, controller.signal, evidence));
       if (!controller.signal.aborted) onSaved(saved);
     } catch (failure) {

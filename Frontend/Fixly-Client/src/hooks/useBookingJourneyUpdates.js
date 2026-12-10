@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { io } from 'socket.io-client';
 import api from '../api/axiosInstance.js';
 
-export function useBookingJourneyUpdates(bookingId, setRefresh) {
+export function useBookingJourneyUpdates(bookingId, setRefresh, channel = 'journey') {
   useEffect(() => {
     if (!bookingId) return;
     const origin = new URL(api.defaults.baseURL, window.location.origin).origin;
@@ -22,9 +22,9 @@ export function useBookingJourneyUpdates(bookingId, setRefresh) {
     };
     const subscribe = () => {
       // Reconcile after joining, so a commit racing the initial detail read is also seen.
-      socket.timeout(4000).emit('journey:subscribe', bookingId, reconcile);
+      socket.timeout(4000).emit(`${channel}:subscribe`, bookingId, reconcile);
     };
-    socket.on('connect', subscribe).on('journey:changed', changed).connect();
+    socket.on('connect', subscribe).on(`${channel}:changed`, changed).connect();
     document.addEventListener('visibilitychange', foreground);
     window.addEventListener('online', foreground);
     window.addEventListener('pageshow', restored);
@@ -38,5 +38,5 @@ export function useBookingJourneyUpdates(bookingId, setRefresh) {
       socket.removeAllListeners();
       socket.disconnect();
     };
-  }, [bookingId, setRefresh]);
+  }, [bookingId, setRefresh, channel]);
 }

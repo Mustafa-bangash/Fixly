@@ -34,11 +34,20 @@ const fixture = (timestamp = Date.now(), accuracy = 7) => ({
 });
 
 function harness(t, role, geolocationAvailable = true, {
-  apiBase = 'http://localhost:5000/api', origin = 'http://localhost:5173', wakeLock,
+  apiBase = 'http://localhost:5000/api', origin = 'http://localhost:5173', wakeLock, warranty = false,
 } = {}) {
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
   const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const transport = warranty ? {
+    kind: 'warranty', channel: 'warranty-location',
+    locationSnapshot: (...args) => globalThis.liveTest.snapshot(...args),
+    changeSharing: (...args) => globalThis.liveTest.consent(...args),
+    publishPosition: (...args) => globalThis.liveTest.publish(...args),
+    revokeOnPageExit: (...args) => globalThis.liveTest.revoke(...args),
+    roadRoute: (...args) => globalThis.liveTest.route(...args),
+  } : undefined;
+  const channel = warranty ? 'warranty-location' : 'location';
   const calls = [];
   const watches = [];
   const routeCalls = [];
@@ -69,7 +78,7 @@ function harness(t, role, geolocationAvailable = true, {
   let submission;
   function render() {
     slots = 0;
-    output = runLiveBookingLocation(role, bookingId, false, participantId);
+    output = runLiveBookingLocation(role, bookingId, false, participantId, transport);
   }
   const device = {
     watchPosition(onPosition, onError, options) {
@@ -120,7 +129,7 @@ function harness(t, role, geolocationAvailable = true, {
       connect() { this.active = true; this.connected = true; handlers.connect(); },
       timeout() { return this; },
       emit(event, value, fn) {
-        assert.equal(event, 'location:subscribe');
+        assert.equal(event, `${channel}:subscribe`);
         assert.equal(value, bookingId);
         subscriptions++;
         fn(null, { ok: true });
@@ -197,13 +206,13 @@ function harness(t, role, geolocationAvailable = true, {
       sharing = false;
       sharingRevision++;
       ownPosition = null;
-      handlers['location:changed']({ bookingId });
+      handlers[`${channel}:changed`]({ bookingId });
     },
     replaceConsent() {
       sharingRevision++;
       serverLease = crypto.randomUUID();
     },
-    invalidate() { eligible = false; handlers['location:changed']({ bookingId }); },
+    invalidate() { eligible = false; handlers[`${channel}:changed`]({ bookingId }); },
     holdSnapshot(promise) { snapshotPending = promise; },
     disconnect() { globalThis.liveTest.socket.disconnect(); },
     stalledReconnect() {
@@ -218,7 +227,7 @@ function harness(t, role, geolocationAvailable = true, {
     peer(value, stillSharing = Boolean(value)) {
       peerPosition = value;
       peerSharing = stillSharing;
-      handlers['location:changed']({ bookingId });
+      handlers[`${channel}:changed`]({ bookingId });
     },
     async settle() { await flush(); render(); },
   };
@@ -786,3 +795,22 @@ for (const role of ['customer', 'provider']) {
     assert.equal(released, role === 'provider' ? 1 : 0);
   });
 }
+
+test('warranty journeys reuse permission, recovery and withdrawal shutdown through the isolated transport', async t => {
+  const h = harness(t, 'provider', true, { warranty: true });
+  await h.settle();
+  assert.equal(h.watching, false);
+  assert.ok(h.subscriptions > 0);
+  await h.state.start();
+  await h.position(fixture()); await h.settle();
+  assert.equal(h.watching, true);
+  const stored = JSON.parse(h.storage.get('fixly.locationConsentRecovery'));
+  assert.equal(stored.resourceKind, 'warranty');
+  h.remount(); await h.settle();
+  assert.equal(h.watching, true);
+  h.invalidate(); await h.settle();
+  assert.equal(h.watching, false);
+  assert.equal(h.state.active, false);
+  assert.equal(h.state.route, null);
+  assert.ok(h.calls.some(call => call.endpoint === 'exit'));
+});

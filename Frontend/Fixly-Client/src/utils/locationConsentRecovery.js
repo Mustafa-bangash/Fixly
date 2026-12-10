@@ -7,6 +7,7 @@ export function readLocationRecovery() {
     const record = JSON.parse(window.sessionStorage.getItem(key));
     if (record && ['provider', 'customer'].includes(record.role) &&
         typeof record.userId === 'string' && record.userId &&
+        (record.resourceKind === undefined || ['booking', 'warranty'].includes(record.resourceKind)) &&
         typeof record.bookingId === 'string' && uuid.test(record.bookingId) &&
         typeof record.lease === 'string' && uuid.test(record.lease) &&
         Number.isSafeInteger(record.revision)) return record;
@@ -16,10 +17,10 @@ export function readLocationRecovery() {
   return null;
 }
 
-export function saveLocationRecovery({ role, bookingId, userId, lease, revision }) {
+export function saveLocationRecovery({ role, bookingId, userId, lease, revision, resourceKind }) {
   if (!userId || !Number.isSafeInteger(revision)) return;
   try {
-    window.sessionStorage.setItem(key, JSON.stringify({ role, bookingId, userId, lease, revision }));
+    window.sessionStorage.setItem(key, JSON.stringify({ role, bookingId, userId, lease, revision, resourceKind }));
   } catch {
     // Recovery across documents is optional when browser storage is unavailable.
   }

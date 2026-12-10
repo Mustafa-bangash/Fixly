@@ -1,3 +1,5 @@
+import { authorizeWarrantyTracking, getWarrantyLocation } from './warrantyRepairLocationService.js';
+import { clearBookingRoute } from './bookingRouting.js';
 import { providerAccessDenied } from "./providerModerationPolicy.js";
 import jwt from "jsonwebtoken";
 import { prisma } from "../config/prisma.js";
@@ -40,6 +42,8 @@ export function registerLiveLocationSocket(io) {
 
     registerBookingSubscription(socket, "location", locationAllowed);
     registerBookingSubscription(socket, "journey", journeyAllowed);
+    registerBookingSubscription(socket, "warranty-location", async (actor, id) => (await getWarrantyLocation(actor, id)).eligible);
+    registerBookingSubscription(socket, "warranty-journey", authorizeWarrantyTracking);
   });
 
   // Invalidate only. REST applies authorization again before returning booking data.
@@ -47,6 +51,14 @@ export function registerLiveLocationSocket(io) {
     publishBookingLocation: (bookingId, ended = false) => publish("location", bookingId, ended
       ? journeyAllowed : locationAllowed, ended),
     publishBookingJourney: bookingId => publish("journey", bookingId, journeyAllowed),
+    publishWarrantyLocation: (id, ended = false) => publish('warranty-location', id, ended ? authorizeWarrantyTracking : async (actor, journeyId) => (await getWarrantyLocation(actor, journeyId)).eligible, ended),
+    publishWarrantyClaimTracking: async claimId => {
+      const journey = await prisma.warrantyRepairJourney.findUnique({ where: { claimId }, select: { id: true } });
+      if (!journey) return;
+      clearBookingRoute(`warranty:${journey.id}`);
+      await publish('warranty-journey', journey.id, authorizeWarrantyTracking);
+      await publish('warranty-location', journey.id, authorizeWarrantyTracking, true);
+    },
     publishWarrantyClaims: async bookingId => {
       const job = await prisma.job.findUnique({ where: { id: bookingId }, select: { customerId: true, providerId: true } });
       if (!job) return;

@@ -1,3 +1,4 @@
+import { createWarrantyLocationRouter } from './routes/warrantyLocationRoutes.js';
 import { createWarrantyRouter } from "./routes/warrantyRoutes.js";
 import { readProviderReviews } from "./controllers/reviewController.js";
 import { requireAuth, requireRole } from "./middleware/authMiddleware.js";
@@ -32,6 +33,8 @@ export function createApp({ clientOrigin = process.env.CLIENT_URL, admin } = {})
   app.use("/api/technician", technicianRoutes);
   app.use("/api/conversations", conversationRoutes);
   app.use("/api/repair-requests", repairRequestRoutes);
+  app.use("/api/customer/warranty-tracking", createWarrantyLocationRouter("CUSTOMER"));
+  app.use("/api/provider/warranty-tracking", createWarrantyLocationRouter("PROVIDER"));
   app.use("/api/customer/warranties", createWarrantyRouter("CUSTOMER"));
   app.use("/api/provider/warranty-claims", createWarrantyRouter("PROVIDER"));
   app.use("/api/customer/bookings", createBookingRouter("CUSTOMER"));
