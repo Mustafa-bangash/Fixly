@@ -1,5 +1,7 @@
 # Provider Bid Submission API
 
+Warranty offering and activation is now integrated. See [Warranty offering and activation](warranty-offering-activation.md) for optional bid terms, pending-bid revision, immutable booking terms and transactional completion/payment activation. This guide’s earlier scope deferrals are superseded for that increment.
+
 ## 1. Feature Overview
 
 An eligible provider can submit a quote for an open repair request. Fixly saves it as a pending bid and the request owner can read it through the existing Compare Offers API.

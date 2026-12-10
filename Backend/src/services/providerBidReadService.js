@@ -5,7 +5,7 @@ import { requestServiceSelect, withServiceDisplay } from "./marketplaceCatalog.j
 import { eligibleCategoryIds, isRepairRequestId, providerRequestEligibility } from "./providerRequestEligibility.js";
 
 const bidSelect = {
-  id: true, requestId: true, price: true, status: true, createdAt: true,
+  id: true, requestId: true, warrantyDays: true, price: true, status: true, createdAt: true,
   request: { select: {
     status: true, biddingDeadline: true, customerId: true,
     ...requestServiceSelect,

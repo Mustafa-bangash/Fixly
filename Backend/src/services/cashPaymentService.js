@@ -43,7 +43,7 @@ export async function cashPayment(args, write = false) {
   const { bookingId, role, userId, query, tokenVersion, expiresAt } = args;
   if (!isRepairRequestId(bookingId) || Object.keys(query ?? {}).length) throw new AppError("Invalid payment request.", 400);
   const change = write ? command(args.input) : null;
-  return withLockedBooking({ bookingId, role, userId, tokenVersion, expiresAt, allowCompleted: true, action: "Cash payment" },
+  return withLockedBooking({ bookingId, role, userId, tokenVersion, expiresAt, allowCompleted: true, evaluateWarranty: write ? true : "READ", action: "Cash payment" },
     async (tx, job) => {
       if (!job.serviceOutcome || !job.outcomeReportedAt || !["IN_PROGRESS", "COMPLETED"].includes(job.status)) {
         conflict("Payment is available after the service outcome.");

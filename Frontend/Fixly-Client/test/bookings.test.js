@@ -57,6 +57,9 @@ async function componentUrl(name, replacements) {
   return url(code.replace(/from (["'])react\/jsx-runtime\1/g,
     `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`));
 }
+mocks['../../components/WarrantyDetails.jsx'] = await componentUrl('../../components/WarrantyDetails.jsx', {
+  react: mocks.react, '../utils/warranty.js': import.meta.resolve('../src/utils/warranty.js'),
+});
 const reviewApi = url((await read('../src/api/reviewApi.js')).replace("'./axiosInstance.js'", JSON.stringify(axiosUrl)));
 const camera = await componentUrl('../../components/photos/CameraPhotoCapture.jsx', mocks);
 const reviewActions = await componentUrl('../../components/reviews/BookingReviewActions.jsx', {

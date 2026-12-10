@@ -1,3 +1,4 @@
+import WarrantyDetails from '../../components/WarrantyDetails.jsx';
 import { useEffect, useState } from 'react';
 import api from '../../api/axiosInstance.js';
 
@@ -7,6 +8,7 @@ const name = role => role === 'CUSTOMER' ? 'Customer' : 'Provider';
 
 export default function CashPayment({ bookingId, role, refresh }) {
   const endpoint = `/${role}/bookings/${bookingId}/payment`;
+  const [warranty, setWarranty] = useState(null);
   const [payment, setPayment] = useState(null);
   const [error, setError] = useState('');
   const [readError, setReadError] = useState('');
@@ -20,6 +22,7 @@ export default function CashPayment({ bookingId, role, refresh }) {
     api.get(endpoint, { signal: controller.signal }).then(({ data }) => {
       if (controller.signal.aborted) return;
       setReadError('');
+      setWarranty(data.warranty);
       setPayment(old => old && old.version > data.payment.version ? old : data.payment);
     }).catch(err => {
       if (!controller.signal.aborted) {
@@ -35,6 +38,7 @@ export default function CashPayment({ bookingId, role, refresh }) {
     setError('');
     try {
       const { data } = await api.post(endpoint, { action, version: payment.version, ...fields });
+      setWarranty(data.warranty);
       setPayment(old => old && old.version > data.payment.version ? old : data.payment);
       if (action === 'propose') { setAmount(''); setReason(''); }
       if (action === 'dispute') setConcern('');
@@ -52,6 +56,7 @@ export default function CashPayment({ bookingId, role, refresh }) {
   return <section aria-label="Cash payment" className="min-w-0 space-y-3 rounded-xl border border-line bg-white p-4 text-sm">
     <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-bold text-navy">Cash payment</h2>
       {payment && <strong role="status">{payment.status}</strong>}</div>
+    {warranty && <WarrantyDetails warranty={warranty} />}
     {error && <p role="alert">{error}</p>}
     {readError && <p role="alert">{readError} <button className={button} onClick={() => setAttempt(v => v + 1)}>Retry</button></p>}
     {!payment && !readError && <p>Loading payment…</p>}

@@ -149,6 +149,7 @@ function RequestDetails({ id, providerId }) {
   const submission = useRef(null);
   const [formOpen, setFormOpen] = useState(false);
   const [price, setPrice] = useState('');
+  const [warrantyDays, setWarrantyDays] = useState(0);
   const [proposal, setProposal] = useState('');
   const [errors, setErrors] = useState({});
   const [bidError, setBidError] = useState('');
@@ -209,7 +210,7 @@ function RequestDetails({ id, providerId }) {
     submission.current = controller;
     setSubmitting(true);
     try {
-      const bid = await submitProviderBid(result.request.id, { price, note }, controller.signal);
+      const bid = await submitProviderBid(result.request.id, { price, note, warrantyDays }, controller.signal);
       if (controller.signal.aborted) return;
       if (bid.providerId !== providerId) throw new Error('Invalid bid provider');
       setResult(previous => ({ ...previous, request: { ...previous.request, myBid: { id: bid.id, status: bid.status } } }));
@@ -316,6 +317,11 @@ function RequestDetails({ id, providerId }) {
       {formOpen && canBid && (
         <form className={`${panel} space-y-4`} aria-labelledby="bid-form-title" onSubmit={submitBid} noValidate>
           <h2 id="bid-form-title" className="text-lg font-bold text-navy">Submit a bid</h2>
+          <label className="block text-sm font-semibold text-navy">Workmanship warranty (optional)
+            <select className={field} value={warrantyDays} onChange={event => setWarrantyDays(Number(event.target.value))} disabled={submitting}>
+              {[0, 7, 15, 30, 60, 90].map(days => <option key={days} value={days}>{days ? `${days} days` : 'No Warranty'}</option>)}
+            </select>
+          </label>
           <div>
             <label htmlFor="bid-price" className="text-sm font-semibold text-navy">Your Bid Amount (PKR)</label>
             <input id="bid-price" type="text" inputMode="decimal" required className={field} value={price}

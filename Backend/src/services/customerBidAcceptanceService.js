@@ -42,7 +42,7 @@ export async function acceptCustomerBid({ userId, requestId, bidId, input, query
       });
       const bid = await tx.bid.findFirst({
         where: { id: bidId, requestId },
-        select: { status: true, providerId: true },
+        select: { status: true, providerId: true, warrantyDays: true },
       });
       if (!bid) throw new AppError("Bid not found", 404);
 
@@ -88,6 +88,7 @@ export async function acceptCustomerBid({ userId, requestId, bidId, input, query
       const newJob = await tx.job.create({
         data: {
           requestId, acceptedBidId: bidId, customerId: request.customerId, providerId: bid.providerId,
+          warrantyDays: bid.warrantyDays,
           status: "CONFIRMED", journeyStage: journeyPreviewEnabled() ? "CONFIRMED" : null,
         },
         select: jobSummary,

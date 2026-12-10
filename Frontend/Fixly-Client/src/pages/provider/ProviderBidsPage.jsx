@@ -1,3 +1,4 @@
+import api from '../../api/axiosInstance.js';
 import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { generatePath, Link, useParams } from 'react-router-dom';
@@ -14,6 +15,7 @@ const button = 'rounded-lg border border-line px-4 py-2 text-sm font-semibold te
 function BidSummary({ bid }) {
   return (
     <dl className="grid gap-3 text-sm sm:grid-cols-2">
+      <div><dt className="font-semibold text-navy">Warranty</dt><dd>{bid.warrantyDays ? `${bid.warrantyDays} days · Workmanship only` : 'No Warranty'}</dd></div>
       <div><dt className="font-semibold text-navy">Bid Amount</dt><dd className="wrap-break-word">PKR {formatDecimalPrice(bid.price)}</dd></div>
       <div>
         <dt className="font-semibold text-navy">Bid Status</dt>
@@ -28,11 +30,39 @@ function BidSummary({ bid }) {
   );
 }
 
-function BidDetails({ bid }) {
+function WarrantyRevision({ bid, onSaved }) {
+  const [days, setDays] = useState(bid.warrantyDays ?? 0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function save(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await api.put(`/provider/requests/${bid.requestId}/bids/${bid.id}`, {
+        price: bid.price, note: bid.note, warrantyDays: days,
+        ...(bid.etaMinutes != null && { etaMinutes: bid.etaMinutes }),
+      });
+      onSaved();
+    } catch (err) {
+      setError(err.response?.data?.message || 'Could not verify revision. Refresh before retrying.');
+    } finally { setBusy(false); }
+  }
+  return <form onSubmit={save} className="space-y-2">
+    <label>Revise workmanship warranty <select value={days} onChange={e => setDays(Number(e.target.value))} disabled={busy}>
+      {[0, 7, 15, 30, 60, 90].map(d => <option key={d} value={d}>{d ? `${d} days` : 'No Warranty'}</option>)}
+    </select></label>
+    <button className={button} disabled={busy}>Save warranty</button>
+    {error && <p role="alert">{error}</p>}
+  </form>;
+}
+
+function BidDetails({ bid, onSaved }) {
   return (
     <article className={`${panel} space-y-4`}>
       <h2 className="wrap-break-word text-xl font-bold text-navy">{bid.request.category.name}</h2>
       <BidSummary bid={bid} />
+      {bid.status === 'PENDING' && bid.canViewRequest && <WarrantyRevision key={`${bid.id}:${bid.warrantyDays}`} bid={bid} onSaved={onSaved} />}
       {bid.etaMinutes !== null && <p className="text-sm"><span className="font-semibold text-navy">Quoted ETA</span> {bid.etaMinutes} minutes</p>}
       <section>
         <h3 className="text-sm font-semibold text-navy">Your Proposal</h3>
@@ -122,7 +152,7 @@ function BidContent({ bidId }) {
               <p>{authError ? 'Your provider session could not be confirmed.' : 'Unable to load bids. Please try again.'}</p>
               {!authError && <button type="button" className={button} onClick={refresh}>Retry</button>}
             </div>
-          ) : bidId ? <BidDetails bid={result.data} /> : <BidList data={result.data} setPage={setPage} />}
+          ) : bidId ? <BidDetails bid={result.data} onSaved={refresh} /> : <BidList data={result.data} setPage={setPage} />}
     </div>
   );
 }

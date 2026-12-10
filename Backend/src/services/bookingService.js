@@ -1,3 +1,4 @@
+import { activateWarranty, warrantySnapshot } from "./warrantyService.js";
 import { lockProviderAccess } from "./providerModerationPolicy.js";
 import { noProviderRating, providerRatingAggregates } from "./providerRatings.js";
 import { prisma } from "../config/prisma.js";
@@ -35,6 +36,7 @@ const bookingSummary = {
   completedAt: true,
   serviceOutcome: true,
   outcomeReportedAt: true,
+  warrantyDays: true, warrantyActivatedAt: true, warrantyExpiresAt: true,
   customerId: true,
   providerId: true,
   request: { select: requestSummary },
@@ -63,6 +65,7 @@ function serializeBooking(job) {
     id, requestId, acceptedBidId, status, confirmedAt, startedAt, completedAt,
     ...serializeJourney(job),
     ...(job.serviceOutcome && { serviceOutcome: job.serviceOutcome, outcomeReportedAt: job.outcomeReportedAt }),
+    warranty: warrantySnapshot(job),
     agreedPrice: job.acceptedBid.price.toFixed(),
     request: withServiceDisplay(request),
   };
@@ -216,7 +219,7 @@ async function transitionBooking({ userId, bookingId, input, query = {}, tokenVe
   });
 }
 
-export async function withLockedBooking({ userId, bookingId, role = "PROVIDER", action, allowCompleted = false, allowHistoricalCompletion = false, tokenVersion, expiresAt }, operation) {
+export async function withLockedBooking({ userId, bookingId, role = "PROVIDER", action, allowCompleted = false, allowHistoricalCompletion = false, evaluateWarranty = false, tokenVersion, expiresAt }, operation) {
   try {
     return await prisma.$transaction(async tx => {
       // Keep request-first ordering with cancellation, selection and messaging.
@@ -257,7 +260,13 @@ export async function withLockedBooking({ userId, bookingId, role = "PROVIDER", 
       if (role === "PROVIDER") {
         await lockProviderAccess(tx, job.providerId, tokenVersion, { expiresAt });
       }
-      return operation(tx, job, request);
+      const result = await operation(tx, job, request);
+      if (!evaluateWarranty) return result;
+      if (evaluateWarranty === true) await activateWarranty(tx, job.id);
+      const warranty = warrantySnapshot(await tx.job.findUniqueOrThrow({ where: { id: job.id } }));
+      if (result.booking) result.booking.warranty = warranty;
+      else result.warranty = warranty;
+      return result;
     }, { isolationLevel: "ReadCommitted" });
   } catch (error) {
     if (error?.code === "P2034") throw new AppError(`${action} was interrupted. Please try again.`, 409);

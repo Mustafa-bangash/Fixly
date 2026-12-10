@@ -151,7 +151,7 @@ test("bid submission against disposable PostgreSQL", {
     const { bid } = body;
     assert.deepEqual(bid, {
       id: bid.id, requestId: request.id, providerId: first.id, price: "2500.01",
-      etaMinutes: null, note: quote.note.trim(), status: "PENDING", createdAt: bid.createdAt,
+      etaMinutes: null, warrantyDays: 0, note: quote.note.trim(), status: "PENDING", createdAt: bid.createdAt,
     });
     assert.ok(Number.isFinite(Date.parse(bid.createdAt)));
     const stored = await prisma.bid.findUniqueOrThrow({ where: { id: bid.id } });

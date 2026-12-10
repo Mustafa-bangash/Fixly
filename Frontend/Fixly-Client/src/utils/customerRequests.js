@@ -193,6 +193,7 @@ export function offerPresentation(offer) {
     isVerified: provider.isVerified, rating: provider.rating.average ?? 'No Reviews Yet', reviewsCount: provider.rating.count,
     jobsCompleted: provider.completedJobsCount, price: offer.price,
     displayPrice: formatDecimalPrice(offer.price),
+    warrantyLabel: offer.warrantyDays ? `${offer.warrantyDays} days · Workmanship only` : 'No Warranty',
     timeSlot: offer.etaMinutes === null ? 'Not provided' : `Quoted ETA: ${offer.etaMinutes} minutes`, message: offer.note,
     trade: provider.verifiedSkills.join(', ') || 'No approved skills available',
     skills: provider.verifiedSkills, reliability: 'Not available', workHistory: ['Not available'],

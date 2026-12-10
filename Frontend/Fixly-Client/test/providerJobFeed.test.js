@@ -49,6 +49,7 @@ async function loadPage(name) {
   let source = await read(`../src/pages/provider/${name}.jsx`);
   const imports = {
     react: hooks,
+    '../../api/axiosInstance.js': apiUrl,
     'react-redux': redux,
     'react-router-dom': router,
     '../../api/providerRequestApi.js': providerApi,
@@ -703,6 +704,8 @@ test('submission uses the shared client once and displays the confirmed pending 
   await h.settle();
   openBidForm(h);
   fillBidForm(h);
+  elements(h.readTree(), 'select')[0].props.onChange({ target: { value: '30' } });
+  h.render();
   const sending = sendBid(h);
   await sendBid(h);
   h.render();
@@ -712,7 +715,7 @@ test('submission uses the shared client once and displays the confirmed pending 
   assert.equal(posts.length, 1);
   assert.equal(posts[0].url, `/provider/requests/${requestId}/bids`);
   assert.equal(posts[0].withCredentials, true);
-  assert.deepEqual(JSON.parse(posts[0].data), { price: '2500.00', note: 'I can replace the valve.' });
+  assert.deepEqual(JSON.parse(posts[0].data), { price: '2500.00', note: 'I can replace the valve.', warrantyDays: 30 });
   finish({ bid: bidRow });
   await sending;
   h.render();

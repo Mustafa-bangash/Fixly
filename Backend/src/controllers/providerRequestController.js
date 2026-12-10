@@ -48,10 +48,11 @@ export async function submitProviderBidController(req, res) {
       userId: req.user.id,
       requestId: req.params.requestId,
       input: req.body,
+      bidId: req.params.bidId,
       tokenVersion: req.authSession?.tokenVersion,
       expiresAt: req.authSession?.expiresAt,
     });
-    return res.status(201).json({ bid });
+    return res.status(req.params.bidId ? 200 : 201).json({ bid });
   } catch (error) {
     return handleError(res, error);
   }

@@ -449,6 +449,7 @@ model Bid {
   providerId String
   provider   ProviderProfile @relation(fields: [providerId], references: [userId])
   price      Decimal
+  warrantyDays Int @default(0)
   etaMinutes Int?
   note       String?
   status     BidStatus       @default(PENDING)
@@ -488,6 +489,9 @@ model Job {
   identityDecidedAt DateTime?
   serviceOutcome   ServiceOutcome?
   outcomeReportedAt DateTime?
+  warrantyDays Int @default(0)
+  warrantyActivatedAt DateTime? @db.Timestamptz(3)
+  warrantyExpiresAt DateTime? @db.Timestamptz(3)
   followUpSentAt   DateTime?
   followUpResolved Boolean?
 

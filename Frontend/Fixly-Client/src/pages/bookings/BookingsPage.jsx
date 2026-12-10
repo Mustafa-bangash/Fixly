@@ -1,3 +1,4 @@
+import WarrantyDetails from '../../components/WarrantyDetails.jsx';
 import CashPayment from './CashPayment.jsx';
 import { ratingText } from '../../utils/reviews.js';
 import BookingReviewActions from '../../components/reviews/BookingReviewActions.jsx';
@@ -249,6 +250,7 @@ function BookingDetails({ booking, role, userId, trackingPath, onStart, onFailur
         <p className="mt-2 whitespace-pre-wrap wrap-break-word text-sm">{request.description}</p>
       </div>
       <BookingFacts booking={booking} />
+      <WarrantyDetails warranty={booking.warranty} />
       <dl className="grid gap-3 text-sm sm:grid-cols-2">
         <div><dt className="font-semibold text-navy">{isCustomer ? 'Selected provider' : 'Customer'}</dt><dd>{isCustomer ? booking.provider.fullName : booking.customer.fullName}</dd>
           {isCustomer && <dd className="text-muted">{ratingText(booking.provider.rating)}</dd>}
@@ -339,6 +341,7 @@ function BookingList({ data, status, detailRoute, setPage }) {
           <li key={booking.id} className={`${panel} space-y-3`}>
             <h2 className="wrap-break-word text-lg font-bold text-navy">{booking.request.category.name}</h2>
             <BookingFacts booking={booking} />
+            <WarrantyDetails warranty={booking.warranty} />
             <Link className={link} to={generatePath(detailRoute, { bookingId: booking.id })}>View Booking</Link>
           </li>
         ))}

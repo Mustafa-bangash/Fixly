@@ -1,5 +1,7 @@
 # Customer Bid Acceptance Backend
 
+Warranty offering and activation is now integrated. See [Warranty offering and activation](warranty-offering-activation.md) for optional bid terms, pending-bid revision, immutable booking terms and transactional completion/payment activation. This guide’s earlier scope deferrals are superseded for that increment.
+
 ## 1. Feature Overview
 
 A customer can accept one offer for an owned repair request. Fixly selects the bid, creates the confirmed Job, and confirms the request in one PostgreSQL transaction.

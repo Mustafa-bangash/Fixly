@@ -1,5 +1,7 @@
 # Service outcome and completion evidence
 
+Warranty offering and activation is now integrated. See [Warranty offering and activation](warranty-offering-activation.md) for optional bid terms, pending-bid revision, immutable booking terms and transactional completion/payment activation. This guide’s earlier scope deferrals are superseded for that increment.
+
 In Service Tracking, the assigned provider opens **Record Service Outcome** during **Repair in Progress**. The provider selects 1–5 after-repair photos, enters a final repair description of 1–1,000 characters, and chooses **Resolved**, **Partially resolved**, or **Unresolved**. A successful submission moves both tracking views to **Service Outcome** and keeps the Job and RepairRequest `IN_PROGRESS`.
 
 The booking customer sees the reported outcome and can **Confirm Completion** or **Raise a Concern**. Confirmation acknowledges that the service has ended and is available for every reported outcome. It moves both records to `COMPLETED` and saves the PostgreSQL completion timestamp on the Job. A concern requires a reason and accepts an optional description. It stays open and blocks confirmation until a future authorized resolution. The reported outcome persists through either decision.

@@ -27,7 +27,7 @@ async function decideCompletion({ userId, bookingId, input, query, session }, ra
   }
   if (!raiseConcern && Object.keys(input ?? {}).length) throw new AppError("Confirmation takes no request fields.", 400);
 
-  return withLockedBooking({ userId, bookingId, role: "CUSTOMER", action: "Service completion", allowCompleted: true },
+  return withLockedBooking({ userId, bookingId, role: "CUSTOMER", action: "Service completion", allowCompleted: true, evaluateWarranty: true },
     async (tx, job, request) => {
       const [customer] = await tx.$queryRaw`
         SELECT "tokenVersion" FROM "User" WHERE id = ${userId}

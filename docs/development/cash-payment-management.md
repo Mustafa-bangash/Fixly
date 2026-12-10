@@ -1,10 +1,12 @@
 # Cash payment management
 
+Warranty offering and activation is now integrated. See [Warranty offering and activation](warranty-offering-activation.md) for optional bid terms, pending-bid revision, immutable booking terms and transactional completion/payment activation. This guide’s earlier scope deferrals are superseded for that increment.
+
 Customer and provider booking details and tracking show cash payment after the provider records a service outcome. The section remains available after completion. A booking with no payment row starts at its accepted bid price. Reading it creates no records.
 
 ## Marketplace API
 
-Use the existing session cookie or bearer token with `/api/customer/bookings/:bookingId/payment` or `/api/provider/bookings/:bookingId/payment`. GET returns `{ payment }`. POST takes JSON and returns `{ payment, replayed }`. Both endpoints return private, non-cacheable responses.
+Use the existing session cookie or bearer token with `/api/customer/bookings/:bookingId/payment` or `/api/provider/bookings/:bookingId/payment`. GET returns `{ payment, warranty }`. POST takes JSON and returns `{ payment, warranty, replayed }`. Both endpoints return private, non-cacheable responses.
 
 The payment object includes exact PKR strings `originalAmount` and `amount`, display status (`Paid` or `Not Paid`), `managed`, integer `version`, the outstanding `proposal` or null, confirming roles and chronological `history`. Each history entry contains the acting role, action, prior version, timestamp and applicable amount or reason. A decision applies to the sole outstanding proposal at the submitted version.
 

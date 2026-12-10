@@ -547,6 +547,7 @@ export default function CustomerRequestsPage() {
                         <div className="text-left sm:text-right">
                           <span className="text-xs text-muted block">Quoted Price</span>
                           <span className="text-lg font-black text-brand">PKR {p.displayPrice}</span>
+                          <p className="text-sm font-semibold">Warranty: {p.warrantyLabel}</p>
                         </div>
                         <button
                           type="button"
@@ -667,6 +668,7 @@ export default function CustomerRequestsPage() {
               <div className="rounded-xl bg-page p-3.5 border border-line">
                 <span className="text-xs text-muted block">Quoted ETA</span>
                 <span className="text-sm font-bold text-navy">{selectedProvider.timeSlot}</span>
+                <p className="text-sm font-semibold">Warranty: {selectedProvider.warrantyLabel}</p>
               </div>
               <div className="rounded-xl bg-page p-3.5 border border-line col-span-2 sm:col-span-1">
                 <span className="text-xs text-muted block">Repair Warranty</span>

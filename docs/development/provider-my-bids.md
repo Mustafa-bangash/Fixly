@@ -1,5 +1,7 @@
 # Provider My Bids and Status Tracking
 
+Warranty offering and activation is now integrated. See [Warranty offering and activation](warranty-offering-activation.md) for optional bid terms, pending-bid revision, immutable booking terms and transactional completion/payment activation. This guide’s earlier scope deferrals are superseded for that increment.
+
 ## 1. Feature Overview
 
 My Bids lets providers review their submitted quotes and read their latest recorded statuses, including for requests that have closed.
