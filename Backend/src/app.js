@@ -1,3 +1,4 @@
+import { cleanWarrantyDisputeEvidence } from './services/warrantyDisputeService.js';
 import { cleanWarrantyEvidence } from './services/warrantyRepairService.js';
 import { cleanWarrantyLocations } from './services/warrantyRepairLocationService.js';
 import { cleanReviewUploads } from "./services/reviewService.js";
@@ -73,6 +74,7 @@ async function runScheduledDraftCleanup() {
 function runScheduledCleanup() {
   void runScheduledDraftCleanup();
   void cleanReviewUploads().catch(() => console.error("Review photo cleanup cycle failed"));
+  void cleanWarrantyDisputeEvidence().catch(() => console.error("Warranty dispute evidence cleanup failed"));
   void cleanWarrantyEvidence().catch(() => console.error("Warranty evidence cleanup cycle failed"));
   void cleanRepairEvidence().catch(() => console.error("Repair evidence cleanup cycle failed"));
 }

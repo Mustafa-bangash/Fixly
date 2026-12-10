@@ -18,3 +18,5 @@ If you are developing a production application, we recommend using TypeScript wi
 ## Warranty repair tracking
 
 Customer and provider warranty portals link to separate claim-linked repair tracking pages. They reuse the live map/consent hook and camera/evidence form with warranty-specific transports; original booking records remain unchanged. See [Warranty repair tracking](../../docs/development/warranty-repair-tracking.md) for routes, required migrations, tests and deferred manual acceptance.
+
+Warranty portals and tracking pages also share the participant-scoped dispute component, with server-derived eligibility and read-only provider details. Under Dispute hides lifecycle/location controls. See [Warranty dispute escalation](../../docs/development/warranty-dispute-escalation.md) for verification and deferred Admin resolution.

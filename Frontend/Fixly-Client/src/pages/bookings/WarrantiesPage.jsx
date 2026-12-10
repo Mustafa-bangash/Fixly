@@ -1,3 +1,4 @@
+import WarrantyDisputes from '../../components/warranties/WarrantyDisputes.jsx';
 import WarrantyRevisitSchedule from '../../components/warranties/WarrantyRevisitSchedule.jsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
@@ -71,15 +72,16 @@ function WarrantyCard({ item, endpoint, role, refresh, setRefresh }) {
     <h2 className="font-bold">Claim history</h2>
     {history?.claims.length === 0 && <p>No claims submitted.</p>}
     {history?.claims.map(c => <div key={c.id} className="space-y-2 border-t border-line pt-3">
-      <p><strong>{c.status.replaceAll('_', ' ')}</strong>{c.overdue && ' · Overdue — provider response still permitted'}{c.historical && ' · Historical record'}</p>
+      <p><strong>{c.statusLabel || c.status.replaceAll('_', ' ')}</strong>{c.overdue && ' · Overdue — provider response still permitted'}{c.historical && ' · Historical record'}</p>
       <p className="whitespace-pre-wrap break-words">{c.description}</p>
       <p>Submitted: {date(c.createdAt)}<br />Response due: {date(c.responseDueAt)}<br />Responded: {date(c.respondedAt)}</p>
       {c.rejectionReason && <p className="break-words">Rejection reason: {c.rejectionReason}</p>}
       {c.closedAt && <p>Closed: {date(c.closedAt)}</p>}{c.withdrawnAt && <p>Withdrawn: {date(c.withdrawnAt)}</p>}
       <div className="flex flex-wrap gap-2">{c.photos.map((p, i) => <a key={i} href={p.url} target="_blank" rel="noreferrer"><img className="h-24 w-24 rounded object-cover" src={p.url} alt={`Claim evidence ${i + 1}`} /></a>)}</div>
       {claimActions(role, c).includes('accept') && <div className="space-y-2"><button className={button} disabled={busy} onClick={() => send(c, 'accept')}>Accept claim</button><label className="block">Rejection reason<textarea className="block w-full rounded border p-2" maxLength={1000} value={reasons[c.id] || ''} onChange={e => setReasons(r => ({ ...r, [c.id]: e.target.value }))} /></label><button className={button} disabled={busy || !reasons[c.id]?.trim()} onClick={() => send(c, 'reject')}>Reject claim</button></div>}
-      {!c.historical && ['ACCEPTED', 'REPAIR_STARTED', 'CLOSED', 'WITHDRAWN'].includes(c.status) && <Link className="block text-blue-700 underline" to={`${role === 'customer' ? '/warranties' : '/provider/warranty-claims'}/${item.bookingId}/claims/${c.id}/tracking`}>Track warranty repair</Link>}
-      {!c.historical && ['ACCEPTED', 'WITHDRAWN'].includes(c.status) && <WarrantyRevisitSchedule endpoint={endpoint} bookingId={item.bookingId} claim={c} refresh={refresh} onChange={reload} disabled={busy} />}
+      {!c.historical && ['ACCEPTED', 'REPAIR_STARTED', 'CLOSED', 'WITHDRAWN', 'ESCALATED'].includes(c.status) && <Link className="block text-blue-700 underline" to={`${role === 'customer' ? '/warranties' : '/provider/warranty-claims'}/${item.bookingId}/claims/${c.id}/tracking`}>Track warranty repair</Link>}
+      {!c.historical && ['ACCEPTED', 'WITHDRAWN', 'ESCALATED'].includes(c.status) && <WarrantyRevisitSchedule endpoint={endpoint} bookingId={item.bookingId} claim={c} refresh={refresh} onChange={reload} disabled={busy} />}
+      {!c.historical && <WarrantyDisputes endpoint={endpoint} bookingId={item.bookingId} claimId={c.id} role={role} refresh={refresh} onChange={reload} disabled={busy} />}
       {claimActions(role, c).includes('withdraw') && <button className={button} disabled={busy} onClick={() => send(c, 'withdraw')}>Withdraw claim</button>}
       {claimActions(role, c).includes('acknowledge') && <button className={button} disabled={busy} onClick={() => send(c, 'acknowledge')}>Acknowledge rejection and close</button>}
     </div>)}

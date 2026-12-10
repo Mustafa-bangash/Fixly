@@ -12,6 +12,7 @@ export const uploadWarrantyEvidence = (...a) => globalThis.warrantyUI.upload(...
 export const warrantyLocationTransport = {kind: 'warranty', channel: 'warranty-location'};`);
 let source = await readFile(new URL('../src/pages/bookings/WarrantyRepairTrackingPage.jsx', import.meta.url), 'utf8');
 const replacements = {
+  '../../components/warranties/WarrantyDisputes.jsx': url('export default function Disputes(props) { return {type: "warranty-disputes", props}; }'),
   react: hooks, 'react-router-dom': url('export const useParams = () => ({bookingId: "booking", claimId: "claim"}); export const Link = "a";'),
   'react-redux': url('export const useSelector = () => ({id: "customer"});'),
   '../../store/authSlice.js': url('export const selectCurrentUser = x => x;'),
@@ -142,4 +143,16 @@ test('location API and logout recovery use the warranty resource without calling
     assert.ok(!calls.some(path => path.includes('/bookings/')));
     assert.equal(stored, null);
   } finally { globalThis.window = priorWindow; globalThis.fetch = priorFetch; delete globalThis.warrantyLocationFake; }
+});
+
+test('Under Dispute hides every repair mutation and stops rendering the live sharing interface', async () => {
+  for (const stage of ['ON_THE_WAY', 'ARRIVED', 'IDENTITY_CONFIRMED', 'REPAIR_STARTED', 'SERVICE_OUTCOME']) {
+    const data = fixture(stage); data.claimStatus = 'ESCALATED';
+    assert.deepEqual(warrantyTrackingActions('customer', data), []);
+    assert.deepEqual(warrantyTrackingActions('provider', data), []);
+    const h = harness(data, 'provider'); await h.flush();
+    assert.equal(h.nodes(n => n.type === 'live-map').length, 0);
+    assert.equal(h.nodes(n => n.type === 'evidence-form').length, 0);
+    assert.match(h.text(), /Under Dispute/);
+  }
 });

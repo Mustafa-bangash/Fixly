@@ -51,7 +51,7 @@ export default function WarrantyRevisitSchedule({ endpoint, bookingId, claim, re
       {actions.includes('accept') && <button className={button} disabled={busy || disabled} onClick={() => act('accept')}>Accept proposed time</button>}
       {actions.includes('reject') && <button className={button} disabled={busy || disabled} onClick={() => act('reject')}>Reject proposed time</button>}
     </div>
-    {data && !schedule.eligible && <p>Scheduling is available only for accepted claims.</p>}
+    {data && !schedule.eligible && <p>{claim.status === 'ESCALATED' ? 'Scheduling is paused while this claim is Under Dispute.' : 'Scheduling is available only for accepted claims.'}</p>}
     {data?.history.length > 0 && <details><summary className="cursor-pointer font-medium">Scheduling history</summary>
       <ol className="mt-2 space-y-3">{data.history.map(p => <li key={p.id} className="border-t border-line pt-2">
         <p>{states[p.status] ?? p.status}: {claimDate(p.appointmentAt)}</p>

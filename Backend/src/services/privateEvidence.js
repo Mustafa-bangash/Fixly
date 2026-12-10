@@ -31,6 +31,7 @@ export async function cleanPrivateEvidence(kind) {
   // Fixed identifiers only: never interpolate request input into database identifiers.
   const config = {
     booking: { table: 'RepairEvidence', model: 'repairEvidence', prefix: 'fixly/repair-evidence' },
+    dispute: { table: 'WarrantyDisputeEvidence', model: 'warrantyDisputeEvidence', prefix: 'fixly/warranty-dispute-evidence' },
     warranty: { table: 'WarrantyRepairEvidence', model: 'warrantyRepairEvidence', prefix: 'fixly/warranty-repair-evidence' },
   }[kind];
   if (!config) throw new Error('Invalid evidence cleanup kind');

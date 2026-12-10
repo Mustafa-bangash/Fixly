@@ -1,4 +1,5 @@
 export function warrantyTrackingActions(role, data) {
+  if (data?.claimStatus === 'ESCALATED') return [];
   const j = data?.journey;
   if (!j) return role === 'provider' && data?.canStartJourney ? ['start-journey'] : role === 'customer' && data?.claimStatus === 'ACCEPTED' ? ['withdraw'] : [];
   if (['COMPLETED', 'WITHDRAWN'].includes(j.stage)) return [];

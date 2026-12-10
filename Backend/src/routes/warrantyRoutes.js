@@ -1,3 +1,4 @@
+import { getWarrantyDisputes, escalateWarrantyClaim } from '../services/warrantyDisputeService.js';
 import { getWarrantyRepair, changeWarrantyRepair, submitWarrantyRepairEvidence } from '../services/warrantyRepairService.js';
 import { getRevisitSchedule, changeRevisitSchedule } from '../services/warrantyRevisitService.js';
 import { Router } from 'express';
@@ -18,7 +19,8 @@ export function createWarrantyRouter(role) {
       if (req.method === 'POST' && Object.keys(req.query).length) throw new AppError('Invalid query', 400);
       if (parse && req.is('multipart/form-data')) {
         // Participant authorization precedes buffering uploads.
-        if (req.path.includes('/tracking/')) await getWarrantyRepair({ ...a, query: {} });
+        if (req.path.endsWith('/disputes')) await getWarrantyDisputes({ ...a, query: {} });
+        else if (req.path.includes('/tracking/')) await getWarrantyRepair({ ...a, query: {} });
         else await claimHistory({ ...a, query: {} });
         await new Promise((resolve, reject) => upload(req, res, error => error ? reject(new AppError('Send up to 5 photos, each at most 5 MB.', 400)) : resolve()));
       } else if (req.method === 'POST' && !req.is('application/json')) throw new AppError('Expected JSON or multipart claim.', 400);
@@ -38,6 +40,8 @@ export function createWarrantyRouter(role) {
   router.get('/', operation(listWarranties));
   router.get('/:bookingId/claims', operation(claimHistory));
   if (role === 'CUSTOMER') router.post('/:bookingId/claims', writeRate, operation(submitClaim, true));
+  router.get('/:bookingId/claims/:claimId/disputes', operation(getWarrantyDisputes));
+  router.post('/:bookingId/claims/:claimId/disputes', writeRate, requireRole('CUSTOMER'), operation(escalateWarrantyClaim, true));
   router.get('/:bookingId/claims/:claimId/tracking', operation(getWarrantyRepair));
   router.post('/:bookingId/claims/:claimId/tracking', writeRate, operation(changeWarrantyRepair));
   if (role === 'PROVIDER') {

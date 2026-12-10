@@ -1,3 +1,4 @@
+import WarrantyDisputes from '../../components/warranties/WarrantyDisputes.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useSelector } from 'react-redux';
@@ -48,17 +49,18 @@ export default function WarrantyRepairTrackingPage({ role = 'customer' }) {
     <h1 className="text-2xl font-bold">Warranty repair tracking</h1>
     {error && <p role="alert" className="text-red-700">{error}</p>}{!data && !error && <p>Loading…</p>}
     {data && <>
-      <div className="space-y-2 rounded-xl border border-line bg-white p-4"><p>{data.coverage}</p><p>Claim: {data.claimStatus?.replaceAll('_', ' ')}</p>
+      <div className="space-y-2 rounded-xl border border-line bg-white p-4"><p>{data.coverage}</p><p>Claim: {data.claimStatus === 'ESCALATED' ? 'Under Dispute' : data.claimStatus?.replaceAll('_', ' ')}</p>
         <p className="whitespace-pre-wrap break-words">{data.claim.description}</p>
         {data.appointment && <p>Appointment: {claimDate(data.appointment.appointmentAt)}</p>}
         <p>Provider: <strong>{data.provider.fullName}</strong> {data.provider.administrativelyVerified && '· Administratively verified'}</p>
         {data.provider.profilePhotoUrl && <img className="h-24 w-24 rounded-full object-cover" src={data.provider.profilePhotoUrl} alt="Assigned provider" />}
         {j ? <p className="font-bold">Journey: {j.stage.replaceAll('_', ' ')}</p> : <p>The provider can begin travel after a confirmed appointment and all pending rescheduling is settled.</p>}
       </div>
+      {!data.claim.historical && <WarrantyDisputes endpoint={role === 'customer' ? '/customer/warranties' : '/provider/warranty-claims'} bookingId={bookingId} claimId={claimId} role={role} refresh={refresh} onChange={() => setRefresh(v => v + 1)} disabled={busy} />}
       {actions.includes('start-journey') && <button className={button} disabled={busy} onClick={() => act({ action: 'start-journey', appointmentId: data.appointment.id })}>On the Way</button>}
       {!j && actions.includes('withdraw') && <button className={button} disabled={busy} onClick={withdraw}>Withdraw claim and cancel revisit</button>}
       {j && <>
-        {j.stage === 'ON_THE_WAY' && <LiveServiceTracking key={j.id} booking={{ id: j.id, request: data.request }} role={role} refreshing={refresh} userId={user?.id} transport={warrantyLocationTransport} />}
+        {j.stage === 'ON_THE_WAY' && data.claimStatus !== 'ESCALATED' && <LiveServiceTracking key={j.id} booking={{ id: j.id, request: data.request }} role={role} refreshing={refresh} userId={user?.id} transport={warrantyLocationTransport} />}
         {actions.includes('arrival') && <button className={button} disabled={busy} onClick={() => act({ action: 'arrival' })}>Mark arrival</button>}
         {actions.includes('identity') && <div className="space-y-3 rounded-xl border border-line bg-white p-4"><h2 className="font-bold">Confirm provider identity</h2><p>Check that the person present matches the assigned provider before repair starts.</p>
           <button className={button} disabled={busy} onClick={() => act({ action: 'identity', decision: 'CONFIRMED' })}>Confirm provider identity</button>
@@ -75,7 +77,7 @@ export default function WarrantyRepairTrackingPage({ role = 'customer' }) {
           {actions.includes('propose-parts') && <form className="space-y-2" onSubmit={e => { e.preventDefault(); void act({ action: 'propose-parts', description: parts, amount }); }}><label className="block">Parts description<textarea className="block w-full rounded border p-2" required maxLength={1000} value={parts} onChange={e => setParts(e.target.value)} /></label><label className="block">Parts cost (PKR)<input className="block w-full rounded border p-2" type="number" required min="0.01" step="0.01" value={amount} onChange={e => setAmount(e.target.value)} /></label><button className={button} disabled={busy}>Propose separate parts cost</button></form>}
         </section>
         {j.serviceOutcome && <div className="space-y-3 rounded-xl border border-line bg-white p-4"><h2 className="font-bold">Service outcome: {j.serviceOutcome.replaceAll('_', ' ')}</h2>
-          {j.successfullyResolved ? <p>Successfully resolved and confirmed by the customer. Claim closed.</p> : j.serviceOutcome === 'RESOLVED' && !j.concernAt ? <p>Waiting for customer completion confirmation. The claim remains open.</p> : <p>The claim remains open for Increment 5 escalation.</p>}
+          {data.claimStatus === 'ESCALATED' ? <p>Under Dispute. The recorded outcome is preserved pending review.</p> : j.successfullyResolved ? <p>Successfully resolved and confirmed by the customer. Claim closed.</p> : j.serviceOutcome === 'RESOLVED' && !j.concernAt ? <p>Waiting for customer completion confirmation. The claim remains open.</p> : <p>The claim remains open for Increment 5 escalation.</p>}
           {actions.includes('confirm-completion') && <button className={button} disabled={busy} onClick={() => act({ action: 'confirm-completion' })}>Confirm successful repair and close claim</button>}
           {actions.includes('concern') && <><ReportFields reason={reason} setReason={setReason} description={description} setDescription={setDescription} /><button className={button} disabled={busy || !reason.trim()} onClick={() => act({ action: 'concern', reason, description })}>Report completion concern</button></>}
           {j.concernAt && <p className="break-words">Customer concern: {j.concernReason}. {j.concernDescription}</p>}

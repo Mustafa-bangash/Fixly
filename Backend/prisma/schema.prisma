@@ -45,6 +45,8 @@ model User {
   revisitResponses WarrantyRevisitProposal[] @relation("RevisitResponder")
   revisitActions WarrantyRevisitAction[]
   warrantyRepairActions WarrantyRepairAction[]
+  warrantyDisputesRaised WarrantyDispute[] @relation("WarrantyDisputeCustomer")
+  warrantyDisputesAssigned WarrantyDispute[] @relation("WarrantyDisputeProvider")
   repeatProblemFlags      RepeatProblemFlag[]
   maintenanceReminders    MaintenanceReminder[]
   notifications           Notification[]
@@ -716,6 +718,8 @@ model WarrantyClaim {
   revisitProposals WarrantyRevisitProposal[]
   revisitActions WarrantyRevisitAction[]
   repairJourney WarrantyRepairJourney?
+  disputes WarrantyDispute[]
+  disputeEvidence WarrantyDisputeEvidence[]
 
   @@unique([warrantyId, submissionKey])
   @@index([warrantyId, createdAt])
@@ -842,6 +846,51 @@ model WarrantyPartsAgreement {
   status String @default("PENDING")
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   respondedAt DateTime? @db.Timestamptz(3)
+}
+
+model WarrantyDispute {
+  id String @id @default(uuid())
+  claimId String
+  claim WarrantyClaim @relation(fields: [claimId], references: [id], onDelete: Restrict)
+  raisedById String
+  raisedBy User @relation("WarrantyDisputeCustomer", fields: [raisedById], references: [id], onDelete: Restrict)
+  providerId String
+  provider User @relation("WarrantyDisputeProvider", fields: [providerId], references: [id], onDelete: Restrict)
+  reason String
+  description String
+  status DisputeStatus @default(OPEN)
+  submissionKey String
+  payloadHash String
+  snapshot Json
+  evidenceId String? @unique
+  evidence WarrantyDisputeEvidence? @relation(fields: [evidenceId], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  reviewStartedAt DateTime? @db.Timestamptz(3)
+  reviewedBy String?
+  resolvedAt DateTime? @db.Timestamptz(3)
+  resolutionSummary String?
+
+  @@unique([claimId, submissionKey])
+  @@index([claimId, createdAt, id])
+  @@index([status, createdAt, id])
+  @@index([providerId, createdAt])
+}
+
+model WarrantyDisputeEvidence {
+  id String @id @default(uuid())
+  claimId String
+  claim WarrantyClaim @relation(fields: [claimId], references: [id], onDelete: Restrict)
+  state RepairEvidenceState @default(UPLOADING)
+  submissionKey String
+  payloadHash String
+  description String
+  formats String[]
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  finalizedAt DateTime? @db.Timestamptz(3)
+  cleanupAt DateTime? @db.Timestamptz(3)
+  dispute WarrantyDispute?
+  @@index([claimId])
+  @@index([cleanupAt])
 }
 
 enum ClaimStatus {

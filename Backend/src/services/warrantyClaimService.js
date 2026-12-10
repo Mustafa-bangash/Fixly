@@ -13,7 +13,7 @@ const fail = (message, status = 409) => { throw new AppError(message, status); }
 const active = c => c.workflowStatus ? !['CLOSED', 'WITHDRAWN'].includes(c.workflowStatus) : !c.resolvedAt;
 export function claimView(c, now) {
   const expires = Math.floor(+now / 1000) + 300;
-  return { id: c.id, description: c.description, status: c.workflowStatus ?? c.status, historical: !c.workflowStatus,
+  return { id: c.id, description: c.description, status: c.workflowStatus ?? c.status, statusLabel: c.workflowStatus === 'ESCALATED' ? 'Under Dispute' : null, historical: !c.workflowStatus,
     createdAt: c.createdAt, responseDueAt: c.responseDueAt, respondedAt: c.respondedAt,
     rejectionReason: c.rejectionReason, closedAt: c.closedAt, withdrawnAt: c.withdrawnAt,
     active: active(c), overdue: c.workflowStatus === 'SUBMITTED' && +now >= +c.responseDueAt,

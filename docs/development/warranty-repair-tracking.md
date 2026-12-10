@@ -1,5 +1,7 @@
 # Full warranty repair tracking — Increment 4
 
+Increment 5 adds [warranty dispute escalation](warranty-dispute-escalation.md). Eligible customers can now submit a separate structured case; disputed claims freeze repair, scheduling and parts actions and stop sharing while preserving the history below. Admin review/resolution remains deferred. These implementation and test notes describe Increment 4 at completion.
+
 Implemented 10 December 2026 on the existing `feature/warranty-offering-activation` branch. `.git/HEAD` was read directly and verified before implementation and again during final verification. No Git commands were executed and no branch was created. Development data was not migrated, reset or modified.
 
 ## Business rules
