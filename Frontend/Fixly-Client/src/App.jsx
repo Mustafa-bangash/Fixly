@@ -1,4 +1,5 @@
-﻿import { useEffect } from 'react';
+import WarrantiesPage from './pages/bookings/WarrantiesPage.jsx';
+import { useEffect } from 'react';
 import {
   Navigate,
   createBrowserRouter,
@@ -92,6 +93,7 @@ const router = createBrowserRouter([
       {
         element: <CustomerOnlyRoute />,
         children: [
+          { path: ROUTES.customerWarranties, element: <WarrantiesPage /> },
           { path: ROUTES.dashboard, element: <CustomerDashboardPage /> },
           { path: ROUTES.customerBookings, element: <BookingsPage role="customer" /> },
           {
@@ -132,6 +134,7 @@ const router = createBrowserRouter([
           { path: ROUTES.providerBidDetail, element: <ProviderBidsPage /> },
           { path: ROUTES.providerMessages, element: <MessagesPage role="PROVIDER" /> },
           { path: ROUTES.providerEarnings, element: <ProviderEarningsPage /> },
+          { path: ROUTES.providerWarrantyClaims, element: <WarrantiesPage role="provider" /> },
           { path: ROUTES.providerReviews, element: <ProviderReviewsPage /> },
         ],
       },

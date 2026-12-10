@@ -14,7 +14,7 @@ export function providerLoginDestination(from) {
   if (!from || typeof from.pathname !== 'string') return ROUTES.providerDashboard;
   const { pathname, search = '', hash = '' } = from;
   const fixedRoutes = [ROUTES.providerDashboard, ROUTES.providerOnboarding,
-    ROUTES.providerRequests, ROUTES.providerMessages, ROUTES.providerEarnings, ROUTES.providerReviews, ROUTES.providerBids, ROUTES.providerBookings];
+    ROUTES.providerRequests, ROUTES.providerMessages, ROUTES.providerEarnings, ROUTES.providerReviews, ROUTES.providerWarrantyClaims, ROUTES.providerBids, ROUTES.providerBookings];
   // Match only routes currently protected by ProviderOnlyRoute in App.jsx.
   const detailPrefixes = [ROUTES.providerJobDetail.replace(':id', ''), ROUTES.providerBidDetail.replace(':bidId', ''),
     ROUTES.providerBookingDetail.replace(':bookingId', '')];

@@ -31,6 +31,7 @@ export function registerLiveLocationSocket(io) {
   const journeyAllowed = authorizeBookingSubscription;
 
   namespace.on("connection", socket => {
+    socket.join(`warranties:${socket.data.actor.id}`);
     socket.use(async (_packet, next) => {
       const actor = socket.data.actor;
       if (await canUseMarketplaceSession(actor, actor)) return next();
@@ -46,6 +47,22 @@ export function registerLiveLocationSocket(io) {
     publishBookingLocation: (bookingId, ended = false) => publish("location", bookingId, ended
       ? journeyAllowed : locationAllowed, ended),
     publishBookingJourney: bookingId => publish("journey", bookingId, journeyAllowed),
+    publishWarrantyClaims: async bookingId => {
+      const job = await prisma.job.findUnique({ where: { id: bookingId }, select: { customerId: true, providerId: true } });
+      if (!job) return;
+      for (const id of [job.customerId, job.providerId]) {
+        const sockets = await namespace.in(`warranties:${id}`).fetchSockets();
+        for (const socket of sockets) {
+          const actor = socket.data.actor;
+          try {
+            if (await canUseMarketplaceSession(actor, actor) && await journeyAllowed(actor, bookingId)) socket.emit('warranty:changed', { bookingId });
+          } catch {
+            // One revoked recipient must not prevent delivery to the other participant.
+            await socket.leave(`warranties:${id}`);
+          }
+        }
+      }
+    },
   };
 
   async function publish(channel, bookingId, allowed, ended = false) {

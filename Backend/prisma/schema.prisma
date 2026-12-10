@@ -438,6 +438,7 @@ enum MediaType {
 }
 
 enum MediaStage {
+  CLAIM
   BEFORE
   AFTER
 }
@@ -524,6 +525,7 @@ model RepairEvidence {
   createdAt       DateTime             @default(now())
   finalizedAt     DateTime?
   cleanupAt       DateTime?
+  claim WarrantyClaim?
 
   @@index([jobId, stage])
   @@index([cleanupAt])
@@ -672,8 +674,8 @@ model Warranty {
   id        String         @id @default(uuid())
   jobId     String         @unique
   job       Job            @relation(fields: [jobId], references: [id])
-  issuedAt  DateTime       @default(now())
-  expiresAt DateTime
+  issuedAt  DateTime       @default(now()) @db.Timestamptz(3)
+  expiresAt DateTime @db.Timestamptz(3)
   status    WarrantyStatus @default(ACTIVE)
 
   claims WarrantyClaim[]
@@ -693,9 +695,22 @@ model WarrantyClaim {
   customer    User        @relation(fields: [customerId], references: [id])
   description String
   status      ClaimStatus @default(SUBMITTED)
+  workflowStatus String?
+  submissionKey String?
+  payloadHash String?
+  responseDueAt DateTime? @db.Timestamptz(3)
+  respondedAt DateTime? @db.Timestamptz(3)
+  rejectionReason String?
+  closedAt DateTime? @db.Timestamptz(3)
+  withdrawnAt DateTime? @db.Timestamptz(3)
+  evidenceId String? @unique
+  evidence RepairEvidence? @relation(fields: [evidenceId], references: [id], onDelete: Restrict)
   resolvedBy  String?
-  createdAt   DateTime    @default(now())
-  resolvedAt  DateTime?
+  createdAt   DateTime    @default(now()) @db.Timestamptz(3)
+  resolvedAt  DateTime? @db.Timestamptz(3)
+
+  @@unique([warrantyId, submissionKey])
+  @@index([warrantyId, createdAt])
 }
 
 enum ClaimStatus {

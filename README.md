@@ -364,3 +364,5 @@ For changes to persistence, review the Prisma schema and additive migrations tog
 ## FYP team and academic information
 
 Verified team names, student identifiers, institution, program, and supervisor details are unavailable in the repository documentation. This section is reserved for approved academic attribution.
+
+Warranty claims implementation and deployment: [Warranty claims management](docs/development/warranty-claims-management.md).

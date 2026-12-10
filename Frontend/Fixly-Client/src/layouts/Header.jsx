@@ -134,6 +134,14 @@ export default function Header() {
                   >
                     Ratings & Reviews
                   </Link>
+<Link
+                    to={ROUTES.providerWarrantyClaims}
+                    className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                      isActive(ROUTES.providerWarrantyClaims)
+                        ? 'bg-page text-navy font-bold'
+                        : 'text-muted hover:text-navy hover:bg-navy-light/60'
+                    }`}
+                  >Warranty Claims</Link>
                   <Link
                     to={ROUTES.providerOnboarding}
                     className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
@@ -198,6 +206,14 @@ export default function Header() {
                   >
                     Repair History
                   </Link>
+<Link
+                    to={ROUTES.customerWarranties}
+                    className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                      isActive(ROUTES.customerWarranties)
+                        ? 'bg-page text-navy font-bold'
+                        : 'text-muted hover:text-navy hover:bg-navy-light/60'
+                    }`}
+                  >My Warranties</Link>
                 </>
               )}
             </nav>
@@ -373,6 +389,11 @@ export default function Header() {
                 >
                   Ratings & Reviews
                 </Link>
+<Link
+                  to={ROUTES.providerWarrantyClaims}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light"
+                >Warranty Claims</Link>
                 <Link
                   to={ROUTES.providerOnboarding}
                   onClick={() => setMobileMenuOpen(false)}
@@ -426,6 +447,11 @@ export default function Header() {
                 >
                   Repair History
                 </Link>
+<Link
+                  to={ROUTES.customerWarranties}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light"
+                >My Warranties</Link>
                 <Link
                   to={ROUTES.emergency}
                   onClick={() => setMobileMenuOpen(false)}
