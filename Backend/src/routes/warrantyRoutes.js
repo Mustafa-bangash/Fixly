@@ -1,3 +1,4 @@
+import { getRevisitSchedule, changeRevisitSchedule } from '../services/warrantyRevisitService.js';
 import { Router } from 'express';
 import multer from 'multer';
 import { rateLimit } from 'express-rate-limit';
@@ -34,6 +35,8 @@ export function createWarrantyRouter(role) {
   router.get('/', operation(listWarranties));
   router.get('/:bookingId/claims', operation(claimHistory));
   if (role === 'CUSTOMER') router.post('/:bookingId/claims', writeRate, operation(submitClaim, true));
+  router.get('/:bookingId/claims/:claimId/revisit', operation(getRevisitSchedule));
+  router.post('/:bookingId/claims/:claimId/revisit', writeRate, operation(changeRevisitSchedule));
   router.post('/:bookingId/claims/:claimId', writeRate, operation(changeClaim));
   return router;
 }

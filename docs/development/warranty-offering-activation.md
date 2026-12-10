@@ -1,6 +1,6 @@
 # Warranty offering and activation
 
-Increment 2 now adds claims using the existing legacy tables; see [Warranty claims management](warranty-claims-management.md) for the current lifecycle, schema migration, APIs and verification. The notes below describe Increment 1 at its completion.
+Increment 2 now adds claims using the existing legacy tables; see [Warranty claims management](warranty-claims-management.md) for the current lifecycle, schema migration, APIs and verification. Increment 3 adds [mutual revisit scheduling](warranty-revisit-scheduling.md) for accepted claims. The notes below describe Increment 1 at its completion.
 
 Implemented on 10 December 2026. `.git/HEAD` was read directly and points to `feature/warranty-offering-activation`. No Git commands were executed. The existing development database was neither migrated nor reset.
 

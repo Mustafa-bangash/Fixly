@@ -73,6 +73,15 @@ async function lock(a, fn) {
     return fn(tx, full, await instant(tx));
   });
 }
+// Share the exact booking lock/session/claim ownership boundary with revisit scheduling.
+export async function withLockedWarrantyClaim(a, operation) {
+  if (!isRepairRequestId(a.claimId)) fail('Invalid claim ID', 400);
+  return lock(a, async (tx, job, now) => {
+    const claim = job.warranty?.claims.find(c => c.id === a.claimId && c.customerId === job.customerId);
+    if (!claim) fail('Claim not found', 404);
+    return operation(tx, claim, now);
+  });
+}
 export async function submitClaim(a, input, files = []) {
   if (a.role !== 'CUSTOMER') fail('Forbidden', 403);
   if (!isRepairRequestId(a.submissionKey)) fail('A valid Idempotency-Key is required.', 400);
@@ -147,6 +156,13 @@ export async function changeClaim(a, input) {
       ...(action === 'reject' && { rejectionReason: reason }),
       ...(action === 'withdraw' && { withdrawnAt: now, resolvedAt: now }),
       ...(action === 'acknowledge' && { closedAt: now, resolvedAt: now }) };
+    if (action === 'withdraw') {
+      // Preserve accepted appointment history while cancelling all outstanding scheduling atomically.
+      await tx.warrantyRevisitProposal.updateMany({ where: { claimId: c.id, status: 'PENDING' },
+        data: { status: 'CANCELLED', respondedAt: now, responderId: a.userId, finishedAt: now } });
+      await tx.warrantyRevisitProposal.updateMany({ where: { claimId: c.id, status: 'CONFIRMED' },
+        data: { status: 'CANCELLED', finishedAt: now } });
+    }
     return { claim: claimView(await tx.warrantyClaim.update({ where: { id: c.id }, data }), now), replayed: false };
   });
 }

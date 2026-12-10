@@ -1,5 +1,7 @@
 # Warranty claims management — Increment 2
 
+Increment 3 adds [mutual warranty revisit scheduling](warranty-revisit-scheduling.md), including withdrawal cancellation. The implementation and verification below describe Increment 2 at completion; consult the scheduling document for the current additional schema, APIs and tests.
+
 Implemented 10 December 2026 on the existing `feature/warranty-offering-activation` branch, verified by reading `.git/HEAD`. No Git commands were executed. No development database migration, reset or data mutation was performed.
 
 ## Business rules
