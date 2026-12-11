@@ -114,6 +114,27 @@ test("provider scores on migrated real PostgreSQL and authorized HTTP", {
   assert.equal(offersRead.body.offers[0].provider.performance.score, 79.17);
   assert.deepEqual(offersRead.body.offers[0].provider.performance, (await api(path, customer)).body);
   assert.equal(offersRead.body.offers[0].provider.completedJobsCount, batch.get(provider.id).completedJobCount);
+  const privateRead = await api('/provider/score', provider);
+  assert.equal(privateRead.status, 200);
+  assert.equal(privateRead.cache, 'private, no-store');
+  const publicFields = ['status', 'label', 'score', 'rating', 'completedJobCount'];
+  const projection = Object.fromEntries(publicFields.map(key => [key, privateRead.body[key]]));
+  assert.deepEqual(projection, offersRead.body.offers[0].provider.performance);
+  assert.deepEqual(projection, (await api(path, customer)).body);
+  assert.deepEqual(privateRead.body.weights, { ratings: 0.625, outcomes: 0.375, completionRate: 0 });
+  assert.equal(privateRead.body.metrics.completionRate, null);
+  assert.equal(privateRead.body.eligibility.completedJobsWithOutcomes.current, 6);
+  assert.equal(privateRead.body.eligibility.completedJobsWithOutcomes.required, 5);
+  assert.equal(privateRead.body.eligibility.validRatings.current, 3);
+  assert.equal(privateRead.body.eligibility.validRatings.required, 3);
+  assert.equal((await api('/provider/score')).status, 401);
+  assert.equal((await api(`/provider/score?providerId=${other.id}`, provider)).status, 400);
+  const otherRead = await api('/provider/score', other);
+  assert.equal(otherRead.body.status, 'NEW_PROVIDER');
+  assert.equal(otherRead.body.score, null);
+  assert.equal(otherRead.body.completedJobCount, 0);
+  assert.equal(otherRead.body.metrics.outcomePercent, null);
+  assert.equal(otherRead.body.eligibility.completedJobsWithOutcomes.current, 0);
   for (const key of ['metrics', 'weights', 'eligibility']) {
     assert.equal(Object.hasOwn(offersRead.body.offers[0].provider.performance, key), false);
   }

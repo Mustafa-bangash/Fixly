@@ -40,6 +40,7 @@ import { ROUTES } from './utils/routes.js';
 import ProviderOnlyRoute from './components/common/ProviderOnlyRoute.jsx';
 import ProviderOnboardingPage from './pages/provider/ProviderOnboardingPage.jsx';
 import ProviderDashboardPage from './pages/provider/ProviderDashboardPage.jsx';
+import ProviderPerformancePage from './pages/provider/ProviderPerformancePage.jsx';
 import ProviderRequestsPage from './pages/provider/ProviderRequestsPage.jsx';
 import ProviderJobDetailPage from './pages/provider/ProviderJobDetailPage.jsx';
 import ProviderBidsPage from './pages/provider/ProviderBidsPage.jsx';
@@ -134,6 +135,7 @@ const router = createBrowserRouter([
           { path: ROUTES.providerComplaintSubmission, element: <ComplaintSubmissionPage /> },
           { path: ROUTES.providerOnboarding, element: <ProviderOnboardingPage /> },
           { path: ROUTES.providerDashboard, element: <ProviderDashboardPage /> },
+          { path: ROUTES.providerPerformance, element: <ProviderPerformancePage /> },
           { path: ROUTES.providerRequests, element: <ProviderRequestsPage /> },
           { path: ROUTES.providerJobDetail, element: <ProviderJobDetailPage /> },
           { path: ROUTES.providerBookings, element: <BookingsPage role="provider" /> },

@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { selectCurrentUser } from '../../store/authSlice.js';
 import { ROUTES } from '../../utils/routes.js';
+import ProviderPerformancePanel from '../../components/performance/ProviderPerformancePanel.jsx';
 
 const NAV_LINKS = [
   { label: 'Available Jobs', to: ROUTES.providerRequests, icon: '🔍' },
@@ -48,6 +49,8 @@ export default function ProviderDashboardPage() {
           </Link>
         </div>
       </div>
+
+      <ProviderPerformancePanel />
 
       {/* Quick Navigation */}
       <div className="rounded-xl border border-line bg-white p-5 shadow-2xs space-y-3">

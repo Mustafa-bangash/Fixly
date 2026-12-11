@@ -146,14 +146,14 @@ const link = (h, to) => all(h.tree, node => node.type === 'a' && node.props.to =
 
 test('direct provider login reaches the dashboard registered in the router', async () => {
   const app = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
-  assert.match(app, /path=\{ROUTES.providerDashboard\} element=\{<ProviderDashboardPage/);
+  assert.match(app, /path: ROUTES.providerDashboard, element: <ProviderDashboardPage/);
   const h = harness(SignIn); await h.submit(loginInput);
   assert.equal(h.navigation[0][0], ROUTES.providerDashboard);
   assert.equal(h.calls[0].url, '/auth/provider/login'); assert.equal(h.calls[0].withCredentials, true);
   assert.equal(h.actions[0].payload.role, 'PROVIDER');
 });
 test('safe requested provider destinations preserve search and hash', async () => {
-  for (const pathname of [ROUTES.providerDashboard, ROUTES.providerOnboarding, ROUTES.providerRequests, ROUTES.providerEarnings, ROUTES.providerReviews, '/provider/job/job-123']) {
+  for (const pathname of [ROUTES.providerDashboard, ROUTES.providerPerformance, ROUTES.providerOnboarding, ROUTES.providerRequests, ROUTES.providerEarnings, ROUTES.providerReviews, '/provider/job/job-123']) {
     const h = harness(SignIn, { location: { state: { from: { pathname, search: '?tab=active', hash: '#details' } } } });
     await h.submit(loginInput); assert.equal(h.navigation[0][0], `${pathname}?tab=active#details`);
   }
@@ -425,7 +425,7 @@ test('explicit legacy verification omits cookies instead of letting a pending co
 });
 test('recovery route is public and uses existing AuthLayout without a provider session', async () => {
   const app = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
-  assert.match(app, /path=\{ROUTES.providerRegistrationRecovery\} element=\{<RecoverProviderRegistrationPage/);
+  assert.match(app, /path: ROUTES.providerRegistrationRecovery,\s*element: <RecoverProviderRegistrationPage/);
   const h = harness(Recover); assert.equal(h.ui.state.auth.isAuthenticated, false); assert.equal(h.statusCalls.length, 0);
   assert.ok(link(h, ROUTES.providerLogin)); assert.ok(link(h, ROUTES.providerSignup));
 });

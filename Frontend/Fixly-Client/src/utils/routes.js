@@ -37,6 +37,7 @@ export const ROUTES = {
   createRepairRequest: '/repair-requests/new',
   providerOnboarding: '/provider/onboarding',
   providerDashboard: '/provider/dashboard',
+  providerPerformance: '/provider/performance',
   providerRequests: '/provider/requests',
   providerBids: '/provider/bids',
   providerBookings: '/provider/bookings',
