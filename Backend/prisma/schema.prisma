@@ -11,6 +11,7 @@ datasource db {
 }
 
 model User {
+ caseNotificationDeliveries CaseNotificationDelivery[]
  complaints Complaint[] @relation("ComplaintOwner")
  reportedComplaints Complaint[] @relation("ComplaintTarget")
  complaintEvidence ComplaintEvidence[]
@@ -994,6 +995,7 @@ model Commission {
 }
 
 model Notification {
+ caseDelivery CaseNotificationDelivery?
   moderationDelivery CustomerModerationDelivery?
   id        String           @id @default(uuid())
   userId    String
@@ -1012,6 +1014,7 @@ enum NotificationType {
   STATUS_CHANGE
   REMINDER
   WARRANTY_EXPIRY
+  CASE_UPDATE
 }
 
 model Dispute {
@@ -1299,4 +1302,23 @@ model ComplaintEvent {
  metadata Json
  createdAt DateTime @default(now()) @db.Timestamptz(3)
  @@unique([complaintId, kind, submissionKey])
+}
+
+model CaseNotificationDelivery {
+ notificationId String @id
+ notification Notification @relation(fields: [notificationId], references: [id], onDelete: Restrict)
+ userId String
+ user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+ eventKey String
+ source String
+ caseId String
+ eventKind String
+ createdAt DateTime @default(now()) @db.Timestamptz(3)
+ availableAt DateTime @default(now()) @db.Timestamptz(3)
+ dispatchedAt DateTime? @db.Timestamptz(3)
+ attempts Int @default(0)
+ revision Int @default(0)
+ @@unique([userId, eventKey])
+ @@index([dispatchedAt, availableAt])
+ @@index([userId, createdAt, notificationId])
 }

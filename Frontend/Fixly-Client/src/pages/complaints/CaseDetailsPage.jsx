@@ -1,3 +1,4 @@
+import { useCaseUpdates } from '../../hooks/useCaseUpdates.js';
 import { useEffect, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { Link, useParams } from 'react-router-dom';
@@ -6,11 +7,12 @@ import { getCase, withdrawCaseComplaint } from '../../api/caseDashboardApi.js';
 import { caseBase, caseDate, caseEventLabels, caseSourceLabels, caseStatusLabels, caseTitle } from '../../utils/caseDashboard.js';
 import { ROUTES } from '../../utils/routes.js';
 const button = 'min-h-11 rounded-lg border border-line px-4 py-2 text-sm font-semibold text-brand disabled:opacity-50';
-export function CaseDetails({ role, source, id }) {
+export function CaseDetails({ role, source, id, userId }) {
   const [result, setResult] = useState(null), [attempt, setAttempt] = useState(0);
   const [confirm, setConfirm] = useState(false), [busy, setBusy] = useState(false), [notice, setNotice] = useState('');
   const [expired, setExpired] = useState(false);
   const lifetime = useRef(null), inFlight = useRef(false), withdrawalKey = useRef(null);
+  useCaseUpdates(userId, setAttempt);
   const key = `${source}:${id}:${attempt}`;
   useEffect(() => { const controller = new AbortController(); lifetime.current = controller; return () => controller.abort(); }, []);
   useEffect(() => {
@@ -78,5 +80,5 @@ export function CaseDetails({ role, source, id }) {
 }
 export default function CaseDetailsPage({ role = 'customer' }) {
   const user = useSelector(selectCurrentUser), { source, caseId } = useParams();
-  return <CaseDetails key={`${user?.id}:${source}:${caseId}`} role={role} source={source} id={caseId} />;
+  return <CaseDetails key={`${user?.id}:${role}:${source}:${caseId}`} userId={user?.id} role={role} source={source} id={caseId} />;
 }

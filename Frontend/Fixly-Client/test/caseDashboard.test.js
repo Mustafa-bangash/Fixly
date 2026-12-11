@@ -11,7 +11,7 @@ const api = url(['listCases', 'getCase', 'withdrawCaseComplaint'].map(name => `e
 const router = url("export const Link='a'; export const useParams=()=>({}); export const useSearchParams=()=>[globalThis.caseUI.search, value=>globalThis.caseUI.changeSearch(value)];");
 async function load(file) {
   let source = await readFile(new URL(`../src/pages/complaints/${file}`, import.meta.url), 'utf8');
-  const replacements = { react: hooks, 'react-redux': url('export const useSelector=()=>({id:"viewer"});'), 'react-router-dom': router, '../../store/authSlice.js': url('export const selectCurrentUser=()=>null;'), '../../api/caseDashboardApi.js': api, '../../utils/caseDashboard.js': import.meta.resolve('../src/utils/caseDashboard.js'), '../../utils/routes.js': import.meta.resolve('../src/utils/routes.js') };
+  const replacements = { '../../hooks/useCaseUpdates.js': url('export const useCaseUpdates=(id,set)=>{globalThis.caseUI.realtime=()=>set(v=>v+1);};'), react: hooks, 'react-redux': url('export const useSelector=()=>({id:"viewer"});'), 'react-router-dom': router, '../../store/authSlice.js': url('export const selectCurrentUser=()=>null;'), '../../api/caseDashboardApi.js': api, '../../utils/caseDashboard.js': import.meta.resolve('../src/utils/caseDashboard.js'), '../../utils/routes.js': import.meta.resolve('../src/utils/routes.js') };
   for (const [name, target] of Object.entries(replacements)) source = source.replace(`'${name}'`, JSON.stringify(target));
   const { code } = await transformWithOxc(source, file, { jsx: { runtime: 'automatic' } });
   return import(url(code.replace(/from (["'])react\/jsx-runtime\1/g, `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)));
@@ -117,4 +117,12 @@ test('case client preserves read contracts and existing idempotent withdrawal en
   await client.listCases({ page: 2 }, signal); assert.deepEqual(calls.pop(), ['/cases', { params: { page: 2 }, signal }]);
   await client.getCase('COMPLAINT', 'id', signal); assert.deepEqual(calls.pop(), ['/cases/COMPLAINT/id', { signal }]);
   await client.withdrawCaseComplaint('id', 'same-key', signal); assert.deepEqual(calls.pop(), ['/complaints/id/withdraw', {}, { signal, headers: { 'Idempotency-Key': 'same-key' } }]);
+});
+
+test('dashboard and case details reconcile after a recipient-only update signal', async () => {
+  const h = harness({ list: true }); await h.flush(); const before = h.calls.length;
+  globalThis.caseUI.realtime(); h.render(); await h.flush(); assert.equal(h.calls.length, before + 1); h.unmount();
+  const detail = harness(); await detail.flush(); const reads = detail.calls.length;
+  detail.setData({ ...detail.data(), status: 'UNDER_REVIEW', canWithdraw: false });
+  globalThis.caseUI.realtime(); detail.render(); await detail.flush(); assert.equal(detail.calls.length, reads + 1); assert.equal(detail.button('Withdraw complaint'), undefined); detail.unmount();
 });

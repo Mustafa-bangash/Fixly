@@ -1,6 +1,8 @@
 // Centralized route paths for Fixly
 export const ROUTES = {
   home: '/',
+  customerNotifications: '/case-notifications',
+  providerNotifications: '/provider/case-notifications',
   customerCases: '/cases',
   customerCaseDetail: '/cases/:source/:caseId',
   providerCases: '/provider/cases',

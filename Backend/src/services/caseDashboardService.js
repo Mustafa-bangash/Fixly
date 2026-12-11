@@ -1,3 +1,4 @@
+import { visibleCasesSql } from './caseVisibility.js';
 import { prisma } from '../config/prisma.js';
 import { AppError } from '../utils/apperror.js';
 import { complaintDTO, validateCaseSession } from './complaintService.js';
@@ -14,22 +15,7 @@ export async function listCases(actor, query = {}) {
   return prisma.$transaction(async tx => {
     await validateCaseSession(tx, actor);
     const [result] = await tx.$queryRaw`
-      WITH visible AS (
-        SELECT c.id, 'COMPLAINT'::text AS source, c.category, c.status::text AS status, c."createdAt",
-          NULL::text AS "bookingId", NULL::text AS "claimId",
-          (c.status = 'SUBMITTED' AND c."reviewStartedAt" IS NULL) AS "canWithdraw"
-        FROM "Complaint" c WHERE c."complainantId" = ${actor.userId}
-        UNION ALL
-        SELECT d.id, 'BOOKING_DISPUTE', COALESCE(d.kind::text, 'LEGACY_BOOKING_DISPUTE'), d.status::text, d."createdAt", j.id, NULL::text, false
-        FROM "Dispute" d JOIN "Job" j ON j.id = d."jobId" JOIN "RepairRequest" r ON r.id = j."requestId" JOIN "Bid" b ON b.id = j."acceptedBidId"
-        WHERE r."customerId" = j."customerId" AND b."requestId" = j."requestId" AND b."providerId" = j."providerId" AND b.status = 'ACCEPTED'
-        AND ((${actor.role} = 'CUSTOMER' AND j."customerId" = ${actor.userId}) OR (${actor.role} = 'PROVIDER' AND j."providerId" = ${actor.userId}))
-        UNION ALL
-        SELECT d.id, 'WARRANTY_DISPUTE', d.reason, d.status::text, d."createdAt", j.id, c.id, false
-        FROM "WarrantyDispute" d JOIN "WarrantyClaim" c ON c.id = d."claimId" JOIN "Warranty" w ON w.id = c."warrantyId" JOIN "Job" j ON j.id = w."jobId"
-          JOIN "RepairRequest" r ON r.id = j."requestId" JOIN "Bid" b ON b.id = j."acceptedBidId"
-        WHERE c."customerId" = j."customerId" AND r."customerId" = j."customerId" AND b."requestId" = j."requestId" AND b."providerId" = j."providerId" AND b.status = 'ACCEPTED'
-        AND ((${actor.role} = 'CUSTOMER' AND j."customerId" = ${actor.userId}) OR (${actor.role} = 'PROVIDER' AND j."providerId" = ${actor.userId}))
+      WITH visible AS (${visibleCasesSql(actor)}
       ), filtered AS (
         SELECT * FROM visible WHERE (${source} = 'ALL' OR source = ${source}) AND
         (${status} = 'ALL' OR status = ${status} OR (${status} = 'ACTIVE' AND status IN ('SUBMITTED','OPEN','UNDER_REVIEW','ESCALATED')))

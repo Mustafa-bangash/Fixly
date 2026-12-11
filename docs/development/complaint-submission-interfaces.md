@@ -84,3 +84,7 @@ Frontend tests follow the repository's transformed-component/hook harness; they 
 ## Increment 3 integration
 
 The [unified Complaints and Disputes dashboard](complaints-disputes-dashboard.md) adds private complaint history/details/withdrawal and participant-scoped structured-dispute projections through read-only `/api/cases` APIs. Existing submission, authorization and lifecycle rules remain unchanged; no schema migration is added.
+
+## Increment 4 integration
+
+[Complaint and dispute notifications](complaint-dispute-notifications.md) now persist supported case receipts in the existing Notification model with a minimal deduplicated outbox. Recipient-scoped `/api/case-notifications` APIs and `/case-updates` socket invalidations provide unread/read state and dashboard recovery. Private complaints notify only the complainant. Earlier verification/deferred-feature statements above describe their original increment; no Admin producer or lifecycle change is added.

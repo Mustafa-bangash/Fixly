@@ -1,3 +1,4 @@
+import { useCaseUpdates } from '../../hooks/useCaseUpdates.js';
 import { useEffect, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -10,6 +11,7 @@ export function CasesList({ role, userId }) {
   const [search, setSearch] = useSearchParams();
   const [result, setResult] = useState(null);
   const [attempt, setAttempt] = useState(0);
+  useCaseUpdates(userId, setAttempt);
   const filters = caseFilters(search), key = `${userId}:${search.toString()}:${attempt}`;
   const source = filters?.source, status = filters?.status, page = filters?.page;
   useEffect(() => {

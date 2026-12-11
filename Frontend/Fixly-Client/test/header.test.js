@@ -10,7 +10,7 @@ const redux = url('export const useSelector=fn=>fn(globalThis.headerUI.state);ex
 const router = url("export const Link='a';export const useNavigate=()=>globalThis.headerUI.navigate;export const useLocation=()=>globalThis.headerUI.location;");
 const auth = url("export const selectCurrentUser=s=>s.auth.user;export const selectIsAuthenticated=s=>s.auth.isAuthenticated;export const selectLogoutError=s=>s.auth.logoutError;export const logoutSession=()=>({type:'auth/logoutSession'});");
 let code = source;
-for (const [specifier, target] of Object.entries({ react: hooks, 'react-redux': redux, 'react-router-dom': router, '../store/authSlice.js': auth, '../utils/routes.js': import.meta.resolve('../src/utils/routes.js') })) code = code.replace(`'${specifier}'`, JSON.stringify(target));
+for (const [specifier, target] of Object.entries({ '../components/notifications/CaseNotificationLink.jsx': url('export default ()=>null;'), react: hooks, 'react-redux': redux, 'react-router-dom': router, '../store/authSlice.js': auth, '../utils/routes.js': import.meta.resolve('../src/utils/routes.js') })) code = code.replace(`'${specifier}'`, JSON.stringify(target));
 const transformed = await transformWithOxc(code, 'Header.jsx', { jsx: { runtime: 'automatic' } });
 const { default: Header } = await import(url(transformed.code.replace(/from (["'])react\/jsx-runtime\1/g, `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)));
 const rawText = node => typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(rawText).join(' ') : node?.props && !node.props.hidden ? rawText(node.props.children) : '';
@@ -34,7 +34,7 @@ function harness({ user = { id: 'customer-1', role: 'CUSTOMER', fullName: 'Real 
 
 test('alerts contain no sample providers, fabricated requests, prices or unsupported counts', async () => {
   const h = harness(); assert.ok(h.button('Alerts')); assert.equal(/Alerts\s*\(/.test(text(h.tree)), false);
-  await h.click('Alerts'); assert.match(text(h.tree), /No notifications available/);
+  await h.click('Alerts'); assert.match(text(h.tree), /View case notifications/);
   for (const fake of ['Bilal Ahmed', 'PKR', 'FX-2188', 'sent a bid', 'receiving quotes', 'Alerts (0)', 'Alerts (2)']) assert.equal(text(h.tree).includes(fake), false, fake);
   assert.equal(source.includes('useState(['), false);
 });

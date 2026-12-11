@@ -1,3 +1,4 @@
+import CaseNotificationLink from '../components/notifications/CaseNotificationLink.jsx';
 import { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
@@ -217,6 +218,7 @@ export default function Header() {
                 </>
               )}
               <Link to={isProvider ? ROUTES.providerCases : ROUTES.customerCases} className="rounded-lg px-3 py-2 text-sm font-semibold text-brand hover:bg-page">Complaints &amp; Disputes</Link>
+              <CaseNotificationLink key={user?.id} userId={user?.id} role={isProvider ? 'provider' : 'customer'} />
             </nav>
 
             {/* Customer Emergency Button (Hidden for Providers) */}
@@ -256,7 +258,7 @@ export default function Header() {
                   </div>
                   <div className="space-y-2 text-xs text-ink">
                     <div className="p-2 rounded-lg bg-page border border-line/60">
-                      No notifications available.
+                      <Link to={isProvider ? ROUTES.providerNotifications : ROUTES.customerNotifications} onClick={() => setAlertsOpen(false)} className="font-semibold text-brand underline">View case notifications</Link>
                     </div>
                   </div>
                 </div>
@@ -345,6 +347,7 @@ export default function Header() {
       {/* ============================================================== */}
       {mobileMenuOpen && (
         <div className="border-t border-line bg-white px-5 py-4 phone:hidden flex flex-col gap-2">
+          {isAuthenticated && <CaseNotificationLink key={user?.id} userId={user?.id} role={isProvider ? 'provider' : 'customer'} />}
           {isAuthenticated && <Link to={isProvider ? ROUTES.providerCases : ROUTES.customerCases} onClick={() => setMobileMenuOpen(false)} className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light">Complaints &amp; Disputes</Link>}
           {isAuthenticated && <Link to={isProvider ? ROUTES.providerComplaintSubmission : ROUTES.customerComplaintSubmission} onClick={() => setMobileMenuOpen(false)} className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light">Submit complaint</Link>}
           {isAuthenticated ? (

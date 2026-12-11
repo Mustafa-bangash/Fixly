@@ -1,3 +1,5 @@
+import { registerCaseNotificationSocket } from './services/caseNotificationSocket.js';
+import { startCaseNotificationDelivery } from './services/caseNotificationService.js';
 import { cleanComplaintEvidence } from './services/complaintService.js';
 import { cleanWarrantyDisputeEvidence } from './services/warrantyDisputeService.js';
 import { cleanWarrantyEvidence } from './services/warrantyRepairService.js';
@@ -31,6 +33,7 @@ const io = new Server(server, {
   },
 });
 registerChatSocket(io);
+startCaseNotificationDelivery(registerCaseNotificationSocket(io));
 Object.assign(app.locals, registerLiveLocationSocket(io));
 function cleanTracking() {
   pruneBookingRoutes();

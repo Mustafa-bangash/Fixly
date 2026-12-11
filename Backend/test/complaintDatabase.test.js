@@ -1,3 +1,5 @@
+import { Server } from 'socket.io';
+import { io as socketClient } from '../../Frontend/Fixly-Client/node_modules/socket.io-client/build/esm/index.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -44,16 +46,116 @@ test('complaints on disposable PostgreSQL', { skip: !url, timeout: 90000 }, asyn
   let published = 0;
   app.locals.publishWarrantyUpdate = app.locals.publishConversationUpdate = app.locals.publishBookingUpdate = () => { published++; };
   const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
-  t.after(async () => { await new Promise(r => server.close(r)); await db.$disconnect(); });
+  const io = new Server(server), clients = [];
+  const { registerCaseNotificationSocket } = await import('../src/services/caseNotificationSocket.js');
+  const publishNotice = registerCaseNotificationSocket(io);
+  t.after(async () => { clients.forEach(c => c.disconnect()); await new Promise(r => io.close(r)); await db.$disconnect(); });
   const base = `http://127.0.0.1:${server.address().port}/api/complaints`;
   const http = async (u, path = '', method = 'GET', body, key = randomUUID()) => {
     const response = await fetch(`${base}${path}`, { method, headers: { Authorization: `Bearer ${jwt.sign({ id: u.id, role: u.role, tokenVersion: 0 }, process.env.JWT_SECRET)}`, 'Content-Type': 'application/json', 'Idempotency-Key': key }, ...(body !== undefined && { body: JSON.stringify(body) }) });
     return { status: response.status, body: await response.json(), headers: response.headers };
   };
   const originalTables = ['Job', 'RepairRequest', 'Bid', 'Payment', 'Commission', 'Rating', 'Warranty', 'WarrantyClaim', 'WarrantyDispute', 'Dispute', 'User', 'ProviderProfile', 'Notification'];
-  async function snapshot() { const result = {}; for (const table of originalTables) result[table] = await db.$queryRawUnsafe(`SELECT to_jsonb(t) row FROM "${table}" t ORDER BY to_jsonb(t)::text`); return result; }
+  async function snapshot() { const result = {}; for (const table of originalTables) result[table] = await db.$queryRawUnsafe(`SELECT to_jsonb(t) row FROM "${table}" t ${table === 'Notification' ? `WHERE t.type::text <> 'CASE_UPDATE'` : ''} ORDER BY to_jsonb(t)::text`); return result; }
   const rateActor = await user('CUSTOMER');
+  const legacyNotice = await db.notification.create({ data: { userId: customer.id, type: 'REMINDER', payload: { privateLegacyPayload: 'Do not expose' } } });
   const before = await snapshot();
+  await t.test('case notifications persist atomically, deduplicate and maintain recipient-only read state', async () => {
+    const notices = await import('../src/services/caseNotificationService.js');
+    const a = actor(), result = await service.submitComplaint(a, platform);
+    await service.submitComplaint(a, platform);
+    const deliveries = await db.caseNotificationDelivery.findMany({ where: { caseId: result.complaint.id }, include: { notification: true } });
+    assert.equal(deliveries.length, 1); const delivery = deliveries[0];
+    assert.equal(delivery.userId, customer.id); assert.equal(delivery.notification.payload, null); assert.equal(delivery.notification.isRead, false);
+    await Promise.all(Array.from({ length: 3 }, () => db.$queryRaw`SELECT fixly_case_notice(${customer.id},'COMPLAINT',${result.complaint.id},'COMPLAINT_SUBMITTED',${delivery.eventKey})::text`));
+    assert.equal(await db.caseNotificationDelivery.count({ where: { caseId: result.complaint.id } }), 1);
+    await assert.rejects(db.$queryRaw`SELECT fixly_case_notice(${provider.id},'COMPLAINT',${result.complaint.id},'COMPLAINT_SUBMITTED','bad-private-recipient')::text`);
+    assert.ok((await notices.listCaseNotifications(actor())).notifications.some(n => n.id === delivery.notificationId));
+    assert.ok(!(await notices.listCaseNotifications(actor(provider))).notifications.some(n => n.caseId === result.complaint.id));
+    assert.equal((await notices.listCaseNotifications(actor(outsider))).unreadCount, 0);
+    assert.ok(!(await notices.listCaseNotifications(actor())).notifications.some(n => n.id === legacyNotice.id));
+    await assert.rejects(notices.readCaseNotification(actor(provider), delivery.notificationId), { status: 404 });
+    await Promise.all([notices.readCaseNotification(actor(), delivery.notificationId), notices.readCaseNotification(actor(), delivery.notificationId)]);
+    assert.equal((await db.notification.findUnique({ where: { id: delivery.notificationId } })).isRead, true);
+    assert.equal((await db.caseNotificationDelivery.findUnique({ where: { notificationId: delivery.notificationId } })).revision, 1);
+    await db.$queryRaw`SELECT fixly_case_notice(${customer.id},'COMPLAINT',${result.complaint.id},'COMPLAINT_SUBMITTED',${delivery.eventKey})::text`;
+    assert.equal((await db.notification.findUnique({ where: { id: delivery.notificationId } })).isRead, true);
+    await assert.rejects(db.notification.update({ where: { id: delivery.notificationId }, data: { payload: { privateDescription: 'must not persist' } } }));
+    await assert.rejects(notices.readCaseNotification(actor(), legacyNotice.id), { status: 404 });
+    await assert.rejects(notices.readCaseNotification(actor(), delivery.notificationId, { isRead: false }), { status: 400 });
+    assert.ok((await notices.listCaseNotifications(actor(), { state: 'READ' })).notifications.some(n => n.id === delivery.notificationId));
+    const beforeRollback = await db.notification.count();
+    await assert.rejects(db.$transaction(async tx => {
+      await tx.complaint.create({ data: { complainantId: customer.id, contextType: 'PLATFORM', category: 'OTHER', description: 'Rollback', snapshot: { version: 1 }, submissionKey: randomUUID(), payloadHash: 'a'.repeat(64), events: { create: { kind: 'CREATED', actorUserId: customer.id, submissionKey: randomUUID(), payloadHash: 'a'.repeat(64), metadata: {} } } } });
+      throw new Error('Rollback fixture');
+    }));
+    assert.equal(await db.notification.count(), beforeRollback);
+    await service.withdrawComplaint(actor(), result.complaint.id); await service.withdrawComplaint(actor(), result.complaint.id);
+    assert.equal(await db.caseNotificationDelivery.count({ where: { caseId: result.complaint.id } }), 2);
+    assert.equal(await db.caseNotificationDelivery.count({ where: { caseId: result.complaint.id, userId: provider.id } }), 0);
+    const structured = await db.dispute.findMany({ where: { jobId: job.id, kind: { not: null } } });
+    for (const d of structured) assert.deepEqual((await db.caseNotificationDelivery.findMany({ where: { caseId: d.id }, orderBy: { userId: 'asc' } })).map(x => x.userId), [customer.id, provider.id].sort());
+    const warrantyRow = await db.warrantyDispute.findFirst({ where: { claimId: claim.id } });
+    assert.equal(await db.caseNotificationDelivery.count({ where: { caseId: warrantyRow.id } }), 2);
+    const page1 = await notices.listCaseNotifications(actor(), { limit: 1, page: 1 }), page2 = await notices.listCaseNotifications(actor(), { limit: 1, page: 2 });
+    assert.notEqual(page1.notifications[0].id, page2.notifications[0].id);
+    for (const query of [{ userId: provider.id }, { state: 'BAD' }, { page: 0 }]) await assert.rejects(notices.listCaseNotifications(actor(), query), { status: 400 });
+    const token = u => jwt.sign({ id: u.id, role: u.role, tokenVersion: 0 }, process.env.JWT_SECRET);
+    const path = base.replace('/complaints', '/case-notifications');
+    assert.equal((await fetch(path)).status, 401);
+    assert.equal((await fetch(path, { headers: { Authorization: `Bearer ${token(admin)}` } })).status, 403);
+    const listResponse = await fetch(path, { headers: { Authorization: `Bearer ${token(customer)}` } });
+    assert.equal(listResponse.headers.get('cache-control'), 'private, no-store');
+    const serialized = JSON.stringify(await listResponse.json());
+    for (const secret of ['description','evidence','snapshot','privateLegacyPayload','payload','eventKey']) assert.ok(!serialized.includes(secret));
+    const denied = await fetch(`${path}/${delivery.notificationId}/read`, { method: 'POST', headers: { Authorization: `Bearer ${token(provider)}`, 'Content-Type': 'application/json' }, body: '{}' });
+    assert.equal(denied.status, 404);
+  });
+  await t.test('authenticated case sockets are private and recover through persistent REST after reconnect', async () => {
+    const { dispatchCaseNotifications, listCaseNotifications, readCaseNotification } = await import('../src/services/caseNotificationService.js');
+    // Offline delivery is durable; clear initial invalidations before connecting recipients.
+    await dispatchCaseNotifications(publishNotice);
+    const connect = async u => {
+      const s = socketClient(`http://127.0.0.1:${server.address().port}/case-updates`, { transports: ['websocket'], forceNew: true, autoConnect: false, reconnection: false, auth: { token: jwt.sign({ id: u.id, role: u.role, tokenVersion: 0 }, process.env.JWT_SECRET) } });
+      clients.push(s); const ready = once(s, 'cases:ready'); s.connect(); await ready; return s;
+    };
+    const c = await connect(customer), p = await connect(provider), o = await connect(outsider);
+    const events = { customer: [], provider: [], outsider: [] };
+    c.on('cases:changed', x => events.customer.push(x)); p.on('cases:changed', x => events.provider.push(x)); o.on('cases:changed', x => events.outsider.push(x));
+    const privateCase = await service.submitComplaint(actor(), platform);
+    assert.equal(events.customer.length, 0);
+    await Promise.all([dispatchCaseNotifications(publishNotice), dispatchCaseNotifications(publishNotice)]);
+    await new Promise(r => setTimeout(r, 50));
+    assert.deepEqual(events.customer, [{}]); assert.deepEqual(events.provider, []); assert.deepEqual(events.outsider, []);
+    const socket = [...io.of('/case-updates').sockets.values()].find(s => s.data.user.id === customer.id);
+    c.emit('case:join', provider.id); await new Promise(r => setTimeout(r, 10));
+    assert.ok(!socket.rooms.has(`case-user:${provider.id}`));
+    for (const auth of [{}, { token: jwt.sign({ id: admin.id, role: 'ADMIN', tokenVersion: 0 }, process.env.JWT_SECRET) }]) {
+      const rejected = socketClient(`http://127.0.0.1:${server.address().port}/case-updates`, { transports: ['websocket'], forceNew: true, autoConnect: false, reconnection: false, auth }); clients.push(rejected);
+      const denied = once(rejected, 'connect_error'); rejected.connect(); await denied;
+    }
+    c.disconnect(); const offline = await service.submitComplaint(actor(), platform); await dispatchCaseNotifications(publishNotice);
+    const ready = once(c, 'cases:ready'); c.connect(); await ready;
+    assert.ok((await listCaseNotifications(actor())).notifications.some(n => n.caseId === offline.complaint.id));
+    const ownDelivery = await db.caseNotificationDelivery.findFirst({ where: { caseId: privateCase.complaint.id } });
+    assert.ok(ownDelivery.dispatchedAt);
+    await db.caseNotificationDelivery.update({ where: { notificationId: ownDelivery.notificationId }, data: { dispatchedAt: null, availableAt: new Date(0) } });
+    await dispatchCaseNotifications(async row => { if (row.notificationId === ownDelivery.notificationId) await readCaseNotification(actor(), row.notificationId); });
+    assert.equal((await db.caseNotificationDelivery.findUnique({ where: { notificationId: ownDelivery.notificationId } })).dispatchedAt, null);
+    await dispatchCaseNotifications(publishNotice);
+    const failed = await service.submitComplaint(actor(), platform);
+    await dispatchCaseNotifications(async () => { throw new Error('transport down'); });
+    const pending = await db.caseNotificationDelivery.findFirst({ where: { caseId: failed.complaint.id } }); assert.equal(pending.dispatchedAt, null);
+    await db.caseNotificationDelivery.update({ where: { notificationId: pending.notificationId }, data: { availableAt: new Date(0) } });
+    await dispatchCaseNotifications(publishNotice);
+    assert.ok((await db.caseNotificationDelivery.findUnique({ where: { notificationId: pending.notificationId } })).dispatchedAt);
+    await db.user.update({ where: { id: customer.id }, data: { tokenVersion: 1 } });
+    const disconnected = once(c, 'disconnect');
+    await service.submitComplaint({ ...actor(), session: { tokenVersion: 1 } }, platform);
+    await dispatchCaseNotifications(publishNotice); await disconnected;
+    await db.user.update({ where: { id: customer.id }, data: { tokenVersion: 0, updatedAt: customer.updatedAt } });
+    c.disconnect(); p.disconnect(); o.disconnect();
+  });
   await t.test('historical bid eligibility, replay, immutable payload and private reads', async () => {
     const a = actor(), result = await service.submitComplaint(a, input);
     assert.equal(result.replayed, false);

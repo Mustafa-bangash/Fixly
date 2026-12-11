@@ -1,3 +1,4 @@
+import CaseNotificationsPage from './pages/complaints/CaseNotificationsPage.jsx';
 import CasesDashboardPage from './pages/complaints/CasesDashboardPage.jsx';
 import CaseDetailsPage from './pages/complaints/CaseDetailsPage.jsx';
 import ComplaintSubmissionPage from './pages/complaints/ComplaintSubmissionPage.jsx';
@@ -97,6 +98,7 @@ const router = createBrowserRouter([
       {
         element: <CustomerOnlyRoute />,
         children: [
+          { path: ROUTES.customerNotifications, element: <CaseNotificationsPage /> },
           { path: ROUTES.customerCases, element: <CasesDashboardPage /> },
           { path: ROUTES.customerCaseDetail, element: <CaseDetailsPage /> },
           { path: ROUTES.customerComplaintSubmission, element: <ComplaintSubmissionPage /> },
@@ -126,6 +128,7 @@ const router = createBrowserRouter([
       {
         element: <ProviderOnlyRoute />,
         children: [
+          { path: ROUTES.providerNotifications, element: <CaseNotificationsPage role="provider" /> },
           { path: ROUTES.providerCases, element: <CasesDashboardPage role="provider" /> },
           { path: ROUTES.providerCaseDetail, element: <CaseDetailsPage role="provider" /> },
           { path: ROUTES.providerComplaintSubmission, element: <ComplaintSubmissionPage /> },

@@ -1,3 +1,4 @@
+import caseNotificationRoutes from './routes/caseNotificationRoutes.js';
 import caseDashboardRoutes from './routes/caseDashboardRoutes.js';
 import complaintRoutes from './routes/complaintRoutes.js';
 import { createWarrantyLocationRouter } from './routes/warrantyLocationRoutes.js';
@@ -29,6 +30,7 @@ export function createApp({ clientOrigin = process.env.CLIENT_URL, admin } = {})
   }));
   app.use(express.json());
 
+  app.use("/api/case-notifications", caseNotificationRoutes);
   app.use("/api/cases", caseDashboardRoutes);
   app.use("/api/complaints", complaintRoutes);
   app.use("/api/upload", uploadRoutes);
