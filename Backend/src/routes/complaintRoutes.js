@@ -3,7 +3,7 @@ import multer from 'multer';
 import rateLimit from 'express-rate-limit';
 import { requireAuth, requireRole } from '../middleware/authMiddleware.js';
 import { categories, uuid } from '../services/complaintPolicy.js';
-import { submitComplaint, listComplaints, readComplaint, withdrawComplaint } from '../services/complaintService.js';
+import { listComplaintInteractions, submitComplaint, listComplaints, readComplaint, withdrawComplaint } from '../services/complaintService.js';
 const upload = multer({ storage: multer.memoryStorage(), limits: { files: 5, fileSize: 5 * 1024 * 1024, fields: 4, fieldSize: 8192, parts: 9 }, fileFilter(_req, file, cb) { cb(['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype) ? null : Object.assign(new Error('Only JPEG, PNG or WebP photos are allowed.'), { status: 400 }), true); } }).array('photos', 5);
 const router = Router();
 router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
@@ -18,6 +18,7 @@ router.post('/', writes, keyed, (req, res, next) => req.is('multipart/form-data'
   res.status(result.replayed ? 200 : 201).json(result);
 }));
 router.get('/', handle(async (req, res) => res.json(await listComplaints(actor(req), req.query))));
+router.get('/interactions', handle(async (req, res) => res.json(await listComplaintInteractions(actor(req), req.query))));
 router.get('/:id', handle(async (req, res) => res.json({ complaint: await readComplaint(actor(req), req.params.id) })));
 router.post('/:id/withdraw', writes, keyed, handle(async (req, res) => res.json(await withdrawComplaint(actor(req), req.params.id, req.body ?? {}))));
 router.use((error, _req, res, _next) => {

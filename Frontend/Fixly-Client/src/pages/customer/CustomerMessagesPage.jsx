@@ -1,3 +1,4 @@
+import ComplaintLink from '../../components/complaints/ComplaintLink.jsx';
 import { useEffect } from 'react';
 import useCustomerMessages, { chatDate } from '../../hooks/useCustomerMessages.js';
 import { generatePath, Link, useSearchParams } from 'react-router-dom';
@@ -85,7 +86,7 @@ export default function MessagesPage({ role = 'CUSTOMER' } = {}) {
           
           {/* Header of Active Chat */}
           {activeConvo && (!provider || historyAuthorized) && (
-            <div className="p-4 border-b border-line flex items-center justify-between bg-page/30">
+            <div className="p-4 border-b border-line flex items-center justify-between bg-page/30 flex-wrap gap-3">
               <div className="flex items-center gap-3">
                 <div className="flex h-10 w-10 items-center justify-center rounded-full bg-navy text-sm font-bold text-white">
                   {activeConvo.counterpartName.charAt(0)}
@@ -105,6 +106,7 @@ export default function MessagesPage({ role = 'CUSTOMER' } = {}) {
               >
                 {provider && requestLink === ROUTES.providerRequests ? 'Available Jobs' : 'View Request'}
               </Link>
+              <ComplaintLink role={role} type="CONVERSATION" id={activeConvo.id} />
             </div>
           )}
 

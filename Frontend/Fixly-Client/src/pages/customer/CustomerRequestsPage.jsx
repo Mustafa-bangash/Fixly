@@ -1,3 +1,4 @@
+import ComplaintLink from '../../components/complaints/ComplaintLink.jsx';
 import ProviderReviewList from '../../components/reviews/ProviderReviewList.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
@@ -559,6 +560,7 @@ export default function CustomerRequestsPage() {
                         >
                           View Offer Details →
                         </button>
+                        <ComplaintLink role="customer" type="BID" id={p.id} />
                       </div>
                     </div>
                   );

@@ -82,6 +82,21 @@ test('complaints on disposable PostgreSQL', { skip: !url, timeout: 90000 }, asyn
     assert.equal(same[0].complaint.id, same[1].complaint.id);
     await service.withdrawComplaint(actor(), same[0].complaint.id);
   });
+  await t.test('read-only interaction picker verifies ownership, aliases, privacy and pagination', async () => {
+    for (const [type, id] of [['BOOKING', job.id], ['BID', bid.id], ['CONVERSATION', conversation.id]]) {
+      for (const u of [customer, provider]) {
+        const result = await http(u, `/interactions?type=${type}&id=${id}`);
+        assert.equal(result.status, 200);
+        assert.equal(result.body.interactions.length, 1);
+        assert.equal(result.body.interactions[0].id, id);
+        for (const secret of ['snapshot', 'complaintId', 'message', 'latitude', 'detailedAddress', 'evidence']) assert.ok(!JSON.stringify(result.body).includes(secret));
+      }
+      assert.deepEqual((await http(outsider, `/interactions?type=${type}&id=${id}`)).body.interactions, []);
+    }
+    const paged = await http(customer, '/interactions?type=BOOKING&limit=1');
+    assert.equal(paged.body.interactions.length, 1); assert.equal(typeof paged.body.hasMore, 'boolean');
+    for (const filters of ['type=PLATFORM', 'type=BID&limit=51', 'type=BID&page=0', 'type=BID&id=bad', `type=BID&userId=${customer.id}`]) assert.equal((await http(customer, `/interactions?${filters}`)).status, 400);
+  });
   await t.test('targets, roles, platform independence and filters', async () => {
     await assert.rejects(service.submitComplaint(actor(outsider), input), { status: 404 });
     await assert.rejects(service.submitComplaint(actor(), { ...input, reportedUserId: outsider.id }), { status: 400 });
@@ -187,10 +202,12 @@ test('complaints on disposable PostgreSQL', { skip: !url, timeout: 90000 }, asyn
     const thread = await db.conversation.create({ data: { requestId: request.id, customerId: customer.id, providerId: other.id } });
     const body = { ...input, context: { type: 'CONVERSATION', id: thread.id } };
     await assert.rejects(service.submitComplaint(actor(), body), { status: 404 });
+    assert.deepEqual((await service.listComplaintInteractions(actor(), { type: 'CONVERSATION', id: thread.id })).interactions, []);
     await db.message.create({ data: { conversationId: thread.id, senderId: customer.id, content: 'One-sided' } });
     await assert.rejects(service.submitComplaint(actor(), body), { status: 404 });
     await db.message.create({ data: { conversationId: thread.id, senderId: other.id, content: 'Response' } });
     assert.ok((await service.submitComplaint(actor(), body)).complaint.id);
+    assert.equal((await service.listComplaintInteractions(actor(), { type: 'CONVERSATION', id: thread.id })).interactions.length, 1);
     // The new provider is a fixture, not an application mutation.
     before.User = await db.$queryRawUnsafe('SELECT to_jsonb(t) row FROM "User" t ORDER BY to_jsonb(t)::text');
     before.ProviderProfile = await db.$queryRawUnsafe('SELECT to_jsonb(t) row FROM "ProviderProfile" t ORDER BY to_jsonb(t)::text');

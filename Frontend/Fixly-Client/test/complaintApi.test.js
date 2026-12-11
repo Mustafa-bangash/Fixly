@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+const dataUrl = code => `data:text/javascript,${encodeURIComponent(code)}`;
+const bookingSource = await readFile(new URL('../src/api/bookingApi.js', import.meta.url), 'utf8');
+// Execute the existing standalone helper, rather than reproducing its transport behavior.
+const evidenceHelper = dataUrl(bookingSource.slice(bookingSource.indexOf('export function evidenceRequest('), bookingSource.indexOf('export function recordServiceOutcome(')));
+const axios = dataUrl('export default { get: (...args) => globalThis.complaintTransport.get(...args), post: (...args) => globalThis.complaintTransport.post(...args) };');
+let source = await readFile(new URL('../src/api/complaintApi.js', import.meta.url), 'utf8');
+source = source.replace("'./axiosInstance.js'", JSON.stringify(axios)).replace("'./bookingApi.js'", JSON.stringify(evidenceHelper));
+const api = await import(dataUrl(source));
+test('complaint API reuses authenticated client and exact JSON/multipart/idempotency contracts', async () => {
+  const calls = [];
+  globalThis.complaintTransport = { get: async (...args) => { calls.push(args); return { data: { ok: true } }; }, post: async (...args) => { calls.push(args); return { data: { replayed: true } }; } };
+  const signal = new AbortController().signal;
+  await api.getComplaintCategories(signal); assert.deepEqual(calls.pop(), ['/complaints/categories', { signal }]);
+  const params = { type: 'BID', page: 2 }; await api.getComplaintInteractions(params, signal);
+  assert.deepEqual(calls.pop(), ['/complaints/interactions', { params, signal }]);
+  const input = { category: 'OTHER', description: 'Private concern', context: { type: 'PLATFORM' } };
+  await api.submitComplaint(input, [], 'key', signal);
+  assert.deepEqual(calls.pop(), ['/complaints', input, { signal, headers: { 'Idempotency-Key': 'key' } }]);
+  const photos = [new File(['private'], 'proof.png', { type: 'image/png' })];
+  await api.submitComplaint(input, photos, 'same-key', signal);
+  const [path, body, config] = calls.pop();
+  assert.equal(path, '/complaints'); assert.ok(body instanceof FormData);
+  assert.deepEqual([...body.keys()].sort(), ['category', 'context', 'description', 'photos']);
+  assert.deepEqual(JSON.parse(body.get('context')), input.context);
+  assert.equal(body.get('photos').name, 'proof.png');
+  assert.equal(config.headers['Content-Type'], undefined);
+  assert.equal(config.headers['Idempotency-Key'], 'same-key'); assert.equal(config.signal, signal);
+});

@@ -1,3 +1,4 @@
+import { complaintLinkModule } from './helpers/complaintLinkModule.js';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { setImmediate as flush } from 'node:timers/promises';
@@ -26,6 +27,7 @@ const progressUrl = url(progress.code.replace(/from (["'])react\/jsx-runtime\1/g
   `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`));
 
 const mocks = {
+  '../../components/complaints/ComplaintLink.jsx': await complaintLinkModule(),
   '../../components/ProgressSteps.jsx': progressUrl,
   '../../utils/reviews.js': import.meta.resolve('../src/utils/reviews.js'),
   '../../components/reviews/ProviderReviewList.jsx': url('export default () => null;'),

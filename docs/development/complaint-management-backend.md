@@ -47,6 +47,10 @@ Database triggers prevent submission changes/deletion, event edits/deletion, fin
 
 Only SUBMITTED → WITHDRAWN is exposed. UNDER_REVIEW → ESCALATED/RESOLVED/CLOSED and ESCALATED → RESOLVED/CLOSED are reserved lifecycle transitions, with review/closure timestamp checks; terminal cases cannot reopen. No Admin behavior is implemented. Future Admin code must authenticate staff, set the reviewer/review timestamp, lock the case and append an actor-attributed event in the same transaction.
 
+## Increment 2 integration
+
+The [customer/provider submission interfaces](complaint-submission-interfaces.md) add a read-only `GET /api/complaints/interactions` picker with scoped BOOKING/BID/CONVERSATION results, optional UUID lookup and bounded pagination. It reuses the same persisted interaction proof and authentication as submission, exposes no complaint existence, and requires no schema migration. The Increment 1 creation/lifecycle contracts and privacy boundary below remain unchanged.
+
 ## REST API
 
 All routes are under `/api/complaints`, authenticated with existing marketplace middleware and explicitly limited to CUSTOMER/PROVIDER. Responses use `Cache-Control: private, no-store`.

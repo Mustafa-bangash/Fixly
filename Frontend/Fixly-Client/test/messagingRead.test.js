@@ -1,3 +1,4 @@
+import { complaintLinkModule } from './helpers/complaintLinkModule.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -26,7 +27,7 @@ const routerUrl = url(`export const Link = 'a';
   export { generatePath } from ${JSON.stringify(import.meta.resolve('react-router-dom'))};
   export const useSearchParams = () => globalThis.chatUI.useSearchParams();`);
 const source = await read('../src/pages/customer/CustomerMessagesPage.jsx');
-const pageCode = source.replace("'react'", JSON.stringify(hooks)).replace("'../../hooks/useCustomerMessages.js'", JSON.stringify(hookUrl)).replace("'react-router-dom'", JSON.stringify(routerUrl)).replace("'../../api/providerRequestApi.js'", JSON.stringify(providerApiUrl)).replace("'../../utils/routes.js'", JSON.stringify(import.meta.resolve('../src/utils/routes.js')));
+const pageCode = source.replace("'../../components/complaints/ComplaintLink.jsx'", JSON.stringify(await complaintLinkModule())).replace("'react'", JSON.stringify(hooks)).replace("'../../hooks/useCustomerMessages.js'", JSON.stringify(hookUrl)).replace("'react-router-dom'", JSON.stringify(routerUrl)).replace("'../../api/providerRequestApi.js'", JSON.stringify(providerApiUrl)).replace("'../../utils/routes.js'", JSON.stringify(import.meta.resolve('../src/utils/routes.js')));
 const transformed = await transformWithOxc(pageCode, 'CustomerMessagesPage.jsx', { jsx: { runtime: 'automatic' } });
 const { default: Page } = await import(url(transformed.code.replace(/from (["'])react\/jsx-runtime\1/g, `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)));
 const rawText = node => typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(rawText).join(' ') : node?.props && !node.props.hidden ? rawText(node.props.children) : '';
@@ -194,7 +195,7 @@ test('original chat layout, initials, composer classes, bubble classes and navig
     'grid grid-cols-1 md:grid-cols-[320px_1fr] rounded-xl border border-line bg-white shadow-2xs overflow-hidden min-h-[520px]',
     'border-r border-line bg-page/40', 'divide-y divide-line overflow-y-auto',
     'flex h-11 w-11 items-center justify-center rounded-full bg-navy text-sm font-bold text-white shrink-0',
-    'p-4 border-b border-line flex items-center justify-between bg-page/30',
+    'p-4 border-b border-line flex items-center justify-between bg-page/30 flex-wrap gap-3',
     'flex-1 p-5 overflow-y-auto space-y-3.5 bg-page/10', 'p-3 border-t border-line flex gap-2 bg-white',
     'flex-1 rounded-xl border border-line px-4 py-2.5 text-sm text-ink outline-none focus:border-brand',
     'rounded-xl bg-brand px-5 py-2.5 text-sm font-bold text-white hover:bg-[#1648a0] transition-colors cursor-pointer',

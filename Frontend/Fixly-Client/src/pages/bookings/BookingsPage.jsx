@@ -1,3 +1,4 @@
+import ComplaintLink from '../../components/complaints/ComplaintLink.jsx';
 import WarrantyDetails from '../../components/WarrantyDetails.jsx';
 import CashPayment from './CashPayment.jsx';
 import { ratingText } from '../../utils/reviews.js';
@@ -224,6 +225,7 @@ function BookingTracking({ booking, role, userId, onStart, onFailure, onDecision
           <h2 className="wrap-break-word text-lg font-bold text-navy">{booking.request.category.name}</h2>
           <p className="wrap-break-word text-sm text-muted">{provider ? 'Customer' : 'Provider'} · {counterpart.fullName}</p>
           <p className="wrap-break-word text-xs text-muted">Booking reference {booking.id}</p>
+          <ComplaintLink role={role} type="BOOKING" id={booking.id} />
         </div>
         <button type="button" className={button} onClick={onRefresh} disabled={refreshing}>
           {refreshing ? 'Refreshing…' : 'Refresh tracking'}
@@ -251,6 +253,7 @@ function BookingDetails({ booking, role, userId, trackingPath, onStart, onFailur
       </div>
       <BookingFacts booking={booking} />
       <WarrantyDetails warranty={booking.warranty} />
+      <ComplaintLink role={role} type="BOOKING" id={booking.id} />
       <dl className="grid gap-3 text-sm sm:grid-cols-2">
         <div><dt className="font-semibold text-navy">{isCustomer ? 'Selected provider' : 'Customer'}</dt><dd>{isCustomer ? booking.provider.fullName : booking.customer.fullName}</dd>
           {isCustomer && <dd className="text-muted">{ratingText(booking.provider.rating)}</dd>}
@@ -329,7 +332,7 @@ function TrackingSkeleton() {
   );
 }
 
-function BookingList({ data, status, detailRoute, setPage }) {
+function BookingList({ data, status, detailRoute, setPage, role }) {
   const { bookings, pagination } = data;
   const { page, totalPages, total } = pagination;
   const lastPage = Math.min(totalPages, PROVIDER_REQUEST_MAX_PAGE);
@@ -342,6 +345,7 @@ function BookingList({ data, status, detailRoute, setPage }) {
             <h2 className="wrap-break-word text-lg font-bold text-navy">{booking.request.category.name}</h2>
             <BookingFacts booking={booking} />
             <WarrantyDetails warranty={booking.warranty} />
+      <ComplaintLink role={role} type="BOOKING" id={booking.id} />
             <Link className={link} to={generatePath(detailRoute, { bookingId: booking.id })}>View Booking</Link>
           </li>
         ))}
@@ -498,7 +502,7 @@ function BookingContent({ role, bookingId, tracking, userId }) {
             refreshFailed={result.refreshFailed} />
             : detail ? <BookingDetails booking={result.data} role={role} userId={userId} trackingPath={trackingPath}
               onStart={handleStarted} onFailure={handleStartFailure} onRefresh={() => setRefresh(value => value + 1)} />
-            : <BookingList data={result.data} status={status} detailRoute={detailRoute} setPage={setPage} />}
+            : <BookingList role={role} data={result.data} status={status} detailRoute={detailRoute} setPage={setPage} />}
       {detail && result?.queryKey === queryKey && result.data?.serviceOutcome && !result.failed && !unavailable && !denied &&
         <CashPayment key={`${userId}-${bookingId}`} bookingId={bookingId} role={role} refresh={refresh} />}
     </div>

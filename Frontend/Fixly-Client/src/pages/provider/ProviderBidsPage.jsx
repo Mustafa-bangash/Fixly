@@ -1,3 +1,4 @@
+import ComplaintLink from '../../components/complaints/ComplaintLink.jsx';
 import api from '../../api/axiosInstance.js';
 import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
@@ -62,6 +63,7 @@ function BidDetails({ bid, onSaved }) {
     <article className={`${panel} space-y-4`}>
       <h2 className="wrap-break-word text-xl font-bold text-navy">{bid.request.category.name}</h2>
       <BidSummary bid={bid} />
+      <ComplaintLink role="provider" type="BID" id={bid.id} />
       {bid.status === 'PENDING' && bid.canViewRequest && <WarrantyRevision key={`${bid.id}:${bid.warrantyDays}`} bid={bid} onSaved={onSaved} />}
       {bid.etaMinutes !== null && <p className="text-sm"><span className="font-semibold text-navy">Quoted ETA</span> {bid.etaMinutes} minutes</p>}
       <section>
@@ -91,6 +93,7 @@ function BidList({ data, setPage }) {
           <li key={bid.id} className={`${panel} space-y-3`}>
             <h2 className="wrap-break-word text-lg font-bold text-navy">{bid.request.category.name}</h2>
             <BidSummary bid={bid} />
+      <ComplaintLink role="provider" type="BID" id={bid.id} />
             <Link className={link} to={generatePath(ROUTES.providerBidDetail, { bidId: bid.id })}>View Details</Link>
           </li>
         ))}

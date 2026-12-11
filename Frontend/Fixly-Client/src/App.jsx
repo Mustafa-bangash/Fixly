@@ -1,3 +1,4 @@
+import ComplaintSubmissionPage from './pages/complaints/ComplaintSubmissionPage.jsx';
 import WarrantyRepairTrackingPage from './pages/bookings/WarrantyRepairTrackingPage.jsx';
 import WarrantiesPage from './pages/bookings/WarrantiesPage.jsx';
 import { useEffect } from 'react';
@@ -94,6 +95,7 @@ const router = createBrowserRouter([
       {
         element: <CustomerOnlyRoute />,
         children: [
+          { path: ROUTES.customerComplaintSubmission, element: <ComplaintSubmissionPage /> },
           { path: ROUTES.customerWarrantyTracking, element: <WarrantyRepairTrackingPage /> },
           { path: ROUTES.customerWarranties, element: <WarrantiesPage /> },
           { path: ROUTES.dashboard, element: <CustomerDashboardPage /> },
@@ -120,6 +122,7 @@ const router = createBrowserRouter([
       {
         element: <ProviderOnlyRoute />,
         children: [
+          { path: ROUTES.providerComplaintSubmission, element: <ComplaintSubmissionPage /> },
           { path: ROUTES.providerOnboarding, element: <ProviderOnboardingPage /> },
           { path: ROUTES.providerDashboard, element: <ProviderDashboardPage /> },
           { path: ROUTES.providerRequests, element: <ProviderRequestsPage /> },

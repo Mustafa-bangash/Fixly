@@ -1,6 +1,8 @@
 // Centralized route paths for Fixly
 export const ROUTES = {
   home: '/',
+  customerComplaintSubmission: '/complaints/new',
+  providerComplaintSubmission: '/provider/complaints/new',
   dashboard: '/dashboard',
   requests: '/requests',
   customerWarrantyTracking: '/warranties/:bookingId/claims/:claimId/tracking',

@@ -135,3 +135,34 @@ export async function withdrawComplaint(actor, id, body = {}) {
     return { complaint: complaintDTO(complaint), replayed: false };
   });
 }
+
+// Read-only picker: never includes complaint existence, messages, addresses or asset URLs.
+export async function listComplaintInteractions(actor, query = {}) {
+  const type = query.type ?? 'BOOKING', page = Number(query.page ?? 1), limit = Number(query.limit ?? 20);
+  if (Object.keys(query).some(k => !['type', 'page', 'limit', 'id'].includes(k)) || !['BOOKING', 'BID', 'CONVERSATION'].includes(type) || !Number.isSafeInteger(page) || page < 1 || page > 100000 || !Number.isSafeInteger(limit) || limit < 1 || limit > 50 || (query.id !== undefined && !uuid(query.id))) throw new AppError('Invalid interaction filters.');
+  return prisma.$transaction(async tx => {
+    await session(tx, actor);
+    const rows = await tx.$queryRaw`
+      WITH eligible AS (
+        SELECT 'BOOKING'::text AS type, j.id, r.description AS label, j."customerId", j."providerId", j."confirmedAt" AS "occurredAt"
+        FROM "Job" j JOIN "RepairRequest" r ON r.id = j."requestId" JOIN "Bid" b ON b.id = j."acceptedBidId"
+        WHERE ${type} = 'BOOKING' AND r."customerId" = j."customerId" AND b."requestId" = j."requestId" AND b."providerId" = j."providerId" AND b.status = 'ACCEPTED'
+        UNION ALL
+        SELECT 'BID', b.id, r.description, r."customerId", b."providerId", b."createdAt"
+        FROM "Bid" b JOIN "RepairRequest" r ON r.id = b."requestId" WHERE ${type} = 'BID'
+        UNION ALL
+        SELECT 'CONVERSATION', c.id, r.description, c."customerId", c."providerId", c."createdAt"
+        FROM "Conversation" c JOIN "RepairRequest" r ON r.id = c."requestId"
+        WHERE ${type} = 'CONVERSATION' AND r."customerId" = c."customerId" AND (
+          EXISTS (SELECT 1 FROM "Bid" b WHERE b."requestId" = c."requestId" AND b."providerId" = c."providerId") OR
+          EXISTS (SELECT 1 FROM "Message" m WHERE m."conversationId" = c.id AND m."senderId" = CASE WHEN ${actor.role} = 'CUSTOMER' THEN c."providerId" ELSE c."customerId" END)
+        )
+      )
+      SELECT e.type, e.id, left(e.label, 120) AS label, u."fullName" AS "otherPartyName", e."occurredAt"
+      FROM eligible e JOIN "User" u ON u.id = CASE WHEN ${actor.role} = 'CUSTOMER' THEN e."providerId" ELSE e."customerId" END
+      WHERE ((${actor.role} = 'CUSTOMER' AND e."customerId" = ${actor.userId}) OR (${actor.role} = 'PROVIDER' AND e."providerId" = ${actor.userId}))
+      AND (${query.id?.toLowerCase() ?? null}::text IS NULL OR e.id = ${query.id?.toLowerCase() ?? null})
+      ORDER BY e."occurredAt" DESC, e.id DESC LIMIT ${limit + 1} OFFSET ${(page - 1) * limit}`;
+    return { interactions: rows.slice(0, limit), page, limit, hasMore: rows.length > limit };
+  });
+}

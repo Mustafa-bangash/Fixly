@@ -292,6 +292,7 @@ export default function Header() {
                   >
                     {isProvider ? 'Provider Dashboard' : 'View & Edit Profile'}
                   </Link>
+                  <Link to={isProvider ? ROUTES.providerComplaintSubmission : ROUTES.customerComplaintSubmission} onClick={() => setProfileDropdownOpen(false)} className="block px-3 py-2 text-xs font-semibold text-ink hover:bg-navy-light">Submit complaint</Link>
                   <button
                     type="button"
                     onClick={handleLogout}
@@ -343,6 +344,7 @@ export default function Header() {
       {/* ============================================================== */}
       {mobileMenuOpen && (
         <div className="border-t border-line bg-white px-5 py-4 phone:hidden flex flex-col gap-2">
+          {isAuthenticated && <Link to={isProvider ? ROUTES.providerComplaintSubmission : ROUTES.customerComplaintSubmission} onClick={() => setMobileMenuOpen(false)} className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light">Submit complaint</Link>}
           {isAuthenticated ? (
             isProvider ? (
               /* Mobile Menu for Provider */
