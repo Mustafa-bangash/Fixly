@@ -33,6 +33,11 @@ const { default: ReviewForm } = await import(await compile('../src/components/re
   '../photos/CameraPhotoCapture.jsx': url('export default () => null;'),
 }));
 const list = await compile('../src/components/reviews/ProviderReviewList.jsx', replacements);
+const scoreUtils = url((await read('../src/utils/customerRequests.js')).replace(/^import .*;\n/, ''));
+const scoreProfile = await compile('../src/components/reviews/ProviderScoreProfile.jsx', {
+  ...common, '../../api/axiosInstance.js': axios, '../../utils/customerRequests.js': scoreUtils,
+});
+const { default: ProviderScoreProfile } = await import(scoreProfile);
 const { default: ProviderReviews } = await import(await compile('../src/pages/provider/ProviderReviewsPage.jsx', {
   '../../components/reviews/ProviderReviewList.jsx': list,
   'react-redux': url("export const useSelector = fn => fn({ id: 'current-provider' });"),
@@ -40,6 +45,7 @@ const { default: ProviderReviews } = await import(await compile('../src/pages/pr
 }));
 const { default: ProviderIdentity } = await import(await compile('../src/pages/bookings/ProviderIdentity.jsx', {
   ...common, '../../components/reviews/ProviderReviewList.jsx': list,
+  '../../components/reviews/ProviderScoreProfile.jsx': scoreProfile,
 }));
 
 function nodes(node, predicate) {
@@ -122,6 +128,51 @@ const saved = {
   createdAt: '2026-11-29T00:00:00Z', verifiedBooking: true,
 };
 const failure = (status, message) => Object.assign(new Error(message), { response: { status, data: { message } } });
+
+test('provider performance loads authorized score, ratings and completed jobs with retry and safe malformed-data errors', async () => {
+  let broken = true;
+  const h = harness(ProviderScoreProfile, { providerId }, config => {
+    assert.equal(config.url, `/providers/${providerId}/score`);
+    assert.equal(config.method, 'get');
+    assert.equal(config.withCredentials, true);
+    if (broken) throw failure(503, 'Private database details');
+    return { status: 'SCORED', score: 88.25, completedJobCount: 20, rating: { average: 4.5, count: 10 } };
+  });
+  assert.match(h.text, /Loading provider performance/);
+  await h.settle();
+  assert.match(h.text, /Provider performance unavailable/);
+  assert.doesNotMatch(h.text, /Private database/);
+  broken = false;
+  h.click('Retry provider performance');
+  assert.match(h.text, /Loading provider performance/);
+  await h.settle();
+  assert.match(h.text, /Provider Score: 88.25\/100.*4.5.*10 reviews.*20 jobs completed/);
+  h.unmount();
+  const malformed = harness(ProviderScoreProfile, { providerId }, () => ({
+    status: 'SCORED', score: 200, completedJobCount: 0, rating: { average: null, count: 3 },
+  }));
+  await malformed.settle();
+  assert.match(malformed.text, /Provider performance unavailable/);
+  assert.doesNotMatch(malformed.text, /New Provider/);
+  malformed.unmount();
+});
+
+test('provider changes hide stale performance and ignore delayed old responses', async () => {
+  let finish;
+  const next = 'next-provider';
+  const h = harness(ProviderScoreProfile, { providerId }, config => config.url.includes(next)
+    ? { status: 'NEW_PROVIDER', score: null, completedJobCount: 0, rating: { average: null, count: 0 } }
+    : new Promise(resolve => { finish = resolve; }));
+  await h.settle();
+  h.render({ providerId: next });
+  assert.match(h.text, /Loading provider performance/);
+  await h.settle();
+  finish({ status: 'SCORED', score: 99, completedJobCount: 20, rating: { average: 5, count: 10 } });
+  await h.settle();
+  assert.match(h.text, /New Provider.*No Reviews Yet.*0 jobs completed/);
+  assert.doesNotMatch(h.text, /99\/100/);
+  h.unmount();
+});
 
 test('customer skips without a write, returns later, then submits only stars and opens the read-only saved review', async () => {
   let persisted = eligible;
@@ -221,10 +272,14 @@ test('provider sees real paginated read-only reviews and the matching average', 
 test('customer-facing provider summary updates from the refreshed rating and can open published reviews', async () => {
   const provider = { id: providerId, fullName: 'Fixture provider', rating: { average: null, count: 0 } };
   const h = harness(ProviderIdentity, { provider }, config => {
+    if (config.url.endsWith('/score')) return { status: 'NEW_PROVIDER', score: null,
+      rating: { average: 5, count: 1 }, completedJobCount: 2 };
     assert.equal(config.url, `/providers/${providerId}/reviews`);
     return { rating: { average: 5, count: 1 }, pagination: { totalPages: 1 }, reviews: [saved] };
   });
-  assert.match(h.text, /No Reviews Yet/);
+  assert.match(h.text, /Loading provider performance/);
+  await h.settle();
+  assert.match(h.text, /New Provider.*2 jobs completed/);
   h.render({ provider: { ...provider, rating: { average: 5, count: 1 } } });
   assert.match(h.text, /★ 5 · 1 review/);
   h.click('View Customer Reviews');

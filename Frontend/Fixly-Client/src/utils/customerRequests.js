@@ -192,6 +192,7 @@ export function offerPresentation(offer) {
     profilePhotoUrl: /^https:\/\//i.test(provider.profilePhotoUrl || '') ? provider.profilePhotoUrl : null,
     isVerified: provider.isVerified, rating: provider.rating.average ?? 'No Reviews Yet', reviewsCount: provider.rating.count,
     jobsCompleted: provider.completedJobsCount, price: offer.price,
+    performance: provider.performance,
     displayPrice: formatDecimalPrice(offer.price),
     warrantyLabel: offer.warrantyDays ? `${offer.warrantyDays} days · Workmanship only` : 'No Warranty',
     timeSlot: offer.etaMinutes === null ? 'Not provided' : `Quoted ETA: ${offer.etaMinutes} minutes`, message: offer.note,
@@ -199,6 +200,43 @@ export function offerPresentation(offer) {
     skills: provider.verifiedSkills, reliability: 'Not available', workHistory: ['Not available'],
     hasSiteVisit: false,
   };
+}
+
+export function providerScoreText(performance) {
+  if (performance?.status === 'SCORED' && Number.isFinite(performance.score) && performance.score >= 0 && performance.score <= 100) {
+    return `Provider Score: ${performance.score.toLocaleString(undefined, { maximumFractionDigits: 2 })}/100`;
+  }
+  if (performance?.status === 'NEW_PROVIDER' && performance.score === null) return 'New Provider';
+  return 'Provider Score unavailable';
+}
+
+// Decimal strings are compared exactly, including prices beyond JS number precision.
+function comparePrices(left, right) {
+  const parts = value => {
+    const [integer, fraction = ''] = value.split('.');
+    return [integer.replace(/^0+(?=\d)/, ''), fraction];
+  };
+  const [a, af] = parts(left), [b, bf] = parts(right);
+  if (a.length !== b.length) return a.length - b.length;
+  if (a !== b) return a < b ? -1 : 1;
+  const width = Math.max(af.length, bf.length);
+  const x = af.padEnd(width, '0'), y = bf.padEnd(width, '0');
+  return x === y ? 0 : x < y ? -1 : 1;
+}
+
+export function sortCustomerOffers(offers, sort = 'newest') {
+  if (!['score', 'price', 'rating'].includes(sort)) return [...offers];
+  const score = offer => offer.provider.performance?.status === 'SCORED' &&
+    Number.isFinite(offer.provider.performance.score) && offer.provider.performance.score >= 0 &&
+    offer.provider.performance.score <= 100 ? offer.provider.performance.score : null;
+  const descending = (a, b) => a === null ? (b === null ? 0 : 1) : b === null ? -1 : b - a;
+  return [...offers].sort((a, b) => {
+    const comparison = sort === 'price' ? comparePrices(a.price, b.price) : sort === 'score'
+      ? descending(score(a), score(b)) : descending(a.provider.rating.average, b.provider.rating.average);
+    if (comparison) return comparison;
+    const time = Date.parse(b.createdAt) - Date.parse(a.createdAt);
+    return time || (a.id === b.id ? 0 : a.id > b.id ? -1 : 1);
+  });
 }
 
 export function offersError(error) {

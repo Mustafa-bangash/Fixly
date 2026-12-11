@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import ProviderReviewList from '../../components/reviews/ProviderReviewList.jsx';
-import { ratingText } from '../../utils/reviews.js';
+import ProviderScoreProfile from '../../components/reviews/ProviderScoreProfile.jsx';
 
 export default function ProviderIdentity({ provider, showVerification }) {
   const [failedPhoto, setFailedPhoto] = useState(null);
@@ -18,7 +18,7 @@ export default function ProviderIdentity({ provider, showVerification }) {
         <div className="min-w-0 text-sm">
           <p className="wrap-break-word font-semibold text-navy">{provider.fullName}</p>
           {showVerification && <p>{provider.administrativelyVerified ? 'Administratively verified by Fixly' : 'Administrative verification pending'}</p>}
-          <p>{ratingText(provider.rating)}</p>
+          <ProviderScoreProfile key={provider.id} providerId={provider.id} />
           {showVerification && (!photo || photo === failedPhoto) && <p className="text-muted">Profile photo unavailable</p>}
         </div>
       </div>

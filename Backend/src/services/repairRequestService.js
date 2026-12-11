@@ -1,4 +1,5 @@
-import { noProviderRating, providerRatingAggregates } from "./providerRatings.js";
+import { providerRatingAggregates } from "./providerRatings.js";
+import { customerScoreView, providerScoreAggregates } from "./providerScoreService.js";
 
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
@@ -673,7 +674,7 @@ function historyEligibility(userId) {
 const completedJobSelect = {
   id: true, completedAt: true,
   provider: { select: {
-    userId: true, isVerified: true, completedJobsCount: true,
+    userId: true, isVerified: true,
     user: { select: { fullName: true, profilePhotoUrl: true } },
   } },
   acceptedBid: { select: { price: true, requestId: true, providerId: true } },
@@ -872,7 +873,7 @@ export async function getMyRepairRequestOffers({ userId, requestId, query = {} }
         row.provider.skills.some(skill => typeof skill.category?.name !== "string"))) {
       throw new AppError("Offers are temporarily unavailable. Please try again.", 500);
     }
-    const ratings = await providerRatingAggregates(tx, rows.map(row => row.provider.userId));
+    const scores = await providerScoreAggregates(tx, rows.map(row => row.provider.userId));
     const offers = rows.map(row => ({
       id: row.id, status: row.status, price: row.price.toFixed(), warrantyDays: row.warrantyDays, etaMinutes: row.etaMinutes,
       ...(row.status === "PENDING" && ["RESTRICTED", "SUSPENDED", "DEACTIVATED"].includes(row.provider.user.providerModerationState) &&
@@ -883,8 +884,9 @@ export async function getMyRepairRequestOffers({ userId, requestId, query = {} }
         fullName: row.provider.user.fullName,
         profilePhotoUrl: row.provider.user.profilePhotoUrl,
         isVerified: row.provider.isVerified,
-        completedJobsCount: row.provider.completedJobsCount,
-        rating: ratings.get(row.provider.userId) ?? noProviderRating,
+        completedJobsCount: scores.get(row.provider.userId).completedJobCount,
+        rating: scores.get(row.provider.userId).rating,
+        performance: customerScoreView(scores.get(row.provider.userId)),
         verifiedSkills: row.provider.skills.map(skill => skill.category.name),
       },
     }));

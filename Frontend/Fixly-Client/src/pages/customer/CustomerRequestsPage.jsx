@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { restoreSession, selectCurrentUser } from '../../store/authSlice.js';
 import { acceptRepairRequestOffer, cancelRepairRequest, getMyRepairRequest } from '../../api/repairRequestApi.js';
-import { groupCustomerRequests, isUnbookedBiddingRequest, loadAllMyRepairRequestOffers, offerPresentation, offersError, loadAllMyRepairRequests, requestDate, requestError, requestPresentation, validRequest } from '../../utils/customerRequests.js';
+import { groupCustomerRequests, isUnbookedBiddingRequest, loadAllMyRepairRequestOffers, offerPresentation, offersError, loadAllMyRepairRequests, requestDate, requestError, requestPresentation, validRequest, providerScoreText, sortCustomerOffers } from '../../utils/customerRequests.js';
 import { generatePath, Link, useLocation, useNavigate } from 'react-router-dom';
 import { ROUTES } from '../../utils/routes.js';
 
@@ -110,6 +110,8 @@ export default function CustomerRequestsPage() {
   const [offersAttempt, setOffersAttempt] = useState(0);
   const [offersState, setOffersState] = useState(null);
   const [selectedOffer, setSelectedOffer] = useState(null);
+  const [offerSort, setOfferSort] = useState({ requestId: null, value: 'newest' });
+  const sort = offerSort.requestId === selectedId ? offerSort.value : 'newest';
   const offersOpen = currentView === 'offers' || currentView === 'offer_detail';
   useEffect(() => {
     const controller = new AbortController();
@@ -126,7 +128,7 @@ export default function CustomerRequestsPage() {
   const offersMatch = Boolean(user?.id && offersState?.ownerId === user.id && offersState.requestId === selectedId && offersState.attempt === offersAttempt);
   const offersLoading = !offersMatch;
   const offersFailure = offersMatch ? offersState.error : '';
-  const providers = offersMatch ? offersState.offers.map(offerPresentation) : [];
+  const providers = offersMatch ? sortCustomerOffers(offersState.offers, sort).map(offerPresentation) : [];
   const selectedProvider = selectedOffer?.ownerId === user?.id && selectedOffer?.requestId === selectedId
     ? providers.find(provider => provider.id === selectedOffer.id) : null;
   const [selectionTarget, setSelectionTarget] = useState(null);
@@ -498,6 +500,18 @@ export default function CustomerRequestsPage() {
 
               {/* Providers Offers Cards */}
               <div className="space-y-3">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <label htmlFor="offer-sort" className="text-sm font-semibold text-navy">Sort offers</label>
+                  <select id="offer-sort" value={sort} disabled={offersLoading || Boolean(offersFailure)}
+                    onChange={event => setOfferSort({ requestId: selectedId, value: event.target.value })}
+                    className="rounded-lg border border-line bg-white px-3 py-2 text-sm text-navy focus-visible:outline-2 focus-visible:outline-brand">
+                    <option value="newest">Newest first (default)</option>
+                    <option value="score">Highest Provider Score</option>
+                    <option value="price">Lowest price</option>
+                    <option value="rating">Highest customer rating</option>
+                  </select>
+                </div>
+                <p className="text-xs text-muted">Sorting helps you compare. You choose your provider.</p>
                 {offersLoading ? <p className="text-sm text-muted" role="status">Loading offers…</p> : offersFailure ? (
                   <p className="text-sm text-muted" role="alert">{offersFailure} <button type="button" onClick={() => setOffersAttempt(value => value + 1)}>Try again</button></p>
                 ) : providers.length === 0 ? <p className="text-sm text-muted">No offers are available for this request.</p> : null}
@@ -523,6 +537,7 @@ export default function CustomerRequestsPage() {
                           </div>
 
                           <div className="mt-1 flex items-center gap-3 text-xs text-muted flex-wrap">
+                            <span className="font-semibold text-navy">{providerScoreText(p.performance)}</span>
                             <span className="font-bold text-amber-600">{typeof p.rating === 'number' ? `★ ${p.rating.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : p.rating}</span>
                             <span>({p.reviewsCount} reviews)</span>
                             <span>· {p.jobsCompleted} jobs completed</span>
@@ -646,6 +661,7 @@ export default function CustomerRequestsPage() {
                   <p className="text-xs text-muted mt-0.5">
                     {selectedProvider.trade} · {isSelectedOffer ? 'Job Confirmed' : cancelled && selectedProvider.status === 'PENDING' ? 'Pending at cancellation' : offerStatusLabels[selectedProvider.status]} · {typeof selectedProvider.rating === 'number' ? `★ ${selectedProvider.rating.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : selectedProvider.rating} ({selectedProvider.reviewsCount} reviews) · {selectedProvider.jobsCompleted} jobs completed
                   </p>
+                  <p className="mt-2 text-sm font-semibold text-navy">{providerScoreText(selectedProvider.performance)}</p>
                 </div>
               </div>
 

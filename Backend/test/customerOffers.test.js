@@ -12,7 +12,7 @@ import { AUTH_COOKIE_NAME } from '../src/utils/cookieOptions.js';
 const ownerId = 'customer', requestId = '11111111-1111-4111-8111-111111111111';
 const missingId = '22222222-2222-4222-8222-222222222222';
 const saved = { user: prisma.user.findUnique, transaction: prisma.$transaction, secret: process.env.JWT_SECRET };
-let requests, bids, ratings, queries, server, base;
+let requests, bids, ratings, outcomes, queries, server, base;
 function provider(id = 'provider-1') {
   return { userId: id, isVerified: false, completedJobsCount: 7, baseLatitude: 33, baseLongitude: 73, reliabilityScore: 8,
     user: { fullName: 'Fixture Provider', profilePhotoUrl: null, email: 'PRIVATE', phone: 'PRIVATE', passwordHash: 'PRIVATE', tokenVersion: 9 },
@@ -72,6 +72,11 @@ const tx = {
     queries.push({ kind: 'ratings', ...args }); assert.deepEqual(args.by, ['providerId']); assert.deepEqual(args._avg, { stars: true }); assert.deepEqual(args._count, { _all: true });
     return args.where.providerId.in.flatMap(providerId => { const rows = ratings.filter(row => row.providerId === providerId); return rows.length ? [{ providerId, _avg: { stars: rows.reduce((sum, row) => sum + row.stars, 0) / rows.length }, _count: { _all: rows.length } }] : []; });
   } },
+  job: { groupBy: async args => {
+    queries.push({ kind: 'jobs', ...args });
+    return args.by.length === 1 ? args.where.providerId.in.map(providerId => ({ providerId, _count: { _all: 7 } }))
+      : outcomes.filter(row => args.where.providerId.in.includes(row.providerId));
+  } },
 };
 before(async () => {
   process.env.JWT_SECRET = 'isolated-customer-offers-secret';
@@ -87,7 +92,7 @@ after(async () => {
 });
 beforeEach(() => {
   requests = [{ id: requestId, customerId: ownerId, status: 'OPEN', biddingDeadline: new Date(Date.now() + 86400000), job: null }];
-  bids = [bid()]; ratings = []; queries = [];
+  bids = [bid()]; ratings = []; outcomes = []; queries = [];
 });
 async function get({ id = requestId, query = '', user = ownerId, cookie = false } = {}) {
   const token = user ? jwt.sign({ id: user, role: user === 'provider' ? 'PROVIDER' : user === 'admin' ? 'ADMIN' : 'CUSTOMER', tokenVersion: 0 }, process.env.JWT_SECRET) : null;
@@ -157,6 +162,24 @@ test('only an aligned Job identifies the owner-selected offer', async () => {
 test('multiple bids from one provider remain distinct and receive one batched rating lookup', async () => {
   bids = [bid('one'), bid('two')]; const result = await get(); assert.deepEqual(new Set(result.body.offers.map(offer => offer.id)), new Set(['one', 'two'])); assert.equal(result.body.offers.length, 2);
   assert.deepEqual(queries.filter(query => query.kind === 'ratings')[0].where, { ...publishedReviewFilter, providerId: { in: ['provider-1'] } }); assert.equal(queries.filter(query => query.kind === 'ratings').length, 1);
+  assert.equal(queries.filter(query => query.kind === 'jobs').length, 2);
+  for (const query of queries.filter(query => query.kind === 'jobs')) assert.deepEqual(query.where.providerId.in, ['provider-1']);
+});
+test('offer performance reuses lifetime score DTO and computed count without leaking provider breakdown', async () => {
+  bids = [bid('a'), bid('b', 'PENDING', '1000', 'new-provider')];
+  bids[0].provider.completedJobsCount = 999; // The legacy stored counter is not authoritative.
+  ratings = Array.from({ length: 3 }, () => ({ providerId: 'provider-1', stars: 4 }));
+  outcomes = [{ providerId: 'provider-1', serviceOutcome: 'RESOLVED', _count: { _all: 5 } }];
+  const result = await get();
+  assert.equal(result.status, 200);
+  const scored = result.body.offers.find(row => row.id === 'a').provider;
+  assert.equal(scored.performance.score, 87.5);
+  assert.equal(scored.completedJobsCount, 7);
+  assert.equal(scored.performance.completedJobCount, 7);
+  const fresh = result.body.offers.find(row => row.id === 'b').provider.performance;
+  assert.equal(fresh.status, 'NEW_PROVIDER'); assert.equal(fresh.score, null);
+  for (const field of ['metrics', 'weights', 'eligibility']) assert.equal(Object.hasOwn(scored.performance, field), false);
+  assert.equal(queries.filter(query => query.kind === 'ratings' || query.kind === 'jobs').length, 3);
 });
 test('missing provider relation returns safe integrity failure without fabricated provider or partial page', async () => {
   bids[0].provider = null; const result = await get(); assert.equal(result.status, 500); assert.equal(result.body.offers, undefined); assert.equal(JSON.stringify(result.body).includes('PRIVATE'), false); assert.equal(queries.filter(query => query.kind === 'ratings').length, 0);
@@ -200,14 +223,15 @@ test('unknown, repeated, array and unsupported query values are rejected', async
 test('pagination maximum boundaries are accepted without loading all rows', async () => { const result = await get({ query: '?page=1000000&limit=100' }); assert.equal(result.status, 200); assert.equal(queries.find(query => query.kind === 'list').take, 100); assert.equal(queries.find(query => query.kind === 'list').skip, 99999900); });
 test('sensitive provider and financial fields never enter the public DTO', async () => {
   ratings = [{ providerId: 'provider-1', stars: 5, customerId: 'PRIVATE', writtenReview: 'PRIVATE' }]; const result = await get(); assert.equal(JSON.stringify(result.body).includes('PRIVATE'), false);
-  assert.deepEqual(Object.keys(result.body.offers[0].provider).sort(), ['id', 'fullName', 'profilePhotoUrl', 'isVerified', 'completedJobsCount', 'rating', 'verifiedSkills'].sort());
+  assert.deepEqual(Object.keys(result.body.offers[0].provider).sort(), ['id', 'fullName', 'profilePhotoUrl', 'isVerified', 'completedJobsCount', 'rating', 'performance', 'verifiedSkills'].sort());
+  assert.deepEqual(Object.keys(result.body.offers[0].provider.performance).sort(), ['status', 'label', 'score', 'rating', 'completedJobCount'].sort());
   const selection = queries.find(query => query.kind === 'list').select.provider.select;
   assert.deepEqual(selection.user.select, { fullName: true, profilePhotoUrl: true, providerModerationState: true });
   assert.equal(JSON.stringify(result.body).includes('providerModerationState'), false);
 });
 test('GETs cannot write or create jobs: transaction exposes read operations only and fixtures remain unchanged', async () => {
   const before = JSON.stringify({ requests, bids, ratings }); await get(); assert.equal(JSON.stringify({ requests, bids, ratings }), before);
-  assert.deepEqual(Object.keys(tx), ['serviceCategory', 'repairRequest', 'bid', 'rating']);
-  assert.deepEqual(Object.keys(tx.serviceCategory), ['findMany']); assert.ok(queries.every(query => ['request', 'count', 'list', 'ratings'].includes(query.kind)));
+  assert.deepEqual(Object.keys(tx), ['serviceCategory', 'repairRequest', 'bid', 'rating', 'job']);
+  assert.deepEqual(Object.keys(tx.serviceCategory), ['findMany']); assert.ok(queries.every(query => ['request', 'count', 'list', 'ratings', 'jobs'].includes(query.kind)));
 });
 test('existing public categories route stays mounted and accessible', async () => { const response = await fetch(base + '/categories'); assert.equal(response.status, 200); assert.deepEqual(await response.json(), { categories: [{ id: 'category', name: 'Carpenter', description: null, subcategories: [] }] }); });

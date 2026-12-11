@@ -109,6 +109,14 @@ test("provider scores on migrated real PostgreSQL and authorized HTTP", {
   assert.equal(batch.size, 2);
   assert.equal(batch.get(provider.id).score, 79.17);
   assert.equal(batch.get(other.id).rating.count, 0);
+  const offersRead = await api(`/repair-requests/${fifth.requestId}/offers`, customer);
+  assert.equal(offersRead.status, 200);
+  assert.equal(offersRead.body.offers[0].provider.performance.score, 79.17);
+  assert.deepEqual(offersRead.body.offers[0].provider.performance, (await api(path, customer)).body);
+  assert.equal(offersRead.body.offers[0].provider.completedJobsCount, batch.get(provider.id).completedJobCount);
+  for (const key of ['metrics', 'weights', 'eligibility']) {
+    assert.equal(Object.hasOwn(offersRead.body.offers[0].provider.performance, key), false);
+  }
   await prisma.user.update({ where: { id: provider.id }, data: { isVerified: false } });
   assert.equal((await api("/provider/score", provider)).status, 401);
 });

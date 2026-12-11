@@ -11,7 +11,7 @@ const apiUrl = dataUrl((await read('../src/api/axiosInstance.js')).replace("'axi
 const { default: api } = await import(apiUrl);
 const requestApiUrl = dataUrl((await read('../src/api/repairRequestApi.js')).replace('"./axiosInstance.js"', JSON.stringify(apiUrl)));
 const utilsUrl = dataUrl((await read('../src/utils/customerRequests.js')).replace("'../api/repairRequestApi.js'", JSON.stringify(requestApiUrl)));
-const { loadAllMyRepairRequests, requestPresentation, loadAllMyRepairRequestOffers } = await import(utilsUrl);
+const { loadAllMyRepairRequests, requestPresentation, loadAllMyRepairRequestOffers, sortCustomerOffers, providerScoreText } = await import(utilsUrl);
 const hooksUrl = dataUrl('export const useState=v=>globalThis.requestsUI.useState(v);export const useRef=v=>globalThis.requestsUI.useRef(v);export const useEffect=(fn,deps)=>globalThis.requestsUI.useEffect(fn,deps);');
 const reduxUrl = dataUrl('export const useSelector=fn=>fn({auth:{user:globalThis.requestsUI.user}});export const useDispatch=()=>globalThis.requestsUI.dispatch;');
 const authUrl = dataUrl("export const selectCurrentUser=s=>s.auth.user;export const restoreSession=()=>({type:'restoreSession'});");
@@ -36,6 +36,56 @@ const offer = (id = 'bid-1', providerId = 'provider-1') => ({
 const offersResult = (offers = [], id = 'request-1', page = 1, total = offers.length) => ({
   request: { id, status: 'OPEN', biddingDeadline: null, biddingDeadlinePassed: null, hasJob: false, selectedBidId: null },
   offers, pagination: { page, limit: 100, total, totalPages: Math.ceil(total / 100) }, asOf: '2026-10-29T12:00:00Z',
+});
+
+test('optional sorts preserve default input, handle null scores and use deterministic ties and precise prices', () => {
+  const row = (id, score, price, rating = null) => {
+    const result = offer(id);
+    result.price = price;
+    result.provider.performance = { status: score === null ? 'NEW_PROVIDER' : 'SCORED', score };
+    result.provider.rating = { average: rating, count: rating === null ? 0 : 3 };
+    return result;
+  };
+  const rows = [row('a', null, '9007199254740993.02', 5), row('b', 0, '9007199254740993.01', 4),
+    row('c', 80, '1.000000000000000002', 4), row('d', 80, '1.000000000000000001')];
+  const ids = list => list.map(item => item.id);
+  assert.deepEqual(ids(sortCustomerOffers(rows)), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(ids(sortCustomerOffers(rows, 'score')), ['d', 'c', 'b', 'a']);
+  assert.deepEqual(ids(sortCustomerOffers(rows, 'price')), ['d', 'c', 'b', 'a']);
+  assert.deepEqual(ids(sortCustomerOffers(rows, 'rating')), ['a', 'c', 'b', 'd']);
+  rows[2].createdAt = '2026-10-30T10:00:00Z';
+  assert.deepEqual(ids(sortCustomerOffers(rows, 'score')), ['c', 'd', 'b', 'a']);
+  assert.deepEqual(ids(rows), ['a', 'b', 'c', 'd']);
+  assert.equal(rows[0].provider.performance.score, null);
+  assert.equal(providerScoreText(rows[0].provider.performance), 'New Provider');
+  assert.equal(providerScoreText(rows[1].provider.performance), 'Provider Score: 0/100');
+  assert.equal(providerScoreText(undefined), 'Provider Score unavailable');
+});
+
+test('score and rating sorts cover later pages, render profile scores and never select a provider', async () => {
+  const first = Array.from({ length: 100 }, (_, i) => offer(`bid-${i}`));
+  first.forEach(row => { row.provider.performance = { status: 'NEW_PROVIDER', score: null }; });
+  const last = offer('last');
+  last.provider.performance = { status: 'SCORED', score: 92.5 };
+  last.provider.rating = { average: 5, count: 8 };
+  last.price = '1';
+  const h = offersHarness(async config => config.params.page === 1
+    ? offersResult(first, 'request-1', 1, 101) : offersResult([last], 'request-1', 2, 101));
+  await h.settle();
+  assert.equal(offerCards(h.tree).at(-1).key, 'last');
+  assert.match(text(h.tree), /New Provider/);
+  const select = () => all(h.tree, node => node.type === 'select' && node.props.id === 'offer-sort')[0];
+  assert.equal(select().props.value, 'newest');
+  assert.ok(all(h.tree, node => node.type === 'label' && node.props.htmlFor === 'offer-sort').length);
+  for (const value of ['score', 'price', 'rating']) {
+    select().props.onChange({ target: { value } }); h.render();
+    assert.equal(offerCards(h.tree)[0].key, 'last');
+  }
+  assert.equal(h.calls.filter(call => call.url.endsWith('/offers')).length, 2);
+  assert.ok(h.calls.every(call => call.method === 'get'));
+  h.click('View Offer Details →');
+  assert.match(text(h.tree), /Provider Score: 92.5\/100/);
+  h.unmount();
 });
 
 test('an offer with no quoted ETA renders without dropping the comparison', async () => {
@@ -311,7 +361,7 @@ test('all offer pages load before displaying cards; no fake global badges appear
   const h = offersHarness(async config => config.params.page === 1 ? offersResult(first, 'request-1', 1, 101) : offersResult([offer('last-bid')], 'request-1', 2, 101)); await h.settle();
   assert.equal(offerCards(h.tree).length, 101); assert.equal(offerCards(h.tree).at(-1).key, 'last-bid');
   assert.deepEqual(h.calls.filter(call => call.url.endsWith('/offers')).map(call => call.params.page), [1, 2]);
-  for (const badge of ['Lowest price', 'Earliest', 'Top rated']) assert.equal(text(h.tree).includes(badge), false); h.unmount();
+  for (const badge of ['Earliest', 'Top rated']) assert.equal(text(h.tree).includes(badge), false); h.unmount();
 });
 test('partial page failures and changing, duplicate or malformed pages show no partial offers', async () => {
   const first = Array.from({ length: 100 }, (_, i) => offer(`bid-${i}`));
