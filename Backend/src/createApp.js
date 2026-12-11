@@ -1,4 +1,5 @@
 import caseNotificationRoutes from './routes/caseNotificationRoutes.js';
+import { readProviderScore } from './controllers/providerScoreController.js';
 import caseDashboardRoutes from './routes/caseDashboardRoutes.js';
 import complaintRoutes from './routes/complaintRoutes.js';
 import { createWarrantyLocationRouter } from './routes/warrantyLocationRoutes.js';
@@ -46,6 +47,8 @@ export function createApp({ clientOrigin = process.env.CLIENT_URL, admin } = {})
   app.use("/api/customer/bookings", createBookingRouter("CUSTOMER"));
   app.get("/api/providers/:providerId/reviews", requireAuth, requireRole("CUSTOMER"), readProviderReviews);
   app.get("/api/provider/reviews", requireAuth, requireRole("PROVIDER"), readProviderReviews);
+  app.get("/api/providers/:providerId/score", requireAuth, requireRole("CUSTOMER"), readProviderScore);
+  app.get("/api/provider/score", requireAuth, requireRole("PROVIDER"), readProviderScore);
   app.use("/api/provider", providerRequestRoutes);
   return app;
 }
