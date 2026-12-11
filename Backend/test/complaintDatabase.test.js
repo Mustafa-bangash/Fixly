@@ -31,9 +31,12 @@ test('complaints on disposable PostgreSQL', { skip: !url, timeout: 90000 }, asyn
   await db.commission.create({ data: { paymentId: payment.id, commissionRate: 10, commissionAmount: 100, providerPayoutAmount: 900 } });
   await db.rating.create({ data: { jobId: job.id, customerId: customer.id, providerId: provider.id, stars: 5, writtenReview: 'Original review' } });
   await db.dispute.create({ data: { jobId: job.id, raisedById: customer.id, reason: 'Original concern' } });
+  for (const kind of ['PROVIDER_IDENTITY_MISMATCH', 'SERVICE_COMPLETION_CONCERN', 'CUSTOMER_PAYMENT_CONCERN', 'PROVIDER_PAYMENT_CONCERN']) await db.dispute.create({ data: { jobId: job.id, raisedById: kind === 'PROVIDER_PAYMENT_CONCERN' ? provider.id : customer.id, reason: 'Original structured concern', description: 'Submitted participant details', kind } });
   const warranty = await db.warranty.create({ data: { jobId: job.id, issuedAt: new Date('2000-01-01'), expiresAt: new Date('2000-01-08') } });
   const claim = await db.warrantyClaim.create({ data: { warrantyId: warranty.id, customerId: customer.id, description: 'Legacy claim', status: 'SUBMITTED', createdAt: new Date('2000-01-02') } });
-  await db.warrantyDispute.create({ data: { claimId: claim.id, raisedById: customer.id, providerId: provider.id, reason: 'PROVIDER_REJECTION', description: 'Original warranty dispute', submissionKey: randomUUID(), payloadHash: 'a'.repeat(64), snapshot: { version: 1 } } });
+  const warrantyKey = randomUUID();
+  const warrantyPhotos = await db.warrantyDisputeEvidence.create({ data: { claimId: claim.id, state: 'FINALIZED', submissionKey: warrantyKey, payloadHash: 'a'.repeat(64), description: 'Original warranty dispute', formats: ['png'], createdAt: new Date('2000-01-02'), finalizedAt: new Date('2000-01-02') } });
+  await db.warrantyDispute.create({ data: { evidenceId: warrantyPhotos.id, resolutionSummary: 'INTERNAL WARRANTY NOTE', claimId: claim.id, raisedById: customer.id, providerId: provider.id, reason: 'PROVIDER_REJECTION', description: 'Original warranty dispute', submissionKey: warrantyKey, payloadHash: 'a'.repeat(64), snapshot: { version: 1 } } });
   const actor = (u = customer) => ({ userId: u.id, role: u.role, session: { tokenVersion: 0 }, submissionKey: randomUUID() });
   const input = { category: 'SERVICE_CONDUCT', description: 'Please review this interaction.', context: { type: 'BID', id: bid.id } };
   const platform = { category: 'OTHER', description: 'Platform issue', context: { type: 'PLATFORM' } };
@@ -127,6 +130,10 @@ test('complaints on disposable PostgreSQL', { skip: !url, timeout: 90000 }, asyn
       const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'white' } }).png().withMetadata().toBuffer();
       const files = [{ buffer: png }], a = actor();
       const c = await service.submitComplaint(a, platform, files);
+      const { readCase } = await import('../src/services/caseDashboardService.js');
+      const privateCase = await readCase(actor(), 'COMPLAINT', c.complaint.id);
+      assert.equal(privateCase.evidence.photos.length, 1);
+      await assert.rejects(readCase(actor(provider), 'COMPLAINT', c.complaint.id), { status: 404 });
       assert.equal(c.complaint.evidence.photos.length, 1); assert.ok(c.complaint.evidence.photos[0].url.includes('authenticated'));
       await service.submitComplaint(a, platform, files); assert.equal(uploads, 1);
       assert.equal((await sharp(Buffer.concat(uploadedChunks)).metadata()).exif, undefined);
@@ -211,6 +218,69 @@ test('complaints on disposable PostgreSQL', { skip: !url, timeout: 90000 }, asyn
     // The new provider is a fixture, not an application mutation.
     before.User = await db.$queryRawUnsafe('SELECT to_jsonb(t) row FROM "User" t ORDER BY to_jsonb(t)::text');
     before.ProviderProfile = await db.$queryRawUnsafe('SELECT to_jsonb(t) row FROM "ProviderProfile" t ORDER BY to_jsonb(t)::text');
+  });
+  await t.test('unified cases preserve owner privacy and participant visibility across all disputes', async () => {
+    const cases = await import('../src/services/caseDashboardService.js');
+    const mine = (await service.submitComplaint(actor(), platform)).complaint;
+    await db.complaintEvent.create({ data: { complaintId: mine.id, kind: 'MESSAGE_ADDED', actorUserId: customer.id, submissionKey: randomUUID(), payloadHash: 'a'.repeat(64), metadata: { internalNote: 'DO NOT DISCLOSE THIS NOTE' } } });
+    const others = (await service.submitComplaint(actor(provider), platform)).complaint;
+    const list = await cases.listCases(actor(), { limit: '100' });
+    assert.ok(list.cases.some(c => c.source === 'COMPLAINT' && c.id === mine.id));
+    assert.ok(!list.cases.some(c => c.id === others.id));
+    const shared = list.cases.filter(c => c.source !== 'COMPLAINT');
+    for (const kind of ['PROVIDER_IDENTITY_MISMATCH', 'SERVICE_COMPLETION_CONCERN', 'CUSTOMER_PAYMENT_CONCERN', 'PROVIDER_PAYMENT_CONCERN', 'LEGACY_BOOKING_DISPUTE', 'PROVIDER_REJECTION']) assert.ok(shared.some(c => c.category === kind));
+    const providerCases = await cases.listCases(actor(provider), { limit: '100' });
+    assert.ok(!providerCases.cases.some(c => c.id === mine.id));
+    assert.equal(providerCases.cases.filter(c => c.source !== 'COMPLAINT').length, shared.length);
+    for (const c of shared) {
+      for (const who of [customer, provider]) {
+        const detail = await cases.readCase(actor(who), c.source, c.id);
+        if (c.source === 'WARRANTY_DISPUTE') {
+          const { getWarrantyDisputes } = await import('../src/services/warrantyDisputeService.js');
+          const original = await getWarrantyDisputes({ ...actor(who), bookingId: job.id, claimId: claim.id });
+          assert.ok(original.disputes.some(d => d.id === c.id));
+          assert.equal(detail.evidence.photos.length, 1); assert.ok(detail.evidence.photos[0].url.includes('warranty-dispute-evidence')); }
+        else assert.equal(detail.evidence, null);
+        assert.ok(!JSON.stringify(detail).includes('INTERNAL WARRANTY NOTE'));
+        assert.equal(detail.bookingId, job.id); assert.equal(detail.canWithdraw, false); assert.equal(detail.communication.enabled, false);
+        for (const secret of ['snapshot', 'resolvedBy', 'reviewedBy', 'resolutionSummary', 'payloadHash', 'submissionKey']) assert.ok(!JSON.stringify(detail).includes(secret));
+      }
+      await assert.rejects(cases.readCase(actor(outsider), c.source, c.id), { status: 404 });
+    }
+    await assert.rejects(cases.readCase(actor(provider), 'COMPLAINT', mine.id), { status: 404 });
+    await assert.rejects(cases.readCase(actor(outsider), 'COMPLAINT', mine.id), { status: 404 });
+    assert.equal((await cases.listCases(actor(outsider), { source: 'BOOKING_DISPUTE' })).pagination.total, 0);
+    const first = await cases.listCases(actor(), { source: 'BOOKING_DISPUTE', limit: '1', page: '1' });
+    const second = await cases.listCases(actor(), { source: 'BOOKING_DISPUTE', limit: '1', page: '2' });
+    assert.notEqual(first.cases[0].id, second.cases[0].id); assert.equal(first.pagination.total, shared.filter(c => c.source === 'BOOKING_DISPUTE').length);
+    const beyond = await cases.listCases(actor(), { source: 'BOOKING_DISPUTE', page: '1000' }); assert.equal(beyond.cases.length, 0); assert.equal(beyond.pagination.total, first.pagination.total);
+    const beforeRead = await snapshot();
+    await cases.readCase(actor(), 'COMPLAINT', mine.id); assert.deepEqual(await snapshot(), beforeRead);
+    // Reuse the existing lifecycle endpoint, then inspect its projection and public history.
+    const withdrawal = await http(customer, `/${mine.id}/withdraw`, 'POST', {});
+    assert.equal(withdrawal.status, 200);
+    const withdrawn = await cases.readCase(actor(), 'COMPLAINT', mine.id);
+    assert.ok(!JSON.stringify(withdrawn).includes('MESSAGE_ADDED'));
+    assert.ok(!JSON.stringify(withdrawn).includes('DO NOT DISCLOSE THIS NOTE'));
+    assert.equal(withdrawn.canWithdraw, false); assert.equal(withdrawn.status, 'WITHDRAWN');
+    assert.deepEqual(withdrawn.timeline.map(e => e.kind), ['CREATED', 'WITHDRAWN']);
+    assert.ok((await cases.listCases(actor(), { source: 'COMPLAINT', status: 'WITHDRAWN' })).cases.some(c => c.id === mine.id));
+    assert.ok(!(await cases.listCases(actor(), { status: 'ACTIVE', limit: '100' })).cases.some(c => c.id === mine.id));
+    for (const query of [{ source: 'bad' }, { status: 'bad' }, { page: 0 }, { limit: 101 }, { userId: outsider.id }]) await assert.rejects(cases.listCases(actor(), query), { status: 400 });
+    const token = jwt.sign({ id: customer.id, role: customer.role, tokenVersion: 0 }, process.env.JWT_SECRET);
+    const response = await fetch(base.replace('/complaints', '/cases'), { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(response.status, 200); assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    const apiCases = base.replace('/complaints', '/cases');
+    for (const c of shared) {
+      const allowed = await fetch(`${apiCases}/${c.source}/${c.id}`, { headers: { Authorization: `Bearer ${token}` } });
+      assert.equal(allowed.status, 200);
+      const denied = await fetch(`${apiCases}/${c.source}/${c.id}`, { headers: { Authorization: `Bearer ${jwt.sign({ id: outsider.id, role: outsider.role, tokenVersion: 0 }, process.env.JWT_SECRET)}` } });
+      assert.equal(denied.status, 404);
+    }
+    assert.equal((await fetch(apiCases)).status, 401);
+    assert.equal((await fetch(apiCases, { headers: { Authorization: `Bearer ${jwt.sign({ id: admin.id, role: admin.role, tokenVersion: 0 }, process.env.JWT_SECRET)}` } })).status, 403);
+    assert.equal((await fetch(`${apiCases}/COMPLAINT/${mine.id}?include=internalNotes`, { headers: { Authorization: `Bearer ${token}` } })).status, 400);
+
   });
   await t.test('all original marketplace business data remains unchanged', async () => { assert.deepEqual(await snapshot(), before); assert.equal(published, 0); });
 });

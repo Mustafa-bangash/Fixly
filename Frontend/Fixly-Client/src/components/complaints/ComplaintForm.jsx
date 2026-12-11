@@ -17,7 +17,7 @@ export function PhotoPreview({ photo, index, onRemove }) {
     <button type="button" className={secondary} onClick={onRemove}>Remove photo {index + 1}</button>
   </li>;
 }
-export default function ComplaintForm({ userId, initialType = 'PLATFORM', initialId = '', onNew }) {
+export default function ComplaintForm({ userId, initialType = 'PLATFORM', initialId = '', onNew, onView }) {
   const validType = Object.hasOwn(complaintTypes, initialType) ? initialType : 'PLATFORM';
   const [type, setType] = useState(validType);
   const [lookupId, setLookupId] = useState(complaintUuid(initialId) ? initialId.toLowerCase() : '');
@@ -109,6 +109,7 @@ export default function ComplaintForm({ userId, initialType = 'PLATFORM', initia
     <p>{saved.status === 'WITHDRAWN' ? 'This earlier complaint was withdrawn. No new complaint was created.' : 'Your private complaint was saved. The reported user has not been notified.'}</p>
     <p className="wrap-break-word text-sm">Reference: {saved.id}</p>
     <p className="text-sm">Submissions cannot be edited. No booking, payment or account state has changed.</p>
+    {onView && <button type="button" className={secondary} onClick={() => onView(saved.id)}>View complaint details</button>}
     <button type="button" className={secondary} onClick={onNew}>Submit a separate complaint</button>
   </section>;
   if (!metadata || metadata.error) return <div role={metadata?.error ? 'alert' : 'status'} className="space-y-3">

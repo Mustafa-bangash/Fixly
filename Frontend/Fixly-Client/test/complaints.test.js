@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -192,4 +193,11 @@ test('role-guarded routes and contextual entry points use the shared submission 
   }
   const header = await readFile(new URL('../src/layouts/Header.jsx', import.meta.url), 'utf8');
   assert.equal((header.match(/to=\{isProvider \? ROUTES.providerComplaintSubmission : ROUTES.customerComplaintSubmission\}/g) ?? []).length, 2);
+});
+
+test('confirmed submission receipt can open its authorized case detail', async () => {
+  let viewed;
+  const h = harness({ componentProps: { userId: randomUUID(), onNew() {}, onView: id => { viewed = id; } } });
+  await h.flush(); fill(h); await submit(h); await h.flush();
+  h.button('View complaint details').props.onClick(); assert.ok(viewed); h.unmount();
 });

@@ -80,3 +80,7 @@ Reproduce frontend checks from `Frontend/Fixly-Client` with `node --test --test-
 Browser/device acceptance has not been performed. Check both roles at phone and desktop widths, keyboard/screen-reader labels and focus, contextual navigation, empty/foreign links, photo selection/camera/preview/removal, slow uploads, lost responses and same-tab retry with the same original files. Verify actual private cloud storage with deployment credentials separately; automated tests mock storage transport while exercising real decoding and PostgreSQL.
 
 Frontend tests follow the repository's transformed-component/hook harness; they do not replace a real browser accessibility or camera test. No new dependencies or external services were introduced. Category availability and source eligibility can change after loading; the backend remains authoritative and the form shows its rejection. Withdrawal and post-submission case management remain backend-only until a later interface increment. Future unified dashboards, Admin review/disclosure policies, notifications and communication must retain the private complaint boundary.
+
+## Increment 3 integration
+
+The [unified Complaints and Disputes dashboard](complaints-disputes-dashboard.md) adds private complaint history/details/withdrawal and participant-scoped structured-dispute projections through read-only `/api/cases` APIs. Existing submission, authorization and lifecycle rules remain unchanged; no schema migration is added.

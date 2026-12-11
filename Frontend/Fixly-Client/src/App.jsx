@@ -1,3 +1,5 @@
+import CasesDashboardPage from './pages/complaints/CasesDashboardPage.jsx';
+import CaseDetailsPage from './pages/complaints/CaseDetailsPage.jsx';
 import ComplaintSubmissionPage from './pages/complaints/ComplaintSubmissionPage.jsx';
 import WarrantyRepairTrackingPage from './pages/bookings/WarrantyRepairTrackingPage.jsx';
 import WarrantiesPage from './pages/bookings/WarrantiesPage.jsx';
@@ -95,6 +97,8 @@ const router = createBrowserRouter([
       {
         element: <CustomerOnlyRoute />,
         children: [
+          { path: ROUTES.customerCases, element: <CasesDashboardPage /> },
+          { path: ROUTES.customerCaseDetail, element: <CaseDetailsPage /> },
           { path: ROUTES.customerComplaintSubmission, element: <ComplaintSubmissionPage /> },
           { path: ROUTES.customerWarrantyTracking, element: <WarrantyRepairTrackingPage /> },
           { path: ROUTES.customerWarranties, element: <WarrantiesPage /> },
@@ -122,6 +126,8 @@ const router = createBrowserRouter([
       {
         element: <ProviderOnlyRoute />,
         children: [
+          { path: ROUTES.providerCases, element: <CasesDashboardPage role="provider" /> },
+          { path: ROUTES.providerCaseDetail, element: <CaseDetailsPage role="provider" /> },
           { path: ROUTES.providerComplaintSubmission, element: <ComplaintSubmissionPage /> },
           { path: ROUTES.providerOnboarding, element: <ProviderOnboardingPage /> },
           { path: ROUTES.providerDashboard, element: <ProviderDashboardPage /> },

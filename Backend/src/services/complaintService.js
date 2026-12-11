@@ -166,3 +166,6 @@ export async function listComplaintInteractions(actor, query = {}) {
     return { interactions: rows.slice(0, limit), page, limit, hasMore: rows.length > limit };
   });
 }
+
+// Shared read authorization for private case projections; keeps moderation/session rules identical.
+export { session as validateCaseSession };
