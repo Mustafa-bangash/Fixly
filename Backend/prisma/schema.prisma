@@ -11,6 +11,10 @@ datasource db {
 }
 
 model User {
+ complaints Complaint[] @relation("ComplaintOwner")
+ reportedComplaints Complaint[] @relation("ComplaintTarget")
+ complaintEvidence ComplaintEvidence[]
+ complaintEvents ComplaintEvent[]
   adminStaff      AdminStaff?
   id              String   @id @default(uuid())
   role            Role
@@ -1151,6 +1155,8 @@ model ProviderModerationDelivery {
 }
 
 model AdminStaff {
+ complaintReviews Complaint[]
+ complaintActions ComplaintEvent[]
   skillAssessments ProviderSkillAssessment[]
   userId              String    @id
   user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -1223,4 +1229,74 @@ model ProviderActivityAccessAudit {
   endpoint   String
   filters    Json
   createdAt  DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+}
+
+enum ComplaintStatus {
+ SUBMITTED
+ UNDER_REVIEW
+ ESCALATED
+ RESOLVED
+ CLOSED
+ WITHDRAWN
+}
+model Complaint {
+ reviewerStaffId String?
+ reviewerStaff AdminStaff? @relation(fields: [reviewerStaffId], references: [userId], onDelete: Restrict)
+ id String @id @default(uuid())
+ complainantId String
+ complainant User @relation("ComplaintOwner", fields: [complainantId], references: [id], onDelete: Restrict)
+ reportedUserId String?
+ reportedUser User? @relation("ComplaintTarget", fields: [reportedUserId], references: [id], onDelete: Restrict)
+ contextType String
+ sourceId String?
+ requestId String?
+ providerId String?
+ interactionKey String?
+ category String
+ description String
+ snapshot Json
+ submissionKey String
+ payloadHash String
+ evidenceId String? @unique
+ evidence ComplaintEvidence? @relation(fields: [evidenceId], references: [id], onDelete: Restrict)
+ status ComplaintStatus @default(SUBMITTED)
+ createdAt DateTime @default(now()) @db.Timestamptz(3)
+ withdrawnAt DateTime? @db.Timestamptz(3)
+ reviewStartedAt DateTime? @db.Timestamptz(3)
+ closedAt DateTime? @db.Timestamptz(3)
+ events ComplaintEvent[]
+ @@unique([complainantId, submissionKey])
+ @@index([complainantId, createdAt, id])
+}
+model ComplaintEvidence {
+ id String @id @default(uuid())
+ complainantId String
+ complainant User @relation(fields: [complainantId], references: [id], onDelete: Restrict)
+ category String
+ reservationKey String
+ submissionKey String
+ payloadHash String
+ description String
+ formats String[]
+ state RepairEvidenceState @default(UPLOADING)
+ createdAt DateTime @default(now()) @db.Timestamptz(3)
+ finalizedAt DateTime? @db.Timestamptz(3)
+ cleanupAt DateTime? @db.Timestamptz(3)
+ complaint Complaint?
+ @@index([cleanupAt])
+}
+model ComplaintEvent {
+ id String @id @default(uuid())
+ complaintId String
+ complaint Complaint @relation(fields: [complaintId], references: [id], onDelete: Restrict)
+ kind String
+ actorStaffId String?
+ staffActor AdminStaff? @relation(fields: [actorStaffId], references: [userId], onDelete: Restrict)
+ actorUserId String?
+ actor User? @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+ submissionKey String
+ payloadHash String
+ metadata Json
+ createdAt DateTime @default(now()) @db.Timestamptz(3)
+ @@unique([complaintId, kind, submissionKey])
 }

@@ -30,6 +30,7 @@ export function signedPrivateEvidence(batch, assetId, now = Date.now()) {
 export async function cleanPrivateEvidence(kind) {
   // Fixed identifiers only: never interpolate request input into database identifiers.
   const config = {
+    complaint: { table: 'ComplaintEvidence', model: 'complaintEvidence', prefix: 'fixly/complaint-evidence' },
     booking: { table: 'RepairEvidence', model: 'repairEvidence', prefix: 'fixly/repair-evidence' },
     dispute: { table: 'WarrantyDisputeEvidence', model: 'warrantyDisputeEvidence', prefix: 'fixly/warranty-dispute-evidence' },
     warranty: { table: 'WarrantyRepairEvidence', model: 'warrantyRepairEvidence', prefix: 'fixly/warranty-repair-evidence' },

@@ -1,3 +1,4 @@
+import complaintRoutes from './routes/complaintRoutes.js';
 import { createWarrantyLocationRouter } from './routes/warrantyLocationRoutes.js';
 import { createWarrantyRouter } from "./routes/warrantyRoutes.js";
 import { readProviderReviews } from "./controllers/reviewController.js";
@@ -27,6 +28,7 @@ export function createApp({ clientOrigin = process.env.CLIENT_URL, admin } = {})
   }));
   app.use(express.json());
 
+  app.use("/api/complaints", complaintRoutes);
   app.use("/api/upload", uploadRoutes);
   app.use("/api/auth", authRoutes);
   app.use("/api/profile", profileRoutes);
