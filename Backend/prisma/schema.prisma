@@ -11,6 +11,8 @@ datasource db {
 }
 
 model User {
+  maintenancePreferences MaintenancePreference[]
+  maintenanceCycles MaintenanceCycle[]
  caseNotificationDeliveries CaseNotificationDelivery[]
  complaints Complaint[] @relation("ComplaintOwner")
  reportedComplaints Complaint[] @relation("ComplaintTarget")
@@ -106,6 +108,8 @@ model ProviderProfile {
 }
 
 model ServiceCategory {
+  maintenanceSourceRules MaintenanceRule[] @relation("MaintenanceSourceCategory")
+  maintenanceTargetRules MaintenanceRule[] @relation("MaintenanceTargetCategory")
   id                            String  @id @default(uuid())
   name                          String  @unique
   description                   String?
@@ -131,6 +135,8 @@ enum ServiceCatalogStatus {
 }
 
 model ServiceSubcategory {
+  maintenanceSourceRules MaintenanceRule[] @relation("MaintenanceSourceService")
+  maintenanceTargetRules MaintenanceRule[] @relation("MaintenanceTargetService")
   id             String               @id @default(uuid())
   categoryId     String
   category       ServiceCategory      @relation(fields: [categoryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -482,6 +488,7 @@ enum BidStatus {
 }
 
 model Job {
+  maintenanceCycles MaintenanceCycle[]
   id               String          @id @default(uuid())
   requestId        String          @unique
   request          RepairRequest   @relation(fields: [requestId], references: [id])
@@ -995,6 +1002,7 @@ model Commission {
 }
 
 model Notification {
+  maintenanceDelivery MaintenanceDelivery?
  caseDelivery CaseNotificationDelivery?
   moderationDelivery CustomerModerationDelivery?
   id        String           @id @default(uuid())
@@ -1015,6 +1023,90 @@ enum NotificationType {
   REMINDER
   WARRANTY_EXPIRY
   CASE_UPDATE
+}
+
+// These tables intentionally do not backfill or replace legacy MaintenanceReminder rows.
+model MaintenanceRule {
+  id String @id @default(uuid())
+  kind String
+  name String
+  active Boolean @default(false)
+  revision Int @default(1)
+  sourceCategoryId String?
+  sourceCategory ServiceCategory? @relation("MaintenanceSourceCategory", fields: [sourceCategoryId], references: [id], onDelete: Restrict)
+  sourceSubcategoryId String?
+  sourceSubcategory ServiceSubcategory? @relation("MaintenanceSourceService", fields: [sourceCategoryId, sourceSubcategoryId], references: [categoryId, id], onDelete: Restrict)
+  targetCategoryId String
+  targetCategory ServiceCategory @relation("MaintenanceTargetCategory", fields: [targetCategoryId], references: [id], onDelete: Restrict)
+  targetSubcategoryId String?
+  targetSubcategory ServiceSubcategory? @relation("MaintenanceTargetService", fields: [targetCategoryId, targetSubcategoryId], references: [categoryId, id], onDelete: Restrict)
+  intervalMonths Int?
+  intervalDays Int?
+  startsOn DateTime @db.Date
+  endsOn DateTime? @db.Date
+  historicalFrom DateTime? @db.Date
+  seasonStartMonth Int?
+  seasonStartDay Int?
+  seasonEndMonth Int?
+  seasonEndDay Int?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  cycles MaintenanceCycle[]
+  @@index([active, id])
+}
+
+model MaintenancePreference {
+  customerId String
+  customer User @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  kind String
+  inApp Boolean
+  email Boolean @default(false)
+  emailConsentAt DateTime? @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  @@id([customerId, kind])
+}
+
+model MaintenanceCycle {
+  id String @id @default(uuid())
+  customerId String
+  customer User @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  ruleId String
+  rule MaintenanceRule @relation(fields: [ruleId], references: [id], onDelete: Restrict)
+  kind String
+  sourceJobId String?
+  sourceJob Job? @relation(fields: [sourceJobId], references: [id], onDelete: Restrict)
+  occurrenceKey String
+  dueOn DateTime @db.Date
+  issuedAt DateTime @db.Timestamptz(3)
+  dismissedAt DateTime? @db.Timestamptz(3)
+  followUpDueOn DateTime? @db.Date
+  followUpStatus String @default("NOT_APPLICABLE")
+  deliveries MaintenanceDelivery[]
+  @@unique([customerId, ruleId, occurrenceKey])
+  @@index([customerId, kind, issuedAt])
+  @@index([customerId, ruleId, followUpStatus])
+}
+
+model MaintenanceDelivery {
+  id String @id @default(uuid())
+  cycleId String
+  cycle MaintenanceCycle @relation(fields: [cycleId], references: [id], onDelete: Restrict)
+  phase String
+  businessDate DateTime @db.Date
+  createdAt DateTime @db.Timestamptz(3)
+  notificationId String? @unique
+  notification Notification? @relation(fields: [notificationId], references: [id], onDelete: Restrict)
+  emailState String @default("NONE")
+  emailConsentAt DateTime? @db.Timestamptz(3)
+  @@unique([cycleId, phase])
+  @@index([businessDate, cycleId])
+}
+
+model MaintenanceEngineState {
+  id String @id
+  activeDay DateTime? @db.Date
+  lastCompletedDay DateTime? @db.Date
+  ruleCursor String @default("")
+  customerCursor String?
 }
 
 model Dispute {
