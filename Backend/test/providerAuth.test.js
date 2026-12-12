@@ -18,7 +18,7 @@ import { signupLimiter, loginLimiter, otpRequestLimiter, otpVerifyLimiter, pendi
 const networkFetch = globalThis.fetch;
 const envNames = ['JWT_SECRET', 'JWT_EXPIRES_IN', 'BREVO_API_KEY', 'BREVO_SENDER_EMAIL', 'NODE_ENV'];
 const previousEnv = Object.fromEntries(envNames.map(key => [key, process.env[key]]));
-const originals = { user: {}, otpCode: {}, pendingProviderRegistration: {}, transaction: prisma.$transaction };
+const originals = { user: {}, otpCode: {}, pendingProviderRegistration: {}, transaction: prisma.$transaction, quotaSafetyUpdate: prisma.emailQuotaSafety.updateMany };
 let pending, users, profiles, codes, sent, mailMode, conflict, databaseFailure, failUserUpdate;
 let server, base, nextId, lockTail = Promise.resolve();
 const signup = { fullName: ' Test Provider ', email: ' Provider@Example.com ', phone: '03001234567', password: 'OriginalPassword!' };
@@ -62,6 +62,7 @@ function quiet(method, action) {
 const wrongCode = code => code === '111111' ? '222222' : '111111';
 
 before(async () => {
+  prisma.emailQuotaSafety.updateMany = async () => ({});
   process.env.JWT_SECRET = 'isolated-provider-auth-test-secret';
   process.env.JWT_EXPIRES_IN = '1h';
   process.env.BREVO_API_KEY = 'fake-brevo-key';
@@ -165,6 +166,7 @@ after(async () => {
   globalThis.fetch = networkFetch;
   for (const model of ['user', 'otpCode', 'pendingProviderRegistration']) Object.assign(prisma[model], originals[model]);
   prisma.$transaction = originals.transaction;
+  prisma.emailQuotaSafety.updateMany = originals.quotaSafetyUpdate;
   for (const key of envNames) {
     if (previousEnv[key] === undefined) delete process.env[key]; else process.env[key] = previousEnv[key];
   }

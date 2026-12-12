@@ -1,3 +1,4 @@
+import maintenanceEmailRoutes from './routes/maintenanceEmailRoutes.js';
 import caseNotificationRoutes from './routes/caseNotificationRoutes.js';
 import maintenanceReminderRoutes from './routes/maintenanceReminderRoutes.js';
 import { readProviderScore } from './controllers/providerScoreController.js';
@@ -32,6 +33,7 @@ export function createApp({ clientOrigin = process.env.CLIENT_URL, admin } = {})
   }));
   app.use(express.json());
 
+  app.use("/api/maintenance-email", maintenanceEmailRoutes);
   app.use("/api/case-notifications", caseNotificationRoutes);
   app.use('/api/customer/maintenance-reminders', maintenanceReminderRoutes);
   app.use("/api/cases", caseDashboardRoutes);

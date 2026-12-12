@@ -1,19 +1,20 @@
 
 import "dotenv/config";
 
-const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
+import { brevoRequest } from './brevoTransport.js';
+import { reserveEssentialUsage, finishUsage } from './emailQuotaService.js';
 
-export function postBrevoEmail(emailData, apiKey) {
-  return fetch(BREVO_API_URL, {
-    method: "POST",
-    headers: {
-      "accept": "application/json",
-      "api-key": apiKey,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify(emailData),
-    signal: AbortSignal.timeout(10000),
-  });
+export async function postBrevoEmail(emailData, apiKey) {
+  const units = ['to', 'cc', 'bcc'].reduce((n, key) => n + (emailData[key]?.length ?? 0), 0);
+  const usage = await reserveEssentialUsage(Math.max(1, units));
+  try {
+    const response = await brevoRequest('/smtp/email', { method: 'POST', body: emailData, apiKey });
+    await finishUsage(usage?.id, response.ok ? 'ACCEPTED' : response.status >= 500 ? 'UNKNOWN' : 'REJECTED');
+    return response;
+  } catch {
+    await finishUsage(usage?.id, 'UNKNOWN');
+    throw new Error('Email provider unavailable');
+  }
 }
 
 /**

@@ -418,6 +418,8 @@ test('customer preferences require a separate consent choice before enabling ema
  const preferences = {DIRECT:{inApp:true,email:false},RELATED:{inApp:false,email:false},SEASONAL:{inApp:false,email:false}};
  const h = harness(Preferences, {initialResponse:async()=>({preferences})});
  assert.match(text(h.tree), /Loading preferences/); await h.settle();
+ assert.match(text(h.tree), /Email reminders are sent when delivery is enabled and capacity is available/);
+ assert.match(text(h.tree), /unsubscribe from each email type/);
  const boxes = () => all(h.tree,n=>n.type==='input' && n.props.type==='checkbox');
  assert.equal(boxes()[2].props.disabled,true);
  boxes()[1].props.onChange({target:{checked:true}}); h.render();

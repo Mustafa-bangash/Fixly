@@ -1,3 +1,4 @@
+import { startMaintenanceEmailScheduler } from './services/maintenanceEmailService.js';
 import { registerCaseNotificationSocket } from './services/caseNotificationSocket.js';
 import { startMaintenanceReminderScheduler } from './services/maintenanceReminderEngine.js';
 import { startCaseNotificationDelivery } from './services/caseNotificationService.js';
@@ -36,6 +37,7 @@ const io = new Server(server, {
 registerChatSocket(io);
 startCaseNotificationDelivery(registerCaseNotificationSocket(io));
 startMaintenanceReminderScheduler();
+startMaintenanceEmailScheduler();
 Object.assign(app.locals, registerLiveLocationSocket(io));
 function cleanTracking() {
   pruneBookingRoutes();

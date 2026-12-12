@@ -1087,6 +1087,7 @@ model MaintenanceCycle {
 }
 
 model MaintenanceDelivery {
+  emailDispatch MaintenanceEmailDispatch?
   id String @id @default(uuid())
   cycleId String
   cycle MaintenanceCycle @relation(fields: [cycleId], references: [id], onDelete: Restrict)
@@ -1413,4 +1414,40 @@ model CaseNotificationDelivery {
  @@unique([userId, eventKey])
  @@index([dispatchedAt, availableAt])
  @@index([userId, createdAt, notificationId])
+}
+
+model MaintenanceEmailDispatch {
+  id String @id @default(uuid())
+  deliveryId String @unique
+  delivery MaintenanceDelivery @relation(fields: [deliveryId], references: [id], onDelete: Restrict)
+  state String @default("READY")
+  stage String @default("LIST")
+  attempts Int @default(0)
+  sendAttempts Int @default(0)
+  notBefore DateTime @default(now()) @db.Timestamptz(3)
+  leaseUntil DateTime? @db.Timestamptz(3)
+  listId Int? @unique
+  campaignId Int? @unique
+  acceptedAt DateTime? @db.Timestamptz(3)
+  deliveredAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  usage EmailUsage[]
+  @@index([state, notBefore])
+}
+
+model EmailUsage {
+  id String @id @default(uuid())
+  kind String
+  units Int
+  state String @default("RESERVED")
+  dispatchId String?
+  dispatch MaintenanceEmailDispatch? @relation(fields: [dispatchId], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  @@index([createdAt, kind])
+}
+
+model EmailQuotaSafety {
+  id String @id
+  safeAfter DateTime @db.Timestamptz(3)
 }

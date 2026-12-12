@@ -23,7 +23,7 @@ export default function MaintenancePreferences() {
   }
   return <section className="space-y-4 rounded-xl border border-line bg-white p-6" aria-label="Maintenance notification preferences">
     <h2 className="text-lg font-bold">Maintenance notifications</h2>
-    <p className="text-sm text-muted">Choose each channel independently. Email delivery is not available yet. Essential account, booking and dispute alerts are unaffected.</p>
+    <p className="text-sm text-muted">Choose each channel independently. Email reminders are sent when delivery is enabled and capacity is available. You can unsubscribe from each email type using its email link. Essential account, booking and dispute alerts are unaffected.</p>
     {error && <p role="alert">{error} <button type="button" onClick={() => setAttempt(n => n + 1)}>Reload preferences</button></p>}
     {!preferences && !error && <p role="status">Loading preferences…</p>}
     {preferences && Object.entries(maintenanceLabels).map(([kind, label]) => <fieldset key={kind} disabled={busy} className="space-y-3 border-t border-line py-3">

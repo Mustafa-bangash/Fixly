@@ -51,6 +51,9 @@ export async function updateMaintenancePreferences(actor, body) {
         emailConsentAt: patch.email === false ? null : patch.email === true ? before.emailConsentAt ?? new Date() : before.emailConsentAt };
       await tx.maintenancePreference.upsert({ where: { customerId_kind: { customerId: actor.userId, kind } },
         create: { customerId: actor.userId, kind, ...value }, update: value });
+      if (!value.email) await tx.maintenanceEmailDispatch.updateMany({
+        where: { state: 'READY', delivery: { cycle: { customerId: actor.userId, kind } } }, data: { state: 'CANCELLED' },
+      });
       if (!value.email) await tx.maintenanceDelivery.updateMany({
         where: { cycle: { customerId: actor.userId, kind }, emailState: 'PREPARED' }, data: { emailState: 'CANCELLED' },
       });
@@ -105,6 +108,7 @@ export async function dismissMaintenanceNotification(actor, id) {
       dismissedAt: delivery.cycle.dismissedAt ?? new Date(),
       ...(delivery.cycle.followUpStatus === 'PENDING' && { followUpStatus: 'SUPPRESSED' }),
     } });
+    await tx.maintenanceEmailDispatch.updateMany({ where: { state: 'READY', delivery: { cycleId: delivery.cycleId } }, data: { state: 'CANCELLED' } });
     await tx.maintenanceDelivery.updateMany({ where: { cycleId: delivery.cycleId, emailState: 'PREPARED' }, data: { emailState: 'CANCELLED' } });
     await tx.notification.updateMany({ where: { userId: actor.userId, maintenanceDelivery: { cycleId: delivery.cycleId } }, data: { isRead: true } });
     return { id, dismissed: true };

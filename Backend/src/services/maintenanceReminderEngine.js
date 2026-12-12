@@ -14,7 +14,7 @@ async function recordDelivery(tx, cycle, preference, phase, today, now) {
     emailConsentAt: preference.email ? preference.emailConsentAt : null } });
 }
 
-async function latestEligibleJob(tx, customerId, rule, now) {
+export async function latestEligibleJob(tx, customerId, rule, now) {
   // Original Jobs only: warranty revisits are stored in WarrantyRepairJourney.
   return tx.job.findFirst({ where: { customerId, status: 'COMPLETED', serviceOutcome: 'RESOLVED',
     outcomeReportedAt: { not: null }, completedAt: { gte: businessStart(dayString(rule.historicalFrom ?? rule.startsOn)), lte: now },
@@ -24,7 +24,7 @@ async function latestEligibleJob(tx, customerId, rule, now) {
   }, orderBy: [{ completedAt: 'desc' }, { id: 'desc' }], select: { id: true, completedAt: true } });
 }
 
-async function hasApplicableBooking(tx, customerId, rule, after) {
+export async function hasApplicableBooking(tx, customerId, rule, after) {
   return Boolean(await tx.job.findFirst({ where: { customerId, confirmedAt: { gt: after },
     request: { categoryId: rule.targetCategoryId,
       ...(rule.targetSubcategoryId && { subcategoryId: rule.targetSubcategoryId }) },
