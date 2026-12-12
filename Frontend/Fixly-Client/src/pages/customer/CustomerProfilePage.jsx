@@ -1,3 +1,4 @@
+import MaintenancePreferences from '../../components/notifications/MaintenancePreferences.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
@@ -146,6 +147,7 @@ function ProfileForm({ profile, busy, error, success }) {
           </div>
         </fieldset>
       </form>
+      <MaintenancePreferences key={profile.id} />
     </>
   );
 }

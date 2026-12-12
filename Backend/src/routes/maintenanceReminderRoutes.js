@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { requireAuth, requireRole } from '../middleware/authMiddleware.js';
-import { dismissMaintenanceNotification, getMaintenancePreferences, listMaintenanceNotifications, updateMaintenancePreferences } from '../services/maintenanceReminderService.js';
+import { readMaintenanceNotification, dismissMaintenanceNotification, getMaintenancePreferences, listMaintenanceNotifications, updateMaintenancePreferences } from '../services/maintenanceReminderService.js';
 import { AppError } from '../utils/apperror.js';
 
 const router = Router();
@@ -14,6 +14,11 @@ const handle = operation => async (req, res, next) => { try { res.json(await ope
 router.get('/preferences', handle(req => { emptyQuery(req); return getMaintenancePreferences(actor(req)); }));
 router.patch('/preferences', writeLimit, handle(req => { emptyQuery(req); return updateMaintenancePreferences(actor(req), req.body); }));
 router.get('/notifications', handle(req => listMaintenanceNotifications(actor(req), req.query)));
+router.post('/notifications/:id/read', writeLimit, handle(req => {
+  emptyQuery(req);
+  if (req.body !== undefined && (!req.body || Array.isArray(req.body) || typeof req.body !== 'object' || Object.keys(req.body).length)) throw new AppError('Read action takes no fields.');
+  return readMaintenanceNotification(actor(req), req.params.id);
+}));
 router.post('/notifications/:id/dismiss', writeLimit, handle(req => {
   emptyQuery(req);
   if (req.body !== undefined && (!req.body || Array.isArray(req.body) || typeof req.body !== 'object' || Object.keys(req.body).length)) {

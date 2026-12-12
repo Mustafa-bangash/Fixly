@@ -350,3 +350,79 @@ test('does not save an unconfirmed pin and sends a confirmed pin with the draft'
  assert.equal(saved.latitude,33.68);
  assert.equal(saved.longitude,73.03);
 });
+
+test('maintenance navigation selects an available service and never creates a draft automatically', async () => {
+ const catalog = categories.map(c => ({ ...c, subcategories: c.id === 'plumbing-id' ? [{ id: 'pipe-service', name: 'Pipe repair' }] : [] }));
+ const h = harness(Page, { search: '?categoryId=plumbing-id&subcategoryId=pipe-service', initialResponse: async config => {
+  if (config.url === '/repair-requests/categories') return { categories: catalog };
+  if (config.url === '/profile/me') return { profile: { customerProfile: {} } };
+  return { draft };
+ } });
+ await h.settle();
+ assert.equal(all(h.tree, n => n.props?.id === 'categoryId')[0].props.value, 'plumbing-id');
+ assert.equal(all(h.tree, n => n.props?.id === 'subcategoryId')[0].props.value, 'pipe-service');
+ assert.equal(h.calls.some(c => c.method === 'post'), false);
+ for (const [id, value] of Object.entries(fields)) if (['description', 'serviceArea', 'detailedAddress'].includes(id)) h.input(id, value);
+ await h.save();
+ assert.equal(JSON.parse(h.calls.find(c => c.url === '/repair-requests/drafts').data).subcategoryId, 'pipe-service');
+});
+test('maintenance links suppress unavailable services and changing category clears selected service', async () => {
+ const h = harness(Page, { search: '?categoryId=plumbing-id&subcategoryId=unavailable' });
+ await h.settle();
+ assert.equal(all(h.tree, n => n.props?.id === 'subcategoryId')[0].props.value, '');
+ h.input('categoryId', 'electrical-id');
+ assert.equal(all(h.tree, n => n.props?.id === 'subcategoryId')[0].props.value, '');
+});
+
+const maintenanceApiUrl = url((await source('../src/api/maintenanceApi.js')).replace("'./axiosInstance.js'", JSON.stringify(apiUrl)));
+const maintenanceMapping = {
+ '../../api/maintenanceApi.js': maintenanceApiUrl,
+ '../../utils/maintenanceNotifications.js': import.meta.resolve('../src/utils/maintenanceNotifications.js'),
+ '../../api/caseNotificationApi.js': url("export const getCaseNotifications=async()=>({unreadCount:2});"),
+ '../../hooks/useCaseUpdates.js': url("export const useCaseUpdates=()=>{};"),
+ './CaseNotificationLink.jsx': url("export default function CaseLink(){return null;}"),
+};
+const Alerts = await compile('../src/components/notifications/CustomerAlerts.jsx', maintenanceMapping);
+const Preferences = await compile('../src/components/notifications/MaintenancePreferences.jsx', maintenanceMapping);
+test('customer popup supports count, loading, error recovery, pagination, read and dismissal', async () => {
+ const original = globalThis.document;
+ globalThis.document = { addEventListener(){}, removeEventListener(){} };
+ try {
+  let unread = 1, dismissed = false;
+  const h = harness(Alerts, { initialResponse: async config => {
+   if(config.method === 'post') { unread = 0; if(config.url.endsWith('/dismiss')) dismissed = true; return {}; }
+   return { unreadCount:unread, notifications:dismissed ? [] : [{id:'notice',kind:'RELATED',category:{id:'plumbing-id',name:'Plumbing'},service:null,isRead:!unread,createdAt:'2026-12-12'}],
+    pagination:{page:config.params.page,totalPages:2} };
+  }});
+  await h.settle();
+  assert.match(all(h.tree,n=>n.props?.['aria-label']==='3 unread notifications').map(text).join(''), /3/);
+  all(h.tree,n=>n.type==='button' && n.props['aria-expanded']!==undefined)[0].props.onClick(); h.render();
+  assert.match(text(h.tree), /Loading reminders/);
+  await h.settle();
+  assert.match(text(h.tree), /Optional promotion/);
+  await h.button('Mark read').props.onClick(); h.render(); await h.settle();
+  assert.ok(all(h.tree,n=>n.props?.['aria-label']==='2 unread notifications').length);
+  h.button('Next').props.onClick(); h.render(); await h.settle();
+  assert.match(text(h.tree), /Page\s+2\s+of\s+2/);
+  await h.button('Dismiss').props.onClick(); h.render(); await h.settle();
+  assert.match(text(h.tree), /No maintenance notifications/);
+  h.respond(async()=>{throw new Error('offline');});
+  h.button('Refresh reminders').props.onClick(); h.render(); await h.settle();
+  assert.match(text(h.tree), /Unable to load reminders/);
+  h.respond(async()=>({unreadCount:0,notifications:[],pagination:{page:1,totalPages:0}}));
+  h.button('Refresh reminders').props.onClick(); h.render(); await h.settle();
+  assert.match(text(h.tree), /No maintenance notifications/);
+ } finally { globalThis.document = original; }
+});
+test('customer preferences require a separate consent choice before enabling email', async () => {
+ const preferences = {DIRECT:{inApp:true,email:false},RELATED:{inApp:false,email:false},SEASONAL:{inApp:false,email:false}};
+ const h = harness(Preferences, {initialResponse:async()=>({preferences})});
+ assert.match(text(h.tree), /Loading preferences/); await h.settle();
+ const boxes = () => all(h.tree,n=>n.type==='input' && n.props.type==='checkbox');
+ assert.equal(boxes()[2].props.disabled,true);
+ boxes()[1].props.onChange({target:{checked:true}}); h.render();
+ assert.equal(boxes()[2].props.disabled,false);
+ await boxes()[2].props.onChange({target:{checked:true}}); h.render();
+ const patch = h.calls.find(c=>c.method==='patch');
+ assert.deepEqual(JSON.parse(patch.data),{preferences:{DIRECT:{email:true,emailConsent:true}}});
+});

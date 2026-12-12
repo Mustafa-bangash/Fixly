@@ -88,7 +88,7 @@ export default function CreateRepairRequestPage() {
   const { search } = useLocation();
   const userId = useSelector(selectCurrentUser)?.id;
   const resumeId = new URLSearchParams(search).get('draft');
-  return userId && <RepairRequestForm key={`${userId}:${resumeId ?? ''}`} userId={userId} resumeId={resumeId} />;
+  return userId && <RepairRequestForm key={`${userId}:${search}`} userId={userId} resumeId={resumeId} />;
 }
 
 function RepairRequestForm({ userId, resumeId }) {
@@ -107,6 +107,7 @@ function RepairRequestForm({ userId, resumeId }) {
   const [expired, setExpired] = useState(false);
   const [categories, setCategories] = useState([]);
   const [categoryId, setCategoryId] = useState('');
+  const [subcategoryId, setSubcategoryId] = useState('');
   const [description, setDescription] = useState('');
   const [isComplexJob, setIsComplexJob] = useState(false);
 
@@ -188,7 +189,10 @@ function RepairRequestForm({ userId, resumeId }) {
           if (!Array.isArray(result.categories)) throw new Error('Invalid category response');
           const approved = approvedServiceCategories(result.categories);
           setCategories(approved);
-          setCategoryId(current => current || categoryFromContext(approved, initialContext.current));
+          const selected = categoryFromContext(approved, initialContext.current);
+          setCategoryId(current => current || selected);
+          const service = new URLSearchParams(initialContext.current).get('subcategoryId');
+          setSubcategoryId(approved.find(c => c.id === selected)?.subcategories?.find(s => s.id === service)?.id || '');
         }
       } catch (err) {
         if (!cancelled) {
@@ -375,6 +379,7 @@ function RepairRequestForm({ userId, resumeId }) {
     try {
       const result = await createRepairRequestDraft({
         categoryId,
+        subcategoryId: subcategoryId || null,
         description: description.trim(),
         isComplexJob,
         isEmergency,
@@ -506,6 +511,7 @@ function RepairRequestForm({ userId, resumeId }) {
     setExpired(false);
 
     setCategoryId('');
+    setSubcategoryId('');
     setDescription('');
     setIsComplexJob(false);
     setServiceArea('');
@@ -666,11 +672,17 @@ function RepairRequestForm({ userId, resumeId }) {
             <form onSubmit={handleSaveDraft} className="space-y-5" aria-busy={savingDraft} noValidate>
               <div>
                 <label htmlFor="categoryId" className="text-sm font-semibold text-navy">Service category <span className="text-danger" aria-hidden="true">*</span></label>
-                <select id="categoryId" required disabled={savingDraft} value={categoryId} onChange={event => setCategoryId(event.target.value)} className={input}>
+                <select id="categoryId" required disabled={savingDraft} value={categoryId} onChange={event => { setCategoryId(event.target.value); setSubcategoryId(''); }} className={input}>
                   <option value="">Select a service</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
                 </select>
                 {categoryError && <button type="button" onClick={retryCategories} className={secondary}>Reload categories</button>}
               </div>
+              <label htmlFor="subcategoryId" className="block text-sm font-semibold">Service (optional)
+                <select id="subcategoryId" className={input} value={subcategoryId} disabled={savingDraft} onChange={e => setSubcategoryId(e.target.value)}>
+                  <option value="">General category request</option>
+                  {categories.find(c => c.id === categoryId)?.subcategories?.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+              </label>
               <div>
                 <label htmlFor="description" className="text-sm font-semibold text-navy">Describe the problem <span className="text-danger" aria-hidden="true">*</span></label>
                 <textarea id="description" required disabled={savingDraft} rows={4} maxLength={5000} value={description} onChange={event => setDescription(event.target.value)} placeholder="Tell us what’s wrong and where the problem is." aria-describedby="description-count" className={input} />

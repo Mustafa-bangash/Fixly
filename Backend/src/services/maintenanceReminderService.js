@@ -83,15 +83,16 @@ export async function listMaintenanceNotifications(actor, query = {}) {
       ...(query.kind && { kind: query.kind }), ...(state !== 'ALL' && { dismissedAt: state === 'ACTIVE' ? null : { not: null } }),
       rule: availableMaintenanceRule(businessDay(new Date())) } };
     const total = await tx.maintenanceDelivery.count({ where });
+    const unreadCount = await tx.maintenanceDelivery.count({ where: { ...where, notification: { isRead: false } } });
     const rows = await tx.maintenanceDelivery.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take: limit, skip: (page - 1) * limit, include: { cycle: { include: { rule: {
+      take: limit, skip: (page - 1) * limit, include: { notification: { select: { isRead: true } }, cycle: { include: { rule: {
         include: { targetCategory: { select: { id: true, name: true } }, targetSubcategory: { select: { id: true, name: true } } },
       } } } } });
     return { notifications: rows.map(row => ({ id: row.notificationId, kind: row.cycle.kind, phase: row.phase,
-      createdAt: row.createdAt, dueOn: row.cycle.dueOn, dismissedAt: row.cycle.dismissedAt,
+      isRead: row.notification.isRead, createdAt: row.createdAt, dueOn: row.cycle.dueOn, dismissedAt: row.cycle.dismissedAt,
       category: row.cycle.rule.targetCategory, service: row.cycle.rule.targetSubcategory })),
-    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
-  });
+    unreadCount, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+  }, { isolationLevel: 'RepeatableRead' });
 }
 
 export async function dismissMaintenanceNotification(actor, id) {
@@ -107,5 +108,17 @@ export async function dismissMaintenanceNotification(actor, id) {
     await tx.maintenanceDelivery.updateMany({ where: { cycleId: delivery.cycleId, emailState: 'PREPARED' }, data: { emailState: 'CANCELLED' } });
     await tx.notification.updateMany({ where: { userId: actor.userId, maintenanceDelivery: { cycleId: delivery.cycleId } }, data: { isRead: true } });
     return { id, dismissed: true };
+  });
+}
+
+export async function readMaintenanceNotification(actor, id) {
+  if (!isRepairRequestId(id)) throw new AppError('Reminder notification unavailable.', 404);
+  return prisma.$transaction(async tx => {
+    await lockReminderCustomer(tx, actor);
+    const row = await tx.maintenanceDelivery.findFirst({ where: { notificationId: id,
+      cycle: { customerId: actor.userId, dismissedAt: null, rule: availableMaintenanceRule(businessDay(new Date())) } } });
+    if (!row) throw new AppError('Reminder notification unavailable.', 404);
+    await tx.notification.updateMany({ where: { id, userId: actor.userId }, data: { isRead: true } });
+    return { id, isRead: true };
   });
 }

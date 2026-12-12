@@ -16,6 +16,7 @@ export async function getServiceCategories(signal) {
  */
 export async function createRepairRequestDraft({
   categoryId,
+  subcategoryId = null,
   description,
   isComplexJob = false,
   isEmergency = false,
@@ -29,6 +30,7 @@ export async function createRepairRequestDraft({
 }) {
   const response = await api.post("/repair-requests/drafts", {
     categoryId,
+    ...(subcategoryId ? { subcategoryId } : {}),
     description,
     isComplexJob,
     isEmergency,
