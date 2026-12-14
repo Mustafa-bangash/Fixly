@@ -1,3 +1,4 @@
+import { emergencyTypeLabel } from '../../utils/repairRequest.js';
 import ComplaintLink from '../../components/complaints/ComplaintLink.jsx';
 import api from '../../api/axiosInstance.js';
 import { useEffect, useState } from 'react';
@@ -16,6 +17,7 @@ const button = 'rounded-lg border border-line px-4 py-2 text-sm font-semibold te
 function BidSummary({ bid }) {
   return (
     <dl className="grid gap-3 text-sm sm:grid-cols-2">
+      {bid.request.isEmergency && <div><dt className="font-semibold text-danger">Emergency · {emergencyTypeLabel(bid.request.emergencyType)}</dt><dd>Bidding deadline: {requestDate(bid.request.biddingDeadline)}</dd></div>}
       <div><dt className="font-semibold text-navy">Warranty</dt><dd>{bid.warrantyDays ? `${bid.warrantyDays} days · Workmanship only` : 'No Warranty'}</dd></div>
       <div><dt className="font-semibold text-navy">Bid Amount</dt><dd className="wrap-break-word">PKR {formatDecimalPrice(bid.price)}</dd></div>
       <div>
@@ -26,23 +28,28 @@ function BidSummary({ bid }) {
         </dd>
       </div>
       <div><dt className="font-semibold text-navy">Request Status</dt><dd>{bidRequestStatus(bid.request)}</dd></div>
+      {bid.etaMinutes != null && <div><dt className="font-semibold text-navy">Quoted ETA</dt><dd> {bid.etaMinutes} minutes · Estimate, not a guarantee.</dd></div>}
       <div><dt className="font-semibold text-navy">Submitted</dt><dd>{requestDate(bid.createdAt)}</dd></div>
     </dl>
   );
 }
 
 function WarrantyRevision({ bid, onSaved }) {
+  const [eta, setEta] = useState(bid.etaMinutes == null ? '' : String(bid.etaMinutes));
   const [days, setDays] = useState(bid.warrantyDays ?? 0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function save(event) {
     event.preventDefault();
-    setBusy(true);
     setError('');
+    if (bid.request.isEmergency && (!/^[1-9]\d*$/.test(eta) || Number(eta) > 2147483647)) {
+      setError('Enter an estimated arrival time in whole minutes.'); return;
+    }
+    setBusy(true);
     try {
       await api.put(`/provider/requests/${bid.requestId}/bids/${bid.id}`, {
         price: bid.price, note: bid.note, warrantyDays: days,
-        ...(bid.etaMinutes != null && { etaMinutes: bid.etaMinutes }),
+        ...(bid.request.isEmergency ? { etaMinutes: Number(eta) } : bid.etaMinutes != null ? { etaMinutes: bid.etaMinutes } : {}),
       });
       onSaved();
     } catch (err) {
@@ -53,7 +60,11 @@ function WarrantyRevision({ bid, onSaved }) {
     <label>Revise workmanship warranty <select value={days} onChange={e => setDays(Number(e.target.value))} disabled={busy}>
       {[0, 7, 15, 30, 60, 90].map(d => <option key={d} value={d}>{d ? `${d} days` : 'No Warranty'}</option>)}
     </select></label>
-    <button className={button} disabled={busy}>Save warranty</button>
+    {bid.request.isEmergency && <label className="block">Estimated arrival time in minutes (required)
+      <input type="number" min="1" max="2147483647" step="1" required disabled={busy} value={eta} onChange={e => setEta(e.target.value)} className="ml-2 rounded border border-line p-2" />
+      <span className="block text-sm text-muted">This is an estimate, not a guarantee.</span>
+    </label>}
+    <button className={button} disabled={busy}>{bid.request.isEmergency ? 'Save bid changes' : 'Save warranty'}</button>
     {error && <p role="alert">{error}</p>}
   </form>;
 }
@@ -65,7 +76,6 @@ function BidDetails({ bid, onSaved }) {
       <BidSummary bid={bid} />
       <ComplaintLink role="provider" type="BID" id={bid.id} />
       {bid.status === 'PENDING' && bid.canViewRequest && <WarrantyRevision key={`${bid.id}:${bid.warrantyDays}`} bid={bid} onSaved={onSaved} />}
-      {bid.etaMinutes !== null && <p className="text-sm"><span className="font-semibold text-navy">Quoted ETA</span> {bid.etaMinutes} minutes</p>}
       <section>
         <h3 className="text-sm font-semibold text-navy">Your Proposal</h3>
         <p className="mt-1 whitespace-pre-wrap wrap-break-word text-sm">{bid.note || 'No proposal recorded.'}</p>

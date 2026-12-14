@@ -101,6 +101,7 @@ export function requestPresentation(request, asOf = Date.now()) {
     problem: request.description,
     area: request.serviceArea || 'Not available',
     urgent: request.isEmergency,
+    emergencyType: request.emergencyType?.replaceAll('_', ' ').toLowerCase() || 'Emergency',
     time: `Submitted: ${requestDate(request.submittedAt)}`,
     biddingClosesIn: biddingOpen
       ? (hasDeadline ? `Deadline: ${requestDate(request.biddingDeadline)}` : 'No bidding deadline')
@@ -195,7 +196,7 @@ export function offerPresentation(offer) {
     performance: provider.performance,
     displayPrice: formatDecimalPrice(offer.price),
     warrantyLabel: offer.warrantyDays ? `${offer.warrantyDays} days · Workmanship only` : 'No Warranty',
-    timeSlot: offer.etaMinutes === null ? 'Not provided' : `Quoted ETA: ${offer.etaMinutes} minutes`, message: offer.note,
+    timeSlot: offer.etaMinutes === null ? 'Not provided' : `Quoted ETA: ${offer.etaMinutes} minutes · Estimate, not a guarantee.`, message: offer.note,
     trade: provider.verifiedSkills.join(', ') || 'No approved skills available',
     skills: provider.verifiedSkills, reliability: 'Not available', workHistory: ['Not available'],
     hasSiteVisit: false,

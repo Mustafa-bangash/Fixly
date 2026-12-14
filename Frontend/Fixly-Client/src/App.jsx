@@ -1,3 +1,4 @@
+import EmergencyAvailabilitySettings from './components/common/EmergencyAvailabilitySettings.jsx';
 import CaseNotificationsPage from './pages/complaints/CaseNotificationsPage.jsx';
 import CasesDashboardPage from './pages/complaints/CasesDashboardPage.jsx';
 import CaseDetailsPage from './pages/complaints/CaseDetailsPage.jsx';
@@ -133,7 +134,7 @@ const router = createBrowserRouter([
           { path: ROUTES.providerCases, element: <CasesDashboardPage role="provider" /> },
           { path: ROUTES.providerCaseDetail, element: <CaseDetailsPage role="provider" /> },
           { path: ROUTES.providerComplaintSubmission, element: <ComplaintSubmissionPage /> },
-          { path: ROUTES.providerOnboarding, element: <ProviderOnboardingPage /> },
+          { path: ROUTES.providerOnboarding, element: <><EmergencyAvailabilitySettings /><ProviderOnboardingPage /></> },
           { path: ROUTES.providerDashboard, element: <ProviderDashboardPage /> },
           { path: ROUTES.providerPerformance, element: <ProviderPerformancePage /> },
           { path: ROUTES.providerRequests, element: <ProviderRequestsPage /> },

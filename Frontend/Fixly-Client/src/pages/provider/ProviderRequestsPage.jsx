@@ -1,3 +1,4 @@
+import { emergencyTypeLabel } from '../../utils/repairRequest.js';
 import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { generatePath, Link } from 'react-router-dom';
@@ -18,7 +19,7 @@ function RequestCard({ request }) {
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex flex-wrap items-center gap-2">
           {request.status && <span className="rounded-full bg-brand-light px-2.5 py-0.5 text-xs font-semibold text-brand">{request.status}</span>}
-          {request.isEmergency && <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-semibold text-danger">Emergency</span>}
+          {request.isEmergency && <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-semibold text-danger">Emergency · {emergencyTypeLabel(request.emergencyType)}</span>}
         </div>
         <h2 className="text-base font-bold text-navy">{category}</h2>
         <p className="line-clamp-3 wrap-break-word text-sm text-navy">{request.description?.trim() || 'No description provided'}</p>

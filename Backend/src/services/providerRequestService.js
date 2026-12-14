@@ -38,11 +38,11 @@ export async function listProviderRepairRequests({ userId, query = {} }) {
     }
 
     // One cutoff for count and page; reading never changes persisted statuses.
-    const where = providerRequestEligibility(categoryIds);
+    const where = providerRequestEligibility(categoryIds, new Date(), userId);
     const total = await tx.repairRequest.count({ where });
     const requests = await tx.repairRequest.findMany({
       where,
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      orderBy: [{ isEmergency: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       skip: (page - 1) * limit,
       take: limit,
       select: providerRequestSelect,
@@ -63,7 +63,7 @@ export async function getProviderRepairRequest({ userId, requestId, query = {} }
     const categoryIds = await eligibleCategoryIds(tx, userId);
     if (!categoryIds.length) throw new AppError("Repair request not found", 404);
     const request = await tx.repairRequest.findFirst({
-      where: { id: requestId, ...providerRequestEligibility(categoryIds) },
+      where: { id: requestId, ...providerRequestEligibility(categoryIds, new Date(), userId) },
       select: {
         ...providerRequestSelect,
         bids: {
@@ -86,7 +86,7 @@ export async function getProviderRepairRequest({ userId, requestId, query = {} }
     // The visibility query already excludes requests with a Job and elapsed deadlines.
     const reason = !hasAcceptedBid && myBid ? "BID_SUBMITTED" :
       bidLifecycleBlockReason({ ...details, assigned: hasAcceptedBid }) ??
-      await bidProviderBlockReason(tx, { providerId: userId, categoryId: details.categoryId });
+      await bidProviderBlockReason(tx, { providerId: userId, categoryId: details.categoryId, isEmergency: details.isEmergency, serviceArea: details.serviceArea });
     return { request: { ...withServiceDisplay(details), myBid, hasAcceptedBid, bidEligibility: { canSubmit: reason === null, reason } } };
   }, { isolationLevel: "RepeatableRead" });
 }

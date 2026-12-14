@@ -1,3 +1,4 @@
+import { serviceAreas } from "./serviceLocation.js";
 export function isRepairRequestId(id) {
   return typeof id === "string" &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
@@ -13,17 +14,29 @@ export async function eligibleCategoryIds(tx, userId) {
 }
 
 // Keep discovery reads and pre-bid conversation creation on the same rules.
-export function providerRequestEligibility(categoryIds, cutoff = new Date()) {
+export function providerRequestEligibility(categoryIds, cutoff = new Date(), providerId) {
   return {
     categoryId: { in: categoryIds },
+    // Emergency scope is evaluated by PostgreSQL, alongside the page/count query.
+    AND: [{ OR: [
+      { isEmergency: false },
+      ...(providerId ? serviceAreas.map(city => ({
+        isEmergency: true, serviceArea: city, biddingDeadline: { gt: cutoff },
+        category: { providerSkills: { some: {
+          providerId, removedAt: null, verificationStatus: "APPROVED",
+          provider: { emergencyAvailable: true, isVerified: true, serviceCity: city,
+            user: { role: "PROVIDER", isVerified: true, providerModerationState: "ACTIVE" } },
+        } } },
+      })) : []),
+    ] }],
     status: "OPEN",
     job: { is: null },
     OR: [{ biddingDeadline: null }, { biddingDeadline: { gt: cutoff } }],
   };
 }
 
-export async function bidProviderBlockReason(tx, { providerId, categoryId, lock = false, tokenVersion }) {
-  const relaxedVerification = process.env.PROVIDER_BID_VERIFICATION_REQUIRED === "false";
+export async function bidProviderBlockReason(tx, { providerId, categoryId, lock = false, tokenVersion, isEmergency = false, serviceArea, existingBid = false }) {
+  const relaxedVerification = !isEmergency && process.env.PROVIDER_BID_VERIFICATION_REQUIRED === "false";
   if (lock) {
     const [account] = await tx.$queryRaw`
       SELECT id FROM "User" WHERE id = ${providerId} AND role = 'PROVIDER' AND "isVerified"
@@ -39,6 +52,9 @@ export async function bidProviderBlockReason(tx, { providerId, categoryId, lock 
       WHEN skill."verificationStatus" NOT IN ('APPROVED', 'PENDING') THEN 'SKILL_NOT_AVAILABLE'
       WHEN NOT profile."isVerified" AND NOT ${relaxedVerification} THEN 'PROFILE_VERIFICATION_PENDING'
       WHEN skill."verificationStatus" = 'PENDING' AND NOT ${relaxedVerification} THEN 'SKILL_APPROVAL_PENDING'
+      WHEN ${isEmergency && !existingBid} AND NOT profile."emergencyAvailable" THEN 'EMERGENCY_UNAVAILABLE'
+      WHEN ${isEmergency && !existingBid} AND (profile."serviceCity" IS DISTINCT FROM ${serviceArea ?? null}
+        OR ${!serviceAreas.includes(serviceArea)}) THEN 'SERVICE_AREA_MISMATCH'
       ELSE NULL
     END AS reason
     FROM "User" AS account

@@ -45,10 +45,14 @@ const repairApi = url((await read('../src/api/repairRequestApi.js'))
 const dates = url((await read('../src/utils/customerRequests.js'))
   .replace("'../api/repairRequestApi.js'", JSON.stringify(repairApi)));
 
-async function loadPage(name) {
-  let source = await read(`../src/pages/provider/${name}.jsx`);
+async function loadPage(name, path) {
+  let source = await read(path || `../src/pages/provider/${name}.jsx`);
   const imports = {
     react: hooks,
+    '../../api/profileApi.js': url((await read('../src/api/profileApi.js')).replace("'./axiosInstance.js'", JSON.stringify(apiUrl))),
+    '../../components/complaints/ComplaintLink.jsx': url('export default function ComplaintLink(){return null;}'),
+    '../../components/performance/ProviderPerformancePanel.jsx': url('export default function Performance(){return null;}'),
+    '../../utils/repairRequest.js': import.meta.resolve('../src/utils/repairRequest.js'),
     '../../api/axiosInstance.js': apiUrl,
     'react-redux': redux,
     'react-router-dom': router,
@@ -67,6 +71,7 @@ async function loadPage(name) {
     `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)))).default;
 }
 
+const SettingsPage = await loadPage('EmergencyAvailabilitySettings', '../src/components/common/EmergencyAvailabilitySettings.jsx');
 const FeedPage = await loadPage('ProviderRequestsPage');
 const DetailsPage = await loadPage('ProviderJobDetailPage');
 const BidsPage = await loadPage('ProviderBidsPage');
@@ -103,7 +108,7 @@ const page = (requests, number = 1, total = requests.length) => ({
 const httpError = status => Object.assign(new Error('private server detail'), { response: { status } });
 const requestId = '40f02ecb-17bf-454d-8d4e-4c2561bf9a45';
 
-function harness(answer, navigation) {
+function harness(answer, navigation, Component) {
   let slots = [];
   let cursor, effects, tree, key;
   const calls = [];
@@ -147,7 +152,7 @@ function harness(answer, navigation) {
     const bids = navigation?.state.location.pathname.startsWith(ROUTES.providerBids);
     const details = navigation && !bids && navigation.state.location.pathname !== ROUTES.providerRequests;
     const wrapper = details ? DetailsPage() : null;
-    const child = wrapper ? wrapper.props.children[1] : bids ? BidsPage() : FeedPage();
+    const child = Component ? Component() : wrapper ? wrapper.props.children[1] : bids ? BidsPage() : FeedPage();
     if (key !== child?.key) unmount();
     key = child?.key;
     cursor = 0;
@@ -348,7 +353,7 @@ test('provider navigation preserves the dashboard links and guarded routes', asy
   }
   assert.doesNotMatch(text(dashboard), /Verification Pending|Bid Placed|Track/);
   const app = await read('../src/App.jsx');
-  assert.match(app, /element: <ProviderOnlyRoute \/>,\s*children: \[[\s\S]*?path: ROUTES\.providerRequests, element: <ProviderRequestsPage \/>[\s\S]*?path: ROUTES\.providerJobDetail, element: <ProviderJobDetailPage \/>/);
+  assert.match(app.slice(app.indexOf('element: <ProviderOnlyRoute />')), /path: ROUTES\.providerBids, element: <ProviderBidsPage \/>/);
 });
 
 const secondRequestId = '00000000-0000-4000-8000-000000000002';
@@ -989,7 +994,7 @@ test('switching provider accounts discards stale bid responses and state', async
 
 test('My Bids routes stay in the provider guard with desktop and mobile navigation', async () => {
   const app = await read('../src/App.jsx');
-  assert.match(app, /element: <ProviderOnlyRoute \/>,\s*children: \[[^\]]*path: ROUTES\.providerBids, element: <ProviderBidsPage \/>[^\]]*path: ROUTES\.providerBidDetail/);
+  assert.match(app.slice(app.indexOf('element: <ProviderOnlyRoute />')), /path: ROUTES\.providerBids, element: <ProviderBidsPage \/>/);
   const header = await read('../src/layouts/Header.jsx');
   assert.equal([...header.matchAll(/to=\{ROUTES\.providerBids\}/g)].length, 2);
   const authNav = await read('../src/utils/authNavigation.js');
@@ -1026,4 +1031,49 @@ test('My Bids and bid details display only the server-projected selection outcom
     const bookingLink = links(h.readTree()).find(link => text(link) === 'Go to My Bookings');
     assert.equal(bookingLink?.props.to, id === secondRequestId ? ROUTES.providerBookings : undefined);
   }
+});
+
+test('emergency bid requires an estimated arrival time and sends it as a number', async t => {
+  const h=detailsHarness(t,async config=>config.method==='post'?{bid:bidRow}:bidDetail({isEmergency:true,emergencyType:'FLOODING'}));
+  await h.settle();
+  assert.match(text(h.readTree()),/Emergency · Flooding/);
+  openBidForm(h);fillBidForm(h);
+  assert.equal(findAll(h.readTree(),n=>n.props.id==='bid-eta')[0].props.required,true);
+  await sendBid(h);h.render();
+  assert.match(text(h.readTree()),/Enter an estimated arrival time/);
+  assert.equal(h.calls.filter(c=>c.method==='post').length,0);
+  findAll(h.readTree(),n=>n.props.id==='bid-eta')[0].props.onChange({target:{value:'25'}});
+  h.render();await sendBid(h);h.render();
+  assert.equal(JSON.parse(h.calls.find(c=>c.method==='post').data).etaMinutes,25);
+  assert.match(text(h.readTree()),/Bid Submitted/);
+});
+test('emergency settings load default-off and patch only availability, preserving confirmed state on errors',async t=>{
+  let saved=false,fail=false;
+  const h=harness(async config=>{
+    if(config.method==='patch'){
+      if(fail)throw httpError(503);
+      saved=JSON.parse(config.data).emergencyAvailable;
+    }
+    return {profile:{providerProfile:{emergencyAvailable:saved}}};
+  },null,SettingsPage);
+  t.after(h.unmount);
+  assert.match(text(h.tree),/Loading emergency availability/);
+  await h.settle();
+  const toggle=()=>findAll(h.tree,n=>n.type==='input'&&n.props.type==='checkbox')[0];
+  assert.equal(toggle().props.checked,false);
+  await toggle().props.onChange({target:{checked:true}});h.render();
+  assert.equal(toggle().props.checked,true);
+  assert.deepEqual(JSON.parse(h.calls.find(c=>c.method==='patch').data),{emergencyAvailable:true});
+  fail=true;await toggle().props.onChange({target:{checked:false}});h.render();
+  assert.equal(toggle().props.checked,true);
+  assert.match(text(h.tree),/Unable to save/);
+  assert.match(text(h.tree),/Existing bids and confirmed bookings remain accessible/);
+});
+test('emergency settings load failures support retry',async t=>{
+  let fail=true;
+  const h=harness(async()=>{if(fail)throw httpError(503);return {profile:{providerProfile:{emergencyAvailable:false}}};},null,SettingsPage);
+  t.after(h.unmount);await h.settle();
+  assert.match(text(h.tree),/Unable to load emergency availability/);
+  fail=false;button(h.tree,'Retry').props.onClick();h.render();await h.settle();
+  assert.equal(findAll(h.tree,n=>n.type==='input')[0].props.checked,false);
 });

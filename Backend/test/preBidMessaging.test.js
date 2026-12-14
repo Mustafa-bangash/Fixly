@@ -62,7 +62,7 @@ before(async () => {
     assert.deepEqual(where.OR[0], { biddingDeadline: null });
     assert.ok(where.OR[1].biddingDeadline.gt instanceof Date);
     assert.deepEqual(Object.keys(where).sort(), [
-      'OR', 'categoryId', ...(where.customerId ? ['customerId'] : []), 'id', 'job', 'status',
+      'AND', 'OR', 'categoryId', ...(where.customerId ? ['customerId'] : []), 'id', 'job', 'status',
     ]);
     if (!request || where.id !== request.id || (where.customerId && where.customerId !== request.customerId) ||
         !where.categoryId.in.includes(request.categoryId) || request.status !== 'OPEN' || job ||

@@ -59,7 +59,7 @@ export async function createOrGetConversation({
           where: {
             id: requestId,
             ...(isCustomer && { customerId: userId }),
-            ...providerRequestEligibility(categoryIds),
+            ...providerRequestEligibility(categoryIds, new Date(), targetProviderId),
           },
           select: { customerId: true },
         });

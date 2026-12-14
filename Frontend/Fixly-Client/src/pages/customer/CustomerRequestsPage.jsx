@@ -357,7 +357,7 @@ export default function CustomerRequestsPage() {
                     <span className="font-bold text-navy text-sm"></span>
                     {currentRequest.urgent && (
                       <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-danger">
-                        Emergency
+                        Emergency · {currentRequest.emergencyType}
                       </span>
                     )}
                   </div>
@@ -684,7 +684,7 @@ export default function CustomerRequestsPage() {
                 <span className="text-lg font-black text-brand">PKR {selectedProvider.displayPrice}</span>
               </div>
               <div className="rounded-xl bg-page p-3.5 border border-line">
-                <span className="text-xs text-muted block">Quoted ETA</span>
+                <span className="text-xs text-muted block">Quoted ETA · Estimate, not a guarantee</span>
                 <span className="text-sm font-bold text-navy">{selectedProvider.timeSlot}</span>
                 <p className="text-sm font-semibold">Warranty: {selectedProvider.warrantyLabel}</p>
               </div>

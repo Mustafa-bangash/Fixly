@@ -1,3 +1,4 @@
+import { emergencyTypeLabel } from '../../utils/repairRequest.js';
 import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { generatePath, Link, useNavigate, useParams } from 'react-router-dom';
@@ -12,6 +13,8 @@ const unavailable = 'This repair request is no longer available or cannot be acc
 const action = 'rounded-xl bg-brand px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#1648a0] disabled:opacity-50';
 const field = 'mt-1 w-full rounded-xl border border-line bg-white px-3 py-2 text-sm text-ink focus-visible:outline-brand';
 const bidValidationMessages = new Set([
+  'An estimated arrival time is required for emergency bids.',
+  'ETA must be a positive integer number of minutes.',
   'Price must be a positive PKR decimal string with up to two fractional digits.',
   'A proposal of 1 to 1000 characters is required.',
   'Contact details and off-platform arrangements cannot be shared before booking. Keep the conversation on Fixly.',
@@ -149,6 +152,7 @@ function RequestDetails({ id, providerId }) {
   const submission = useRef(null);
   const [formOpen, setFormOpen] = useState(false);
   const [price, setPrice] = useState('');
+  const [etaMinutes, setEtaMinutes] = useState('');
   const [warrantyDays, setWarrantyDays] = useState(0);
   const [proposal, setProposal] = useState('');
   const [errors, setErrors] = useState({});
@@ -202,6 +206,9 @@ function RequestDetails({ id, providerId }) {
     }
     if (!note) validation.proposal = 'Enter a proposal.';
     else if (note.length > 1000 || note.includes('\u0000')) validation.proposal = 'Enter a valid proposal of up to 1,000 characters.';
+    if ((result.request.isEmergency || etaMinutes !== '') && (!/^[1-9]\d*$/.test(etaMinutes) || Number(etaMinutes) > 2147483647)) {
+      validation.etaMinutes = 'Enter an estimated arrival time in whole minutes (1–2147483647).';
+    }
     setErrors(validation);
     setBidError('');
     if (Object.keys(validation).length) return;
@@ -210,7 +217,7 @@ function RequestDetails({ id, providerId }) {
     submission.current = controller;
     setSubmitting(true);
     try {
-      const bid = await submitProviderBid(result.request.id, { price, note, warrantyDays }, controller.signal);
+      const bid = await submitProviderBid(result.request.id, { price, note, warrantyDays, ...(etaMinutes !== '' ? { etaMinutes: Number(etaMinutes) } : {}) }, controller.signal);
       if (controller.signal.aborted) return;
       if (bid.providerId !== providerId) throw new Error('Invalid bid provider');
       setResult(previous => ({ ...previous, request: { ...previous.request, myBid: { id: bid.id, status: bid.status } } }));
@@ -290,7 +297,7 @@ function RequestDetails({ id, providerId }) {
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <h1 className="wrap-break-word text-2xl font-bold text-navy sm:text-3xl">{request.category?.name || 'Repair request'}</h1>
         {request.status && <span className="rounded-full bg-brand-light px-3 py-1 text-xs font-semibold text-brand">{request.status}</span>}
-        {request.isEmergency && <span className="rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-danger">Emergency</span>}
+        {request.isEmergency && <span className="rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-danger">Emergency · {emergencyTypeLabel(request.emergencyType)}</span>}
         <button type="button" disabled={openingConversation} onClick={() => askCustomer(request.id)}
           className={`${action} sm:ml-auto`}>
           {openingConversation ? 'Opening conversation…' : 'Ask Customer'}
@@ -337,6 +344,12 @@ function RequestDetails({ id, providerId }) {
               aria-invalid={Boolean(errors.proposal)} aria-describedby={errors.proposal ? 'bid-privacy bid-proposal-error' : 'bid-privacy'} />
             <p id="bid-privacy" className="mt-1 text-sm text-muted">Keep your proposal within 1,000 characters. Sharing phone numbers, emails, or external contact details before booking is prohibited.</p>
             {errors.proposal && <p id="bid-proposal-error" className="mt-1 text-sm text-danger">{errors.proposal}</p>}
+          </div>
+          <div>
+            <label htmlFor="bid-eta" className="text-sm font-semibold text-navy">Estimated arrival time in minutes {request.isEmergency ? '(required)' : '(optional)'}</label>
+            <input id="bid-eta" type="number" min="1" max="2147483647" step="1" required={request.isEmergency} value={etaMinutes} onChange={e => setEtaMinutes(e.target.value)} disabled={submitting} className={field} aria-describedby="bid-eta-help" aria-invalid={Boolean(errors.etaMinutes)} />
+            <p id="bid-eta-help" className="text-sm text-muted">This is an estimate, not a guarantee.</p>
+            {errors.etaMinutes && <p role="alert" className="text-sm text-danger">{errors.etaMinutes}</p>}
           </div>
           <div className="flex flex-wrap gap-3">
             <button type="button" disabled={submitting} onClick={closeForm} className="rounded-xl border border-line px-5 py-2.5 text-sm font-semibold text-navy disabled:opacity-50">Cancel</button>

@@ -5,9 +5,9 @@ import { requestServiceSelect, withServiceDisplay } from "./marketplaceCatalog.j
 import { eligibleCategoryIds, isRepairRequestId, providerRequestEligibility } from "./providerRequestEligibility.js";
 
 const bidSelect = {
-  id: true, requestId: true, warrantyDays: true, price: true, status: true, createdAt: true,
+  id: true, requestId: true, warrantyDays: true, price: true, status: true, createdAt: true, etaMinutes: true,
   request: { select: {
-    status: true, biddingDeadline: true, customerId: true,
+    status: true, biddingDeadline: true, customerId: true, isEmergency: true, emergencyType: true,
     ...requestServiceSelect,
     job: { select: {
       status: true, customerId: true, providerId: true,
@@ -71,7 +71,7 @@ export async function getProviderBid({ userId, bidId, query = {} }) {
 
     const categoryIds = await eligibleCategoryIds(tx, userId);
     const visibleRequest = categoryIds.length && await tx.repairRequest.findFirst({
-      where: { id: bid.requestId, ...providerRequestEligibility(categoryIds) },
+      where: { id: bid.requestId, ...providerRequestEligibility(categoryIds, new Date(), userId) },
       select: { id: true },
     });
     return { bid: { ...serializeBid(bid, userId), canViewRequest: Boolean(visibleRequest) } };

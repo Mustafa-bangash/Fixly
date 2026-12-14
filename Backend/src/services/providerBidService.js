@@ -48,14 +48,16 @@ export async function submitProviderBid({ userId, requestId, input, tokenVersion
     const request = await tx.repairRequest.findUnique({
       where: { id: requestId },
       select: {
-        categoryId: true, status: true, biddingDeadline: true,
+        categoryId: true, status: true, biddingDeadline: true, isEmergency: true, serviceArea: true,
         job: { select: { id: true } },
         bids: { where: { status: "ACCEPTED" }, take: 1, select: { id: true } },
       },
     });
 
-    const eligible = await lockEligibleBidProvider(tx, { providerId: userId, categoryId: request.categoryId, tokenVersion });
+    const eligible = await lockEligibleBidProvider(tx, { providerId: userId, categoryId: request.categoryId, tokenVersion, isEmergency: request.isEmergency, serviceArea: request.serviceArea });
     if (!eligible) throw new AppError("You are not eligible to bid on this request.", 403);
+
+    if (request.isEmergency && etaMinutes === null) throw new AppError("An estimated arrival time is required for emergency bids.", 400);
 
     const unavailable = "This request is no longer open for bidding.";
     if (bidLifecycleBlockReason({ ...request, assigned: Boolean(request.job) || request.bids.length > 0 })) {

@@ -49,7 +49,7 @@ function project(row, select) {
   }));
 }
 function matches(row, where) {
-  assert.deepEqual(Object.keys(where).sort(), ['OR', 'categoryId', ...(where.id ? ['id'] : []), 'job', 'status']);
+  assert.deepEqual(Object.keys(where).sort(), ['AND', 'OR', 'categoryId', ...(where.id ? ['id'] : []), 'job', 'status']);
   assert.equal(where.status, 'OPEN'); assert.deepEqual(where.job, { is: null });
   assert.deepEqual(where.OR[0], { biddingDeadline: null });
   assert.ok(where.OR[1].biddingDeadline.gt instanceof Date);
@@ -62,7 +62,7 @@ before(async () => {
   await verificationDb.exec(`
     CREATE TABLE "User" (id text PRIMARY KEY, role text, "isVerified" boolean,
       "providerModerationState" text DEFAULT 'ACTIVE', "tokenVersion" integer DEFAULT 0);
-    CREATE TABLE "ProviderProfile" ("userId" text PRIMARY KEY, "isVerified" boolean);
+    CREATE TABLE "ProviderProfile" ("userId" text PRIMARY KEY, "isVerified" boolean, "emergencyAvailable" boolean DEFAULT false, "serviceCity" text);
     CREATE TABLE "ProviderSkill" ("providerId" text, "categoryId" text, "verificationStatus" text, "removedAt" timestamp, id text);
   `);
   prisma.$queryRaw = async (strings, ...values) => {
@@ -95,7 +95,7 @@ before(async () => {
   };
   prisma.repairRequest.findMany = async ({ where, orderBy, skip, take, select }) => {
     calls.many++; assert.strictEqual(where, calls.where);
-    assert.deepEqual(orderBy, [{ createdAt: 'desc' }, { id: 'desc' }]);
+    assert.deepEqual(orderBy, [{ isEmergency: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }]);
     return rows.filter(row => matches(row, where)).sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id))
       .slice(skip, skip + take).map(row => project(row, select));
   };

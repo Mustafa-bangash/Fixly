@@ -80,6 +80,7 @@ model ProviderProfile {
   user               User     @relation(fields: [userId], references: [id])
   bio                String?
   workingRadiusKm    Int?
+  emergencyAvailable Boolean @default(false)
   serviceCity        String?
   serviceAreas       String[] @default([])
   isVerified         Boolean  @default(false)

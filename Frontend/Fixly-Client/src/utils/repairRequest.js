@@ -75,3 +75,7 @@ export function writeDraftMarker(userId, marker) {
     else sessionStorage.removeItem(`fixly_repair_${userId}`);
   } catch { /* The page also displays a general interruption warning. */ }
 }
+
+export function emergencyTypeLabel(type) {
+  return EMERGENCY_TYPES.find(item => item.value === type)?.label || 'Emergency';
+}

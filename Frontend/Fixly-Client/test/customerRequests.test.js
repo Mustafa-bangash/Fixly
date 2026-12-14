@@ -94,7 +94,7 @@ test('an offer with no quoted ETA renders without dropping the comparison', asyn
   await h.settle();
   assert.match(text(h.tree), /Actual Carpenter/);
   h.click('View Offer Details →');
-  assert.match(text(h.tree), /Quoted ETA Not provided/);
+  assert.match(text(h.tree), /Quoted ETA · Estimate, not a guarantee Not provided/);
   h.unmount();
 });
 

@@ -35,7 +35,7 @@ export async function acceptCustomerBid({ userId, requestId, bidId, input, query
       const request = await tx.repairRequest.findUnique({
         where: { id: requestId },
         select: {
-          customerId: true, categoryId: true, status: true, biddingDeadline: true,
+          customerId: true, categoryId: true, status: true, biddingDeadline: true, isEmergency: true,
           job: { select: { ...jobSummary, acceptedBidId: true, customerId: true, providerId: true } },
           bids: { where: { status: "ACCEPTED" }, take: 2, select: { id: true } },
         },
@@ -72,7 +72,7 @@ export async function acceptCustomerBid({ userId, requestId, bidId, input, query
       });
       if (linkedJob) throw new AppError(conflict, 409);
 
-      if (!await lockEligibleBidProvider(tx, { providerId: bid.providerId, categoryId: request.categoryId })) {
+      if (!await lockEligibleBidProvider(tx, { providerId: bid.providerId, categoryId: request.categoryId, isEmergency: request.isEmergency, existingBid: true })) {
         throw new AppError("This provider is no longer eligible for this request.", 409);
       }
 

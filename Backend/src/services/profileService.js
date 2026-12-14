@@ -38,6 +38,7 @@ const publicProfileFields = {
       baseLatitude: true,
       baseLongitude: true,
       serviceCity: true,
+      emergencyAvailable: true,
       serviceAreas: true,
       skills: {
         where: { removedAt: null },
@@ -97,6 +98,7 @@ export async function updateMyProfile(userId, input, tokenVersion, expiresAt) {
     "bio",
     "workingRadiusKm",
     "serviceCity",
+    "emergencyAvailable",
     "serviceAreas",
     "skills",
     "skillCategoryIds",
@@ -164,6 +166,10 @@ export async function updateMyProfile(userId, input, tokenVersion, expiresAt) {
   }
 
   const relation = {};
+  if (Object.hasOwn(input, "emergencyAvailable")) {
+    if (typeof input.emergencyAvailable !== "boolean") throw new AppError("Emergency availability must be true or false", 400);
+    relation.emergencyAvailable = input.emergencyAvailable;
+  }
   for (const [field, max] of [
     ["savedAddressText", 1000],
     ["bio", 2000],
