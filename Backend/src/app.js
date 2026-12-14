@@ -1,5 +1,6 @@
+import { startEmergencyNotificationDelivery } from './services/emergencyNotificationService.js';
 import { startMaintenanceEmailScheduler } from './services/maintenanceEmailService.js';
-import { registerCaseNotificationSocket } from './services/caseNotificationSocket.js';
+import { registerCaseNotificationSocket, registerEmergencyNotificationPublisher } from './services/caseNotificationSocket.js';
 import { startMaintenanceReminderScheduler } from './services/maintenanceReminderEngine.js';
 import { startCaseNotificationDelivery } from './services/caseNotificationService.js';
 import { cleanComplaintEvidence } from './services/complaintService.js';
@@ -36,6 +37,7 @@ const io = new Server(server, {
 });
 registerChatSocket(io);
 startCaseNotificationDelivery(registerCaseNotificationSocket(io));
+startEmergencyNotificationDelivery(registerEmergencyNotificationPublisher(io));
 startMaintenanceReminderScheduler();
 startMaintenanceEmailScheduler();
 Object.assign(app.locals, registerLiveLocationSocket(io));

@@ -25,7 +25,7 @@ export function subscribeCaseUpdates(userId, callback) {
       socket.removeAllListeners(); socket.disconnect(); if (current === entry) current = null;
     } };
     current = entry;
-    socket.on('cases:ready', refresh).on('cases:changed', refresh).connect();
+    socket.on('cases:ready', refresh).on('cases:changed', refresh).on('emergencies:changed', refresh).connect();
   }
   const entry = current;
   entry.callbacks.add(callback);

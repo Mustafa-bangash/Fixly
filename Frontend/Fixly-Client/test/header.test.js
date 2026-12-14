@@ -10,7 +10,7 @@ const redux = url('export const useSelector=fn=>fn(globalThis.headerUI.state);ex
 const router = url("export const Link='a';export const useNavigate=()=>globalThis.headerUI.navigate;export const useLocation=()=>globalThis.headerUI.location;");
 const auth = url("export const selectCurrentUser=s=>s.auth.user;export const selectIsAuthenticated=s=>s.auth.isAuthenticated;export const selectLogoutError=s=>s.auth.logoutError;export const logoutSession=()=>({type:'auth/logoutSession'});");
 let code = source;
-for (const [specifier, target] of Object.entries({ '../components/notifications/CaseNotificationLink.jsx': url('export default ()=>null;'), react: hooks, 'react-redux': redux, 'react-router-dom': router, '../store/authSlice.js': auth, '../utils/routes.js': import.meta.resolve('../src/utils/routes.js') })) code = code.replace(`'${specifier}'`, JSON.stringify(target));
+for (const [specifier, target] of Object.entries({ '../components/notifications/CustomerAlerts.jsx': url('export default function NavbarAlerts(){return null;}'), react: hooks, 'react-redux': redux, 'react-router-dom': router, '../store/authSlice.js': auth, '../utils/routes.js': import.meta.resolve('../src/utils/routes.js') })) code = code.replace(`'${specifier}'`, JSON.stringify(target));
 const transformed = await transformWithOxc(code, 'Header.jsx', { jsx: { runtime: 'automatic' } });
 const { default: Header } = await import(url(transformed.code.replace(/from (["'])react\/jsx-runtime\1/g, `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)));
 const rawText = node => typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(rawText).join(' ') : node?.props && !node.props.hidden ? rawText(node.props.children) : '';
@@ -32,26 +32,27 @@ function harness({ user = { id: 'customer-1', role: 'CUSTOMER', fullName: 'Real 
   };
 }
 
-test('alerts contain no sample providers, fabricated requests, prices or unsupported counts', async () => {
-  const h = harness(); assert.ok(h.button('Alerts')); assert.equal(/Alerts\s*\(/.test(text(h.tree)), false);
-  await h.click('Alerts'); assert.match(text(h.tree), /View case notifications/);
-  for (const fake of ['Bilal Ahmed', 'PKR', 'FX-2188', 'sent a bid', 'receiving quotes', 'Alerts (0)', 'Alerts (2)']) assert.equal(text(h.tree).includes(fake), false, fake);
-  assert.equal(source.includes('useState(['), false);
+test('alerts delegate persistent counts to the shared recipient-bound popup without fabricated content', () => {
+  const h=harness();
+  const alerts=all(h.tree,node=>node.type?.name==='NavbarAlerts');
+  assert.equal(alerts.length,1);assert.equal(alerts[0].props.userId,'customer-1');assert.equal(alerts[0].props.role,'customer');
+  for(const fake of ['Bilal Ahmed','FX-2188','Alerts (0)','Alerts (2)'])assert.equal(text(h.tree).includes(fake),false);
 });
-test('existing alert dropdown opens, toggles closed and closes with its original close button', async () => {
-  const h = harness(); assert.equal(text(h.tree).includes('Recent Alerts'), false);
-  await h.click('Alerts'); assert.match(text(h.tree), /Recent Alerts/);
-  await h.click('Alerts'); assert.equal(text(h.tree).includes('Recent Alerts'), false);
-  await h.click('Alerts'); await h.click('✕'); assert.equal(text(h.tree).includes('Recent Alerts'), false);
+test('desktop and mobile provider navigation reuse the same Alerts component', async () => {
+  const h=harness({user:{id:'provider-1',role:'PROVIDER',fullName:'Real Provider'}});
+  assert.equal(all(h.tree,node=>node.type?.name==='NavbarAlerts')[0].props.role,'provider');
+  await h.click('☰ Menu');
+  const alerts=all(h.tree,node=>node.type?.name==='NavbarAlerts');
+  assert.equal(alerts.length,2);assert.ok(alerts.every(node=>node.props.userId==='provider-1' && node.props.role==='provider'));
 });
-test('profile and alerts retain their mutually exclusive dropdown behavior', async () => {
-  const h = harness(); await h.click('Alerts'); await h.click('R Real ▾');
-  assert.equal(text(h.tree).includes('Recent Alerts'), false); assert.match(text(h.tree), /View & Edit Profile/);
-  await h.click('Alerts'); assert.match(text(h.tree), /Recent Alerts/); assert.equal(text(h.tree).includes('View & Edit Profile'), false);
+test('profile controls remain usable alongside delegated alerts', async () => {
+  const h=harness();await h.click('R Real ▾');assert.match(text(h.tree),/View & Edit Profile/);
+  await h.click('R Real ▾');assert.equal(text(h.tree).includes('View & Edit Profile'),false);
 });
-test('Messages navigation keeps its destination but the unsupported unread dot is hidden', () => {
-  const h = harness(); const link = all(h.tree, node => node.type === 'a' && text(node) === 'Messages')[0]; assert.equal(link.props.to, '/messages');
-  const dot = all(link, node => node.type === 'span')[0]; assert.equal(dot.props.hidden, true); assert.equal(dot.props.style.display, 'none');
+test('Messages navigation keeps its destination without an unsupported unread dot', () => {
+  const h=harness();const link=all(h.tree,node=>node.type==='a' && text(node)==='Messages')[0];
+  assert.equal(link.props.to,'/messages');
+  assert.equal(all(link,node=>node.type==='span' && !node.props.hidden && node.props.style?.display!=='none').length,0);
 });
 test('authenticated customer identity is read from the existing session', async () => {
   const h = harness(); await h.click('R Real ▾'); assert.match(text(h.tree), /Real Customer/); assert.match(text(h.tree), /real@example.test/); assert.equal(text(h.tree).includes('customer@fixly.pk'), false);
@@ -81,7 +82,7 @@ test('mobile navigation and logout destinations remain unchanged', async () => {
 test('public navigation and header layout retain existing classes and controls', async () => {
   const h = harness({ authenticated: false, user: null }); assert.equal(h.button('Alerts'), undefined);
   for (const target of ['/', '/how-it-works', '/login', '/signup', '/provider/signup']) assert.ok(all(h.tree, node => node.type === 'a' && node.props.to === target).length, target);
-  const classes = ['sticky top-0 z-20 border-b border-line bg-white shadow-xs', 'mx-auto flex max-w-[1240px] items-center justify-between gap-3 px-5 py-3', 'hidden phone:flex items-center gap-2', 'phone:hidden rounded-md border border-line px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light', 'absolute right-0 mt-2 w-72 rounded-xl border border-line bg-white p-3 shadow-lg z-30', 'space-y-2 text-xs text-ink', 'p-2 rounded-lg bg-page border border-line/60'];
+  const classes = ['sticky top-0 z-20 border-b border-line bg-white shadow-xs', 'mx-auto flex max-w-[1240px] items-center justify-between gap-3 px-5 py-3', 'hidden phone:flex items-center gap-2', 'phone:hidden rounded-md border border-line px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light'];
   for (const value of classes) assert.ok(source.includes(`className="${value}"`), value);
   await h.click('☰ Menu'); assert.ok(all(h.tree, node => node.props?.className?.includes('phone:hidden flex flex-col')).length);
 });

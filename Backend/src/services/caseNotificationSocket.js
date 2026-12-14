@@ -1,3 +1,4 @@
+import { canReceiveEmergencyNotification } from './emergencyNotificationService.js';
 import { socketAuth,canUseMarketplaceSocket } from '../middleware/socketAuth.js';
 import { canSeeCaseNotification } from './caseNotificationService.js';
 export function registerCaseNotificationSocket(io) {
@@ -26,6 +27,18 @@ export function registerCaseNotificationSocket(io) {
     for(const socket of recipients){
       if(socket.data.user?.id!==delivery.userId||!(await canUseMarketplaceSocket(socket))){socket.disconnect(true);continue;}
       if(await canSeeCaseNotification(socket.data.user,delivery.source,delivery.caseId))socket.emit('cases:changed',{});
+    }
+  };
+}
+
+// Reuse the established authenticated namespace and server-assigned recipient rooms.
+export function registerEmergencyNotificationPublisher(io) {
+  const namespace = io.of('/case-updates');
+  return async delivery => {
+    const recipients = await namespace.in(`case-user:${delivery.userId}`).fetchSockets();
+    for (const socket of recipients) {
+      if (socket.data.user?.id !== delivery.userId || !(await canUseMarketplaceSocket(socket))) { socket.disconnect(true); continue; }
+      if (await canReceiveEmergencyNotification(socket.data.user, delivery.notificationId)) socket.emit('emergencies:changed', {});
     }
   };
 }

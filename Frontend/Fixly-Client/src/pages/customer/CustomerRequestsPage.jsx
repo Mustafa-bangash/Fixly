@@ -98,6 +98,14 @@ export default function CustomerRequestsPage() {
   const unsupportedAction = () => window.alert('This action is not available yet. No changes have been made.');
 
   const [currentView, setCurrentView] = useState(initialRequestId ? 'offers' : 'list');
+  const [routeRequestId, setRouteRequestId] = useState(initialRequestId);
+  // Alerts can navigate between request queries while this route stays mounted.
+  // Adjust before commit so a new alert never opens the previous request's offers.
+  if (routeRequestId !== initialRequestId) {
+    setRouteRequestId(initialRequestId);
+    setSelectedId(initialRequestId);
+    setCurrentView(initialRequestId ? 'offers' : 'list');
+  }
   const [activeTab, setActiveTab] = useState('active');
   const visibleRequests = requestGroups[activeTab];
   const requestTabs = [

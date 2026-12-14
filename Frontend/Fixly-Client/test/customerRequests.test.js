@@ -841,3 +841,17 @@ test('a conflicting selection refreshes and displays the committed winner', asyn
   assert.match(text(h.tree), /Your Provider Is Confirmed!.*Actual Carpenter/);
   h.unmount();
 });
+
+test('an emergency alert query switches the selected offers when the customer route stays mounted', async () => {
+  const h=harness(async config=>config.url==='/repair-requests'
+    ?pageResult([request('request-1'),request('request-2')])
+    :{request:{...request(config.url.split('/').at(-1)),media:[]}},null,
+    async config=>offersResult([],config.url.split('/').at(-2)),'?request=request-1');
+  await h.settle();
+  h.ui.location={state:null,search:'?request=request-2'};
+  h.render();await h.settle();await h.settle();
+  assert.ok(h.calls.some(call=>call.url==='/repair-requests/request-2/offers'));
+  assert.ok(h.calls.some(call=>call.url==='/repair-requests/request-2'));
+  assert.equal(h.calls.some(call=>call.method!=='get'),false);
+  h.unmount();
+});

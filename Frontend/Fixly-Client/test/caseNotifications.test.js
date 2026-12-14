@@ -63,7 +63,7 @@ test('shared socket transport scopes by session and reconciles reconnect, foregr
   let a=0,b=0,next=0;const offA=subscribeCaseUpdates('one',()=>a++),offB=subscribeCaseUpdates('one',()=>b++);
   assert.equal(sockets.length,1);assert.equal(sockets[0].args[0],'https://fixly.example/case-updates');assert.equal(sockets[0].args[1].withCredentials,true);
   sockets[0].handlers.get('cases:ready')({});flush();assert.equal(a,1);assert.equal(b,1);
-  sockets[0].handlers.get('cases:changed')({description:'ignored'});sockets[0].handlers.get('cases:changed')({});flush();assert.equal(a,2);
+  sockets[0].handlers.get('emergencies:changed')({private:'ignored'});sockets[0].handlers.get('cases:changed')({});flush();assert.equal(a,2);
   sockets[0].handlers.get('cases:ready')({});flush();assert.equal(a,3);
   window.dispatchEvent(new Event('online'));flush();assert.equal(a,4);
   for(const fn of intervals.values())fn();flush();assert.equal(a,5);

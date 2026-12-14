@@ -375,7 +375,10 @@ test('maintenance links suppress unavailable services and changing category clea
 });
 
 const maintenanceApiUrl = url((await source('../src/api/maintenanceApi.js')).replace("'./axiosInstance.js'", JSON.stringify(apiUrl)));
+const emergencyApiUrl = url((await source('../src/api/emergencyNotificationApi.js')).replace("'./axiosInstance.js'", JSON.stringify(apiUrl)));
 const maintenanceMapping = {
+ '../../api/emergencyNotificationApi.js': url("export const getEmergencyNotifications=async()=>({notifications:[],unreadCount:0,pagination:{page:1,totalPages:0}});export const readEmergencyNotification=async()=>({});export const getEmergencyNotification=async()=>({});"),
+ '../../utils/emergencyNotifications.js': import.meta.resolve('../src/utils/emergencyNotifications.js'),
  '../../api/maintenanceApi.js': maintenanceApiUrl,
  '../../utils/maintenanceNotifications.js': import.meta.resolve('../src/utils/maintenanceNotifications.js'),
  '../../api/caseNotificationApi.js': url("export const getCaseNotifications=async()=>({unreadCount:2});"),
@@ -397,7 +400,7 @@ test('customer popup supports count, loading, error recovery, pagination, read a
   await h.settle();
   assert.match(all(h.tree,n=>n.props?.['aria-label']==='3 unread notifications').map(text).join(''), /3/);
   all(h.tree,n=>n.type==='button' && n.props['aria-expanded']!==undefined)[0].props.onClick(); h.render();
-  assert.match(text(h.tree), /Loading reminders/);
+  assert.match(text(h.tree), /Loading notifications/);
   await h.settle();
   assert.match(text(h.tree), /Optional promotion/);
   await h.button('Mark read').props.onClick(); h.render(); await h.settle();
@@ -407,10 +410,10 @@ test('customer popup supports count, loading, error recovery, pagination, read a
   await h.button('Dismiss').props.onClick(); h.render(); await h.settle();
   assert.match(text(h.tree), /No maintenance notifications/);
   h.respond(async()=>{throw new Error('offline');});
-  h.button('Refresh reminders').props.onClick(); h.render(); await h.settle();
-  assert.match(text(h.tree), /Unable to load reminders/);
+  h.button('Refresh notifications').props.onClick(); h.render(); await h.settle();
+  assert.match(text(h.tree), /Unable to load notifications/);
   h.respond(async()=>({unreadCount:0,notifications:[],pagination:{page:1,totalPages:0}}));
-  h.button('Refresh reminders').props.onClick(); h.render(); await h.settle();
+  h.button('Refresh notifications').props.onClick(); h.render(); await h.settle();
   assert.match(text(h.tree), /No maintenance notifications/);
  } finally { globalThis.document = original; }
 });
@@ -427,4 +430,40 @@ test('customer preferences require a separate consent choice before enabling ema
  await boxes()[2].props.onChange({target:{checked:true}}); h.render();
  const patch = h.calls.find(c=>c.method==='patch');
  assert.deepEqual(JSON.parse(patch.data),{preferences:{DIRECT:{email:true,emailConsent:true}}});
+});
+
+const LiveEmergencyAlerts = await compile('../src/components/notifications/CustomerAlerts.jsx', { ...maintenanceMapping, '../../api/emergencyNotificationApi.js': emergencyApiUrl });
+test('provider popup counts, pages and safely opens emergency updates without maintenance calls or job actions', async () => {
+ const original=globalThis.document;globalThis.document={addEventListener(){},removeEventListener(){}};
+ try{
+  const id='40f02ecb-17bf-454d-8d4e-4c2561bf9a45';
+  let unread=1,available=true,fail=false;
+  const notice=()=>({id,eventKind:'REQUEST',isRead:!unread,available,emergencyType:'FLOODING',category:'Plumbing',serviceArea:'Islamabad',createdAt:'2026-12-14',biddingDeadline:'2026-12-14',target:available?{view:'PROVIDER_REQUEST',id}:null,message:available?'Opening does not commit you to bid.':'This request is no longer available.'});
+  const h=harness(()=>LiveEmergencyAlerts({userId:'customer-1',role:'provider'}),{initialResponse:async config=>{
+   assert.equal(config.url.includes('maintenance-reminders'),false);
+   if(fail)throw new Error('offline');
+   if(config.method==='post'){assert.ok(config.url.endsWith('/read'));unread=0;return{id,isRead:true};}
+   if(config.url==='/emergency-notifications')return{notifications:[notice()],unreadCount:unread,pagination:{page:config.params.page,totalPages:2}};
+   return{notification:notice()};
+  }});
+  await h.settle();
+  assert.ok(all(h.tree,n=>n.props?.['aria-label']==='3 unread notifications').length);
+  all(h.tree,n=>n.type==='button' && n.props['aria-expanded']!==undefined)[0].props.onClick();h.render();await h.settle();
+  assert.match(text(h.tree),/New emergency request/);
+  assert.match(text(h.tree),/Flooding/);
+  assert.match(text(h.tree),/Bidding deadline/);
+  h.button('Next emergencies').props.onClick();h.render();await h.settle();
+  assert.equal(h.calls.filter(c=>c.url==='/emergency-notifications').at(-1).params.page,2);
+  available=false;
+  await h.button('Open emergency update').props.onClick();h.render();await h.settle();
+  assert.equal(h.navigation.length,0);assert.match(text(h.tree),/no longer available/);
+  assert.ok(all(h.tree,n=>n.props?.['aria-label']==='2 unread notifications').length);
+  available=true;
+  await h.button('Check status').props.onClick();h.render();
+  assert.equal(h.navigation[0][0],'/provider/job/'+id);
+  assert.ok(h.calls.filter(c=>c.method==='post').every(c=>c.url.endsWith('/read')));
+  fail=true;
+  all(h.tree,n=>n.type==='button' && n.props['aria-expanded']!==undefined)[0].props.onClick();h.render();await h.settle();
+  assert.match(text(h.tree),/Unable to load notifications/);
+ }finally{globalThis.document=original;}
 });

@@ -1,5 +1,4 @@
 import CustomerAlerts from '../components/notifications/CustomerAlerts.jsx';
-import CaseNotificationLink from '../components/notifications/CaseNotificationLink.jsx';
 import { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
@@ -17,7 +16,6 @@ export default function Header() {
   const isProvider = isAuthenticated && user?.role === 'PROVIDER';
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [alertsOpen, setAlertsOpen] = useState(false);
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
 
   const handleLogout = async () => {
@@ -219,7 +217,7 @@ export default function Header() {
                 </>
               )}
               <Link to={isProvider ? ROUTES.providerCases : ROUTES.customerCases} className="rounded-lg px-3 py-2 text-sm font-semibold text-brand hover:bg-page">Complaints &amp; Disputes</Link>
-              {isProvider ? <CaseNotificationLink key={user?.id} userId={user?.id} role="provider" /> : <CustomerAlerts key={user?.id} userId={user?.id} />}
+              <CustomerAlerts key={user?.id} userId={user?.id} role={isProvider ? 'provider' : 'customer'} />
             </nav>
 
             {/* Customer Emergency Button (Hidden for Providers) */}
@@ -232,47 +230,12 @@ export default function Header() {
               </Link>
             )}
 
-            {/* Alerts Dropdown Button */}
-            <div className={isProvider ? "relative" : "hidden"}>
-              <button
-                type="button"
-                onClick={() => {
-                  setAlertsOpen(!alertsOpen);
-                  setProfileDropdownOpen(false);
-                }}
-                className="rounded-lg border border-line px-3 py-1.5 text-xs font-semibold text-navy hover:bg-navy-light transition-colors cursor-pointer"
-              >
-                Alerts
-              </button>
-
-              {alertsOpen && (
-                <div className="absolute right-0 mt-2 w-72 rounded-xl border border-line bg-white p-3 shadow-lg z-30">
-                  <div className="flex items-center justify-between border-b border-line pb-2 mb-2">
-                    <span className="text-xs font-bold text-navy uppercase">Recent Alerts</span>
-                    <button
-                      type="button"
-                      onClick={() => setAlertsOpen(false)}
-                      className="text-xs text-muted hover:text-navy font-bold"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                  <div className="space-y-2 text-xs text-ink">
-                    <div className="p-2 rounded-lg bg-page border border-line/60">
-                      <Link to={isProvider ? ROUTES.providerNotifications : ROUTES.customerNotifications} onClick={() => setAlertsOpen(false)} className="font-semibold text-brand underline">View case notifications</Link>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-
             {/* Profile Avatar & Dropdown */}
             <div className="relative">
               <button
                 type="button"
                 onClick={() => {
                   setProfileDropdownOpen(!profileDropdownOpen);
-                  setAlertsOpen(false);
                 }}
                 className="flex items-center gap-2 rounded-lg border border-line px-2.5 py-1 text-xs font-bold text-navy hover:bg-navy-light transition-colors cursor-pointer"
               >
@@ -348,7 +311,7 @@ export default function Header() {
       {/* ============================================================== */}
       {mobileMenuOpen && (
         <div className="border-t border-line bg-white px-5 py-4 phone:hidden flex flex-col gap-2">
-          {isAuthenticated && (isProvider ? <CaseNotificationLink key={user?.id} userId={user?.id} role="provider" /> : <CustomerAlerts key={user?.id} userId={user?.id} />)}
+          {isAuthenticated && (<CustomerAlerts key={user?.id} userId={user?.id} role={isProvider ? 'provider' : 'customer'} />)}
           {isAuthenticated && <Link to={isProvider ? ROUTES.providerCases : ROUTES.customerCases} onClick={() => setMobileMenuOpen(false)} className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light">Complaints &amp; Disputes</Link>}
           {isAuthenticated && <Link to={isProvider ? ROUTES.providerComplaintSubmission : ROUTES.customerComplaintSubmission} onClick={() => setMobileMenuOpen(false)} className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light">Submit complaint</Link>}
           {isAuthenticated ? (

@@ -11,6 +11,7 @@ datasource db {
 }
 
 model User {
+  emergencyNotifications EmergencyNotificationDelivery[]
   maintenancePreferences MaintenancePreference[]
   maintenanceCycles MaintenanceCycle[]
  caseNotificationDeliveries CaseNotificationDelivery[]
@@ -358,6 +359,8 @@ model ProviderInterviewAudit {
 }
 
 model RepairRequest {
+  emergencyBroadcast EmergencyBroadcastJob?
+  emergencyNotifications EmergencyNotificationDelivery[]
   id            String          @id @default(uuid())
   customerId    String
   customer      User            @relation(fields: [customerId], references: [id])
@@ -462,6 +465,7 @@ enum MediaStage {
 }
 
 model Bid {
+  emergencyNotifications EmergencyNotificationDelivery[]
   id         String          @id @default(uuid())
   requestId  String
   request    RepairRequest   @relation(fields: [requestId], references: [id])
@@ -489,6 +493,7 @@ enum BidStatus {
 }
 
 model Job {
+  emergencyNotifications EmergencyNotificationDelivery[]
   maintenanceCycles MaintenanceCycle[]
   id               String          @id @default(uuid())
   requestId        String          @unique
@@ -1003,6 +1008,7 @@ model Commission {
 }
 
 model Notification {
+  emergencyDelivery EmergencyNotificationDelivery?
   maintenanceDelivery MaintenanceDelivery?
  caseDelivery CaseNotificationDelivery?
   moderationDelivery CustomerModerationDelivery?
@@ -1451,4 +1457,36 @@ model EmailUsage {
 model EmailQuotaSafety {
   id String @id
   safeAfter DateTime @db.Timestamptz(3)
+}
+
+model EmergencyBroadcastJob {
+  requestId String @id
+  request RepairRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  state String @default("PENDING")
+  providerCursor String @default("")
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  @@index([state, createdAt, requestId], map: "EmergencyBroadcastJob_state_createdAt_idx")
+}
+
+model EmergencyNotificationDelivery {
+  notificationId String @id
+  notification Notification @relation(fields: [notificationId], references: [id], onDelete: Restrict)
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  requestId String
+  request RepairRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  bidId String?
+  bid Bid? @relation(fields: [bidId], references: [id], onDelete: Restrict)
+  bookingId String?
+  booking Job? @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  eventKind String
+  subjectId String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  availableAt DateTime @default(now()) @db.Timestamptz(3)
+  dispatchedAt DateTime? @db.Timestamptz(3)
+  attempts Int @default(0)
+  revision Int @default(0)
+  @@unique([userId, eventKind, subjectId])
+  @@index([userId, createdAt, notificationId], map: "EmergencyNotificationDelivery_userId_createdAt_idx")
+  @@index([dispatchedAt, availableAt], map: "EmergencyNotificationDelivery_dispatch_idx")
 }
