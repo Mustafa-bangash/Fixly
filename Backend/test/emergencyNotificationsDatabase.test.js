@@ -328,4 +328,110 @@ test('emergency broadcasts and notifications on disposable PostgreSQL and authen
       assert.equal((await db.query('SELECT count(*)::int AS n FROM "EmergencyNotificationDelivery"')).rows[0].n,0);
     }finally{await db.query('ROLLBACK');await db.end();}
   });
+
+  const { runEmergencyDeadlineBatch: close } = await import('../src/services/emergencyDeadlineService.js');
+  const { getMyRepairRequest, listMyRepairRequests, cancelRepairRequest } = await import('../src/services/repairRequestService.js');
+  const { listBookings, getBooking } = await import('../src/services/bookingService.js');
+  const expire = r => prisma.repairRequest.update({ where: { id: r.id }, data: { biddingDeadline: new Date(0) } });
+  const owned = (f,r) => ({ userId: f.owner.id, requestId: r.id });
+  const feedback = async (f,r) => (await getMyRepairRequest(owned(f,r))).request.emergencyFeedback;
+  const state = async r => (await prisma.repairRequest.findUniqueOrThrow({where:{id:r.id}})).status;
+
+  await t.test('completed empty broadcast, later discovery, bounded expiry and durable customer alerts', async () => {
+    while (await close()) { /* drain expired fixtures from earlier cases */ }
+    const f = await fixture();
+    await prisma.providerProfile.updateMany({where:{userId:{in:[f.first.id,f.second.id]}},data:{emergencyAvailable:false}});
+    const a = await submit(f), b = await submit(f), ordinary = await submit(f,false);
+    assert.equal(await feedback(f,a), 'MATCHING');
+    await drain(prisma,100);
+    assert.equal(await feedback(f,a), 'NO_INITIAL_MATCH');
+    await prisma.providerProfile.update({where:{userId:f.first.id},data:{emergencyAvailable:true}});
+    const later = await submit(f);
+    await bid(f,a);
+    assert.equal(await feedback(f,a), 'BIDDING');
+    await Promise.all([expire(a),expire(b),expire(ordinary)]);
+    assert.equal(await close({batchSize:1}),1);
+    const {PrismaClient}=await import('../src/generated/prisma/client.ts');
+    const {PrismaPg}=await import('@prisma/adapter-pg');
+    const fresh=new PrismaClient({adapter:new PrismaPg({connectionString:databaseUrl,options:'-c timezone=UTC'})});
+    try {
+      assert.equal(await close({client:fresh}),1);
+      assert.equal(await close({client:fresh}),0);
+    } finally { await fresh.$disconnect(); }
+    assert.equal(await state(ordinary),'OPEN');
+    assert.equal(await state(later),'OPEN');
+    assert.equal(await feedback(f,a),'REVIEW_BIDS');
+    assert.equal(await feedback(f,b),'NO_BIDS');
+    await expire(later);
+    await Promise.all([close(),close()]);
+    for (const r of [b,later]) {
+      assert.equal(await state(r),'BIDDING_CLOSED');
+      const notices=(await deliveries(r.id)).filter(row=>row.eventKind==='NO_BIDS');
+      assert.equal(notices.length,1);
+      const path='/'+notices[0].notificationId;
+      assert.equal((await api(path,f.foreign)).status,404);
+      assert.equal((await api(path,f.owner)).body.notification.target.id,r.id);
+    }
+    await cancelRepairRequest(owned(f,b));
+    assert.equal(await state(b),'CANCELLED');
+  });
+
+  await t.test('withdrawn quotes survive closure and failed alert writes roll back the entire batch', async () => {
+    const f=await fixture(), r=await submit(f), quote=await bid(f,r);
+    await prisma.bid.update({where:{id:quote.id},data:{status:'WITHDRAWN'}});
+    await expire(r);
+    const failing=prisma.$extends({query:{emergencyNotificationDelivery:{
+      createMany() { throw new Error('fixture delivery failure'); },
+    }}});
+    const before=await prisma.notification.count({where:{userId:f.owner.id}});
+    await assert.rejects(close({client:failing}),/fixture delivery failure/);
+    assert.equal(await state(r),'OPEN');
+    assert.equal(await prisma.notification.count({where:{userId:f.owner.id}}),before);
+    await close();
+    const {requests}=await listMyRepairRequests({userId:f.owner.id});
+    assert.equal(requests[0].emergencyFeedback,'NO_BIDS');
+    assert.equal(requests[0].canCancel,true);
+    assert.equal((await prisma.bid.findUniqueOrThrow({where:{id:quote.id}})).status,'WITHDRAWN');
+    assert.equal((await deliveries(r.id)).filter(row=>row.eventKind==='NO_BIDS').length,1);
+  });
+
+  await t.test('selection after closure preserves the quote only for booking participants', async () => {
+    const f=await fixture(), r=await submit(f), quote=await bid(f,r);
+    await expire(r);
+    await close();
+    assert.equal(await state(r),'BIDDING_CLOSED');
+    assert.equal((await deliveries(r.id)).some(row=>row.eventKind==='NO_BIDS'),false);
+    const {job}=await acceptCustomerBid({...owned(f,r),bidId:quote.id,input:{}});
+    for (const actor of [f.owner,f.first]) {
+      const scope={userId:actor.id,role:actor.role};
+      const {bookings}=await listBookings(scope);
+      const {booking}=await getBooking({...scope,bookingId:job.id});
+      for (const item of [bookings[0],booking]) {
+        assert.equal(item.request.isEmergency,true);
+        assert.equal(item.request.emergencyType,'FLOODING');
+        assert.equal(item.acceptedBid.etaMinutes,25);
+      }
+    }
+    for (const actor of [f.foreign,f.second]) {
+      const scope={userId:actor.id,role:actor.role};
+      assert.deepEqual((await listBookings(scope)).bookings,[]);
+      await assert.rejects(getBooking({...scope,bookingId:job.id}),/Booking not found/);
+    }
+  });
+
+  await t.test('deadline processing cannot overwrite cancellation or acceptance', async () => {
+    const f=await fixture(), r=await submit(f), quote=await bid(f,r);
+    await expire(r);
+    const [cancel,accept,worker]=await Promise.allSettled([
+      cancelRepairRequest(owned(f,r)),
+      acceptCustomerBid({...owned(f,r),bidId:quote.id,input:{}}),
+      close(),
+    ]);
+    assert.equal(worker.status,'fulfilled');
+    assert.equal([cancel,accept].filter(result=>result.status==='fulfilled').length,1);
+    const booked=accept.status==='fulfilled';
+    assert.equal(await state(r),booked?'CONFIRMED':'CANCELLED');
+    assert.equal(await prisma.job.count({where:{requestId:r.id}}),Number(booked));
+    assert.equal((await deliveries(r.id)).some(row=>row.eventKind==='NO_BIDS'),false);
+  });
 });

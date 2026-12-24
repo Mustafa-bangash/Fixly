@@ -15,11 +15,11 @@ const requestSummary = {
   id: true,
   customerId: true,
   status: true,
-  serviceArea: true,
+  serviceArea: true, isEmergency: true, emergencyType: true,
   ...requestServiceSelect,
 };
 
-const bidSummary = { id: true, requestId: true, providerId: true, price: true, status: true };
+const bidSummary = { etaMinutes: true, id: true, requestId: true, providerId: true, price: true, status: true };
 const participant = { id: true, fullName: true };
 
 const bookingSummary = {
@@ -68,6 +68,7 @@ function serializeBooking(job) {
     warranty: warrantySnapshot(job),
     agreedPrice: job.acceptedBid.price.toFixed(),
     request: withServiceDisplay(request),
+    ...(request.isEmergency && { acceptedBid: { etaMinutes: job.acceptedBid.etaMinutes } }),
   };
 }
 
@@ -130,7 +131,7 @@ export async function getBooking({ userId, role, bookingId, query = {} }) {
             select: { id: true, mediaType: true, stage: true, createdAt: true },
           },
         } },
-        acceptedBid: { select: { ...bidSummary, note: true, etaMinutes: true, createdAt: true } },
+        acceptedBid: { select: { ...bidSummary, note: true, createdAt: true } },
         disputes: {
           where: { kind: "SERVICE_COMPLETION_CONCERN", status: { not: "RESOLVED" } },
           select: { id: true },

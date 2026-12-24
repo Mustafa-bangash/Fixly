@@ -461,7 +461,7 @@ export async function submitRepairRequest({ userId, requestId }) {
       ? getEmergencyBiddingDuration()
       : NORMAL_BIDDING_DURATION_MINUTES;
 
-    const submittedAt = new Date();
+    const submittedAt = request.isEmergency ? await databaseTime(tx) : new Date();
     const biddingDeadline = new Date(
       submittedAt.getTime() + durationMinutes * 60 * 1000,
     );
@@ -612,7 +612,39 @@ function hasAcceptedBidOrBooking(row) {
   return Boolean(row.job || row.bids.length);
 }
 
+async function databaseTime(tx) {
+  const [row] = await tx.$queryRaw`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS cutoff`;
+  return row.cutoff;
+}
+
+// Only enrich owned, unassigned emergencies. A partial scan cannot establish zero matches.
+async function emergencyFeedback(tx, rows) {
+  const ids = rows.filter(row => row.isEmergency && ["OPEN", "BIDDING_CLOSED"].includes(row.status)
+    && !hasAcceptedBidOrBooking(row)).map(row => row.id);
+  if (!ids.length) return new Map();
+  const requests = await tx.repairRequest.findMany({
+    where: { id: { in: ids } },
+    select: {
+      id: true, status: true, biddingDeadline: true,
+      emergencyBroadcast: { select: { state: true } },
+      broadcasts: { select: { providerId: true }, take: 1 },
+      bids: { where: { status: "PENDING" }, select: { id: true }, take: 1 },
+    },
+  });
+  const now = await databaseTime(tx);
+  return new Map(requests.map(row => {
+    const closed = row.status === "BIDDING_CLOSED" || (row.biddingDeadline && row.biddingDeadline <= now);
+    const unmatched = row.emergencyBroadcast?.state === "COMPLETE" && !row.broadcasts.length && !row.bids.length;
+    let emergencyFeedback = "BIDDING";
+    if (closed) emergencyFeedback = row.bids.length ? "REVIEW_BIDS" : "NO_BIDS";
+    else if (unmatched) emergencyFeedback = "NO_INITIAL_MATCH";
+    else if (row.emergencyBroadcast?.state === "PENDING" && !row.bids.length && !row.broadcasts.length) emergencyFeedback = "MATCHING";
+    return [row.id, { emergencyFeedback }];
+  }));
+}
+
 function canCancelRequest(row, asOf = Date.now()) {
+  if (row.isEmergency) return ["OPEN", "BIDDING_CLOSED"].includes(row.status) && !hasAcceptedBidOrBooking(row);
   return row.status === "OPEN" && !hasAcceptedBidOrBooking(row) &&
     (row.biddingDeadline === null || row.biddingDeadline.getTime() > asOf);
 }
@@ -760,10 +792,11 @@ export async function listMyRepairRequests({ userId, query = {} }) {
       },
     });
     const ratings = history ? { aggregates: await providerRatingAggregates(tx, rows.map(row => row.job.provider.userId)), userId } : undefined;
+    const feedback = await emergencyFeedback(tx, rows);
     const asOf = Date.now();
     return {
       requests: rows.map(row => ({
-        ...publicRequest(row, false, ratings),
+        ...publicRequest(row, false, ratings), ...feedback.get(row.id),
         ...(!history && { canCancel: canCancelRequest(row, asOf), hasAcceptedBidOrBooking: hasAcceptedBidOrBooking(row) }),
       })),
       pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
@@ -789,11 +822,11 @@ export async function getMyRepairRequest({ userId, requestId, query = {} }) {
     if (!row) throw new AppError("Repair request not found", 404);
     const ratings = history ? { aggregates: await providerRatingAggregates(client, [row.job.provider.userId]), userId } : undefined;
     return { request: {
-      ...publicRequest(row, true, ratings),
+      ...publicRequest(row, true, ratings), ...(await emergencyFeedback(client, [row])).get(row.id),
       ...(!history && { canCancel: canCancelRequest(row) }),
     } };
   };
-  return history ? prisma.$transaction(read, { isolationLevel: "RepeatableRead" }) : read(prisma);
+  return prisma.$transaction(read, { isolationLevel: "RepeatableRead" });
 }
 
 
@@ -835,11 +868,10 @@ export async function getMyRepairRequestOffers({ userId, requestId, query = {} }
   if (typeof sort !== "string" || !Object.hasOwn(OFFER_ORDER, sort)) throw new AppError("Invalid offer sort", 400);
 
   return prisma.$transaction(async tx => {
-    const asOf = new Date();
     const request = await tx.repairRequest.findFirst({
       where: { id: requestId, customerId: userId },
       select: {
-        id: true, status: true, biddingDeadline: true, customerId: true,
+        id: true, status: true, biddingDeadline: true, customerId: true, isEmergency: true,
         job: { select: {
           customerId: true, providerId: true,
           acceptedBid: { select: { id: true, requestId: true, providerId: true, status: true } },
@@ -847,6 +879,7 @@ export async function getMyRepairRequestOffers({ userId, requestId, query = {} }
       },
     });
     if (!request) throw new AppError("Repair request not found", 404);
+    const asOf = request.isEmergency ? await databaseTime(tx) : new Date();
     const winner = request.job?.acceptedBid;
     const selectedBidId = winner?.requestId === request.id && winner.status === "ACCEPTED" &&
       winner.providerId === request.job.providerId && request.job.customerId === request.customerId

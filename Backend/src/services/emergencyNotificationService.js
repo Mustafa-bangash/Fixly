@@ -1,3 +1,4 @@
+import { runEmergencyDeadlineBatch } from './emergencyDeadlineService.js';
 import { prisma } from '../config/prisma.js';
 import { AppError } from '../utils/apperror.js';
 import { validateCaseSession } from './complaintService.js';
@@ -10,6 +11,8 @@ const include = { notification: { select: { isRead: true } }, request: { select:
 } }, bid: { select: { id: true, requestId: true, providerId: true } },
 booking: { select: { id: true, requestId: true, providerId: true, customerId: true, acceptedBidId: true } } };
 
+const recipientRole = kind => ['BID', 'NO_BIDS'].includes(kind) ? 'CUSTOMER' : 'PROVIDER';
+
 async function projection(tx, row, actor) {
   const request = row.request;
   let target = null, message = 'This emergency update is no longer available.';
@@ -20,11 +23,18 @@ async function projection(tx, row, actor) {
       target = { view: 'PROVIDER_REQUEST', id: row.requestId };
       message = 'Review the emergency request. Opening it does not commit you to bid.';
     } else message = 'This request has expired, is unavailable, or you are no longer eligible. No action is required.';
+  } else if (row.eventKind === 'NO_BIDS' && actor.role === 'CUSTOMER' && request.customerId === actor.userId) {
+    message = 'Emergency bidding ended with no pending offers.';
+    if (request.status === 'BIDDING_CLOSED') {
+      target = { view: 'CUSTOMER_OFFERS', id: row.requestId };
+      message += ' You can cancel this request and create another if needed.';
+    } else message += ' This request is no longer open for selection.';
   } else if (row.eventKind === 'BID' && actor.role === 'CUSTOMER' && request.customerId === actor.userId &&
       row.bid?.requestId === request.id) {
     if (!['CANCELLED','EXPIRED','SUSPENDED','DEACTIVATED'].includes(request.status)) {
       target = { view: 'CUSTOMER_OFFERS', id: row.requestId };
-      message = request.biddingDeadline && +request.biddingDeadline <= Date.now()
+      const [{ cutoff }] = await tx.$queryRaw`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS cutoff`;
+      message = request.biddingDeadline && +request.biddingDeadline <= +cutoff
         ? 'Bidding has ended. You can review existing offers.' : 'A provider submitted an emergency offer. Review it before making a selection.';
     } else message = 'This emergency request is closed or unavailable. No offer has been accepted by opening this alert.';
   } else if (row.eventKind === 'ACCEPTED' && actor.role === 'PROVIDER' &&
@@ -82,7 +92,7 @@ export async function readEmergencyNotification(actor, id, body = {}) {
 }
 export async function canReceiveEmergencyNotification(actor, id, client = prisma) {
   const row = await client.emergencyNotificationDelivery.findFirst({ where: { notificationId: id, userId: actor.id, notification: { userId: actor.id } }, include });
-  if (!row || actor.role !== (row.eventKind === 'BID' ? 'CUSTOMER' : 'PROVIDER')) return false;
+  if (!row || actor.role !== recipientRole(row.eventKind)) return false;
   // Initial unavailable opportunities are suppressed; read revisions still invalidate owned counts.
   return row.eventKind !== 'REQUEST' || row.revision > 0 || (await projection(client, row, { userId: actor.id, role: actor.role })).available;
 }
@@ -96,7 +106,7 @@ export async function dispatchEmergencyNotifications(publish, { client = prisma,
   for (const row of rows) {
     const where = { notificationId: row.notificationId, revision: row.revision, attempts: row.attempts, dispatchedAt: null };
     try {
-      if (await canReceiveEmergencyNotification({ id: row.userId, role: row.eventKind === 'BID' ? 'CUSTOMER' : 'PROVIDER' }, row.notificationId, client)) await publish(row);
+      if (await canReceiveEmergencyNotification({ id: row.userId, role: recipientRole(row.eventKind) }, row.notificationId, client)) await publish(row);
       await client.emergencyNotificationDelivery.updateMany({ where, data: { dispatchedAt: new Date() } });
     } catch {
       await client.emergencyNotificationDelivery.updateMany({ where,
@@ -110,6 +120,8 @@ export function startEmergencyNotificationDelivery(publish) {
   const tick = async () => {
     if (running) return;
     running = true;
+    try { await runEmergencyDeadlineBatch(); }
+    catch { console.error('Emergency deadline processing unavailable.'); }
     try { await runEmergencyBroadcastBatch(); await dispatchEmergencyNotifications(publish); }
     catch { console.error('Emergency notification delivery unavailable.'); }
     finally { running = false; }
