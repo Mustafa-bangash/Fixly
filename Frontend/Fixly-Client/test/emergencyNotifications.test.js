@@ -12,7 +12,8 @@ test('notification links are scoped to supported role/view and fixed application
  assert.equal(emergencyNotificationPath({available:false,target:{view:'PROVIDER_REQUEST',id}},'provider'),null);
  assert.equal(emergencyNotificationPath({available:true,target:{view:'https://evil.invalid',id}},'provider'),null);
  assert.equal(emergencyNotificationPath({available:true,target:{view:'PROVIDER_REQUEST',id:'../private'}},'provider'),null);
- assert.equal(Object.keys(emergencyNotificationLabels).length,3);
+ assert.equal(Object.keys(emergencyNotificationLabels).length,4);
+ assert.match(emergencyNotificationLabels.NO_BIDS, /without pending offers/);
 });
 
 test('REST transport uses authenticated list/detail/read shapes without accepting recipient identity',async()=>{

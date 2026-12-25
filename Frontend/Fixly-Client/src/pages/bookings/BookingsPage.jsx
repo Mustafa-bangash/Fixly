@@ -42,6 +42,15 @@ function isEarlierBookingSnapshot(current, incoming) {
     bookingMilestones.some(field => current[field] != null && incoming[field] == null);
 }
 
+function EmergencySummary({ booking }) {
+  if (!booking.request.isEmergency) return null;
+  const minutes = booking.acceptedBid?.etaMinutes;
+  return <div className="text-sm">
+    <p className="font-bold text-danger">Emergency · {booking.request.emergencyType?.replaceAll('_', ' ').toLowerCase() || 'Urgent repair'}</p>
+    {Number.isSafeInteger(minutes) && <p>Arrival estimate at bid time: {minutes} minutes. This is not a live ETA or a guarantee.</p>}
+  </div>;
+}
+
 function BookingFacts({ booking }) {
   return (
     <dl className="grid gap-3 text-sm sm:grid-cols-2">
@@ -223,6 +232,7 @@ function BookingTracking({ booking, role, userId, onStart, onFailure, onDecision
       <section aria-label="Service summary" className={`${panel} flex flex-wrap items-center justify-between gap-4`}>
         <div className="min-w-0 space-y-1">
           <h2 className="wrap-break-word text-lg font-bold text-navy">{booking.request.category.name}</h2>
+          <EmergencySummary booking={booking} />
           <p className="wrap-break-word text-sm text-muted">{provider ? 'Customer' : 'Provider'} · {counterpart.fullName}</p>
           <p className="wrap-break-word text-xs text-muted">Booking reference {booking.id}</p>
           <ComplaintLink role={role} type="BOOKING" id={booking.id} />
@@ -251,6 +261,7 @@ function BookingDetails({ booking, role, userId, trackingPath, onStart, onFailur
         <h2 className="wrap-break-word text-xl font-bold text-navy">{request.category.name}</h2>
         <p className="mt-2 whitespace-pre-wrap wrap-break-word text-sm">{request.description}</p>
       </div>
+      <EmergencySummary booking={booking} />
       <BookingFacts booking={booking} />
       <WarrantyDetails warranty={booking.warranty} />
       <ComplaintLink role={role} type="BOOKING" id={booking.id} />
@@ -268,7 +279,7 @@ function BookingDetails({ booking, role, userId, trackingPath, onStart, onFailur
       <section className="border-t border-line pt-4 text-sm">
         <h3 className="font-semibold text-navy">Accepted offer</h3>
         <p className="mt-1">Submitted on {requestDate(acceptedBid.createdAt)}</p>
-        {Number.isSafeInteger(acceptedBid.etaMinutes) && <p>Quoted ETA: {acceptedBid.etaMinutes} minutes</p>}
+        {!request.isEmergency && Number.isSafeInteger(acceptedBid.etaMinutes) && <p>Quoted ETA: {acceptedBid.etaMinutes} minutes</p>}
         {acceptedBid.note && <p className="mt-2 whitespace-pre-wrap wrap-break-word">{acceptedBid.note}</p>}
       </section>
     </article>
@@ -343,6 +354,7 @@ function BookingList({ data, status, detailRoute, setPage, role }) {
         {bookings.map(booking => (
           <li key={booking.id} className={`${panel} space-y-3`}>
             <h2 className="wrap-break-word text-lg font-bold text-navy">{booking.request.category.name}</h2>
+            <EmergencySummary booking={booking} />
             <BookingFacts booking={booking} />
             <WarrantyDetails warranty={booking.warranty} />
       <ComplaintLink role={role} type="BOOKING" id={booking.id} />

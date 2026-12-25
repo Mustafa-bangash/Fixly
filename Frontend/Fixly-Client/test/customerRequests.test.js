@@ -94,7 +94,7 @@ test('an offer with no quoted ETA renders without dropping the comparison', asyn
   await h.settle();
   assert.match(text(h.tree), /Actual Carpenter/);
   h.click('View Offer Details →');
-  assert.match(text(h.tree), /Quoted ETA · Estimate, not a guarantee Not provided/);
+  assert.match(text(h.tree), /Quoted ETA Not provided/);
   h.unmount();
 });
 
@@ -207,8 +207,8 @@ test('request and offer layouts remain while simulated booking views are removed
     'flex flex-col sm:flex-row sm:items-center justify-between gap-4',
     'flex border-b border-line gap-4 flex-wrap',
     'rounded-xl border border-line bg-white p-5 sm:p-6 shadow-2xs hover:border-brand transition-all',
-    'grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-6 items-start',
-    'rounded-xl border border-line bg-white p-5 shadow-2xs space-y-4',
+    'grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-6 items-start',
+    'rounded-xl border border-line bg-white p-5 shadow-2xs space-y-4 [overflow-wrap:anywhere]',
   ];
   for (const className of classes) assert.ok(source.includes(`className="${className}"`), className);
   for (const section of ['VIEW 1:', 'VIEW 2:', 'VIEW 3:', 'MODAL 3:']) assert.ok(source.includes(section), section);
@@ -295,7 +295,7 @@ const offersHarness = (answer = async () => offersResult([offer()])) => harness(
   async config => config.url === '/repair-requests' ? pageResult([request(), request('request-2')]) : { request: { ...request(config.url.split('/').at(-1)), media: [] } },
   { requestId: 'request-1' }, answer,
 );
-const offerCards = tree => all(tree, node => node.props?.className?.includes('p-5 shadow-2xs transition-all flex flex-col sm:flex-row sm:items-center'));
+const offerCards = tree => all(tree, node => node.props?.role === 'article');
 
 test('offers use selected request URL, shared cookies, bounded pagination and no writes', async () => {
   const h = offersHarness(); await h.settle();
@@ -312,7 +312,7 @@ test('real offer fields fill original cards and details without UUID references'
   for (const value of ['Actual Carpenter', '4.75', '8 reviews', '12 jobs completed', 'PKR 2,500.123456789123456789', 'Pending', 'Carpenter']) assert.ok(text(h.tree).includes(value), value);
   assert.equal(text(h.tree).includes(row.id), false); assert.equal(text(h.tree).includes(row.provider.id), false);
   h.click('View Offer Details →');
-  for (const value of ['Quoted ETA: 45 minutes', row.note, '12 completed jobs', '4.75 average from 8 customer reviews']) assert.ok(text(h.tree).includes(value), value);
+  for (const value of ['Quoted ETA 45 minutes', row.note, '12 jobs completed', '4.75 · 8 reviews']) assert.ok(text(h.tree).includes(value), value);
   assert.equal(text(h.tree).includes(row.id), false); assert.equal(text(h.tree).includes(row.provider.id), false);
   assert.ok(all(h.tree, node => node.type === 'button' && text(node) === 'Choose This Provider').every(node => node.props.disabled));
   assert.ok(all(h.tree, node => node.type === 'button' && text(node).startsWith('Hire ')).every(node => node.props.disabled));
@@ -336,14 +336,16 @@ for (const status of [400, 401, 403, 404, 500, null]) test(`offers failure ${sta
 test('verification badge matches provider state and absent ratings remain neutral', async () => {
   const h = offersHarness(async () => offersResult([offer(), { ...offer('bid-2'), provider: { ...offer().provider, isVerified: true, rating: { average: 4, count: 2 } } }])); await h.settle();
   const badges = all(h.tree, node => node.type === 'span' && text(node) === '✓ Fixly Verified');
-  assert.deepEqual(badges.map(node => node.props.hidden), [true, false]); assert.match(text(h.tree), /No Reviews Yet/);
+  assert.equal(badges.length, 1); assert.match(text(offerCards(h.tree)[1]), /Fixly Verified/); assert.match(text(h.tree), /No Reviews Yet/);
   h.click('View Offer Details →'); assert.match(text(h.tree), /No Reviews Yet/); assert.equal(text(h.tree).includes('★ No Reviews Yet'), false); h.unmount();
 });
 test('missing provider display fields and notes use truthful neutral values', async () => {
   const row = offer(); row.provider.fullName = null; row.provider.verifiedSkills = [];
   const h = offersHarness(async () => offersResult([row])); await h.settle(); assert.match(text(h.tree), /Provider name unavailable/);
   h.click('View Offer Details →'); assert.match(text(h.tree), /No approved skills available/); assert.equal(text(h.tree).includes('Provider Message:'), false);
-  for (const value of ['Not available', 'Customer Reviews']) assert.ok(text(h.tree).includes(value)); h.unmount();
+  assert.match(text(h.tree), /Warranty not specified.*Customer Reviews/);
+  assert.doesNotMatch(text(h.tree), /Punctuality|Work History|Not available/);
+  h.unmount();
 });
 test('multiple bids by one provider stay distinct and all visible statuses are preserved', async () => {
   const rows = ['PENDING', 'ACCEPTED', 'REJECTED'].map((status, i) => ({ ...offer(`bid-${i}`), status }));
@@ -403,9 +405,9 @@ test('unmount aborts offers and encoded request IDs remain internal to API calls
   assert.deepEqual(config.params, { page: 2, limit: 20, status: 'REJECTED', sort: 'etaAsc' });
   const h = offersHarness(); const call = h.calls.find(call => call.url.endsWith('/offers')); h.unmount(); assert.equal(call.signal.aborted, true);
 });
-test('offers cards and detail sections keep prototype classes; unsupported workflows remain inaccessible', async () => {
+test('offer details present labeled terms and omit unsupported workflows', async () => {
   const h = offersHarness(); await h.settle(); h.click('View Offer Details →');
-  for (const cls of ['rounded-xl border bg-white p-6 shadow-2xs space-y-6 border-line', 'grid grid-cols-2 sm:grid-cols-3 gap-3', 'overflow-x-auto rounded-xl border border-line']) assert.ok(all(h.tree, node => node.props?.className === cls).length, cls);
+  assert.deepEqual(all(h.tree, node => node.type === 'dt').map(text), ['Quoted price', 'Quoted ETA', 'Repair warranty']);
   for (const claim of ['Days Coverage', 'background checked', 'on time', 'Visit Fee:', 'Payment Recorded']) assert.equal(text(h.tree).includes(claim), false);
   assert.equal(h.calls.some(call => call.url.includes('conversation')), false); assert.ok(h.calls.every(call => call.method === 'get')); h.unmount();
 });
@@ -679,14 +681,14 @@ const acceptance = (httpStatus = 201) => ({
   job: { id: 'existing-job', status: 'CONFIRMED', confirmedAt: '2026-11-21T01:00:00Z' },
 });
 
-function selectionHarness({ status = 'OPEN', deadline = selectionDeadline, post, confirmed = false } = {}) {
+function selectionHarness({ status = 'OPEN', deadline = selectionDeadline, post, confirmed = false, quote = offer() } = {}) {
   let booked = confirmed;
   const h = harness(async config => {
     if (config.method === 'post') return post(() => { booked = true; });
     const row = { ...request('request-1', booked ? 'CONFIRMED' : status), biddingDeadline: deadline, media: [] };
     return config.url === '/repair-requests' ? pageResult([row]) : { request: row };
   }, null, async () => {
-    const winner = { ...offer(), status: booked ? 'ACCEPTED' : 'PENDING' };
+    const winner = { ...quote, status: booked ? 'ACCEPTED' : 'PENDING' };
     const competitor = { ...offer('bid-2', 'other'), status: booked ? 'REJECTED' : 'PENDING' };
     competitor.provider.fullName = 'Other Carpenter';
     const data = offersResult(booked ? [competitor, winner] : [winner, competitor]);
@@ -699,6 +701,43 @@ function selectionHarness({ status = 'OPEN', deadline = selectionDeadline, post,
   return h;
 }
 const selectionButton = h => all(h.tree, node => node.type === 'button' && text(node) === 'Choose This Provider')[0];
+
+for (const [days, warranty, minutes, eta] of [
+  [30, '30 days · Workmanship only', 45, '45 minutes'],
+  [0, 'No warranty', null, 'Not provided'],
+  [null, 'Warranty not specified', 0, '0 minutes'],
+  [undefined, 'Warranty not specified', 1, '1 minute'],
+]) test(`offer terms stay consistent through confirmation for warranty ${days} and ETA ${minutes}`, async () => {
+  const quote = { ...offer(), warrantyDays: days, etaMinutes: minutes, price: '98765432101234567890.012345' };
+  quote.provider.fullName = 'Long provider name '.repeat(8).trim();
+  const h = selectionHarness({ status: 'BIDDING_CLOSED', quote });
+  await h.settle();
+  const check = node => {
+    assert.ok(text(node).includes(quote.provider.fullName));
+    assert.match(text(node), /Carpenter/);
+    assert.deepEqual(all(node, item => item.type === 'dd').map(text), [
+      'PKR 98,765,432,101,234,567,890.012345',
+      minutes === null ? eta : eta + ' Estimate, not a guarantee.',
+      warranty,
+    ]);
+    assert.equal(text(node).match(/Quoted ETA/g)?.length, 1);
+    assert.equal(text(node).match(/Estimate, not a guarantee/g)?.length ?? 0, Number(minutes !== null));
+    assert.doesNotMatch(text(node), /Not available|Other Carpenter/);
+  };
+  check(offerCards(h.tree)[0]);
+  h.click('View Offer Details →');
+  check(h.tree);
+  h.click('Choose This Provider');
+  const [dialog] = all(h.tree, n => n.type === 'dialog');
+  check(dialog);
+  for (const attr of ['aria-labelledby', 'aria-describedby']) {
+    assert.ok(dialog.props[attr]);
+    assert.equal(all(dialog, n => n.props.id === dialog.props[attr]).length, 1);
+  }
+  h.click('Cancel');
+  assert.ok(h.calls.every(call => call.method === 'get'));
+  h.unmount();
+});
 
 test('confirmation dialog shows the quote and Cancel performs no write', async () => {
   const h = selectionHarness({ status: 'BIDDING_CLOSED' });
@@ -715,7 +754,7 @@ test('confirmation dialog shows the quote and Cancel performs no write', async (
   assert.match(actions[0].props.className, /w-full.*sm:w-auto/);
   h.click('Choose This Provider');
   const [dialog] = all(h.tree, node => node.type === 'dialog');
-  assert.match(text(dialog), /Confirm Provider Selection.*Actual Carpenter · PKR 2,500\.123456789123456789 · Carpenter/);
+  assert.match(text(dialog), /Confirm Provider Selection.*Actual Carpenter Carpenter.*PKR 2,500\.123456789123456789.*Quoted ETA 45 minutes.*Warranty not specified/);
   h.click('Cancel');
   assert.equal(all(h.tree, node => node.type === 'dialog').length, 0);
   assert.equal(h.calls.filter(call => call.method === 'post').length, 0);
@@ -854,4 +893,16 @@ test('an emergency alert query switches the selected offers when the customer ro
   assert.ok(h.calls.some(call=>call.url==='/repair-requests/request-2'));
   assert.equal(h.calls.some(call=>call.method!=='get'),false);
   h.unmount();
+});
+
+test('emergency feedback distinguishes initial discovery from both bidding outcomes using server time', () => {
+  const row = { ...request(), isEmergency: true, canCancel: true };
+  const initial = requestPresentation({ ...row, emergencyFeedback: 'NO_INITIAL_MATCH' });
+  assert.match(initial.emergencyMessage, /may still discover/);
+  assert.equal(initial.statusLabel, 'Open');
+  const closed = requestPresentation({ ...row, status: 'BIDDING_CLOSED', emergencyFeedback: 'NO_BIDS' });
+  assert.match(closed.emergencyMessage, /no pending offers.*cancel.*Request New Service/);
+  assert.equal(closed.canCancel, true);
+  assert.match(requestPresentation({ ...row, emergencyFeedback: 'REVIEW_BIDS' }).emergencyMessage, /select an eligible provider/);
+  assert.equal(requestPresentation({ ...row, status: 'CANCELLED', emergencyFeedback: 'NO_BIDS' }).emergencyMessage, null);
 });

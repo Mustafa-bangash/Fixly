@@ -309,6 +309,7 @@ export async function updateMyProfile(userId, input, tokenVersion, expiresAt) {
         await tx.user.update({
           where: { id: userId },
           data,
+          select: { id: true },
         });
       }
 

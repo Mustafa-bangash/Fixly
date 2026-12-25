@@ -22,6 +22,56 @@ function SelectedProviderBadge() {
   );
 }
 
+function renderOfferSummary(offer, service, { detail = false, confirmation = false, selected = false, cancelled = false } = {}) {
+  const Heading = confirmation ? 'p' : detail ? 'h1' : 'h2';
+  const status = cancelled && offer.status === 'PENDING' ? 'Pending at cancellation' : offerStatusLabels[offer.status];
+  return (
+    <div className="min-w-0 space-y-4 [overflow-wrap:anywhere]">
+      <div className="flex items-start gap-3">
+        <div aria-hidden="true" className="grid size-12 shrink-0 place-items-center rounded-full bg-navy text-lg font-bold text-white">
+          {offer.profilePhotoUrl ? <img src={offer.profilePhotoUrl} alt="" className="size-12 rounded-full object-cover" /> : offer.name.charAt(0)}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <Heading className={detail ? 'text-2xl font-bold text-navy' : 'text-lg font-bold text-navy'}>{offer.name}</Heading>
+            {offer.isVerified && <span className="rounded-full bg-brand-light px-2.5 py-1 text-sm font-semibold text-brand">✓ Fixly Verified</span>}
+            {selected && <SelectedProviderBadge />}
+          </div>
+          <p className="mt-1 text-sm text-muted">{service}{!confirmation && !selected && <> · {status}</>}</p>
+        </div>
+      </div>
+      {!confirmation && (
+        <div className="space-y-1 text-sm text-muted">
+          <p className="flex flex-wrap gap-x-4 gap-y-1">
+            <span className="font-semibold text-ink">{typeof offer.rating === 'number'
+              ? `★ ${offer.rating.toLocaleString(undefined, { maximumFractionDigits: 2 })} · ${offer.reviewsCount} ${offer.reviewsCount === 1 ? 'review' : 'reviews'}`
+              : offer.rating}</span>
+            <span>{offer.jobsCompleted} {offer.jobsCompleted === 1 ? 'job' : 'jobs'} completed</span>
+            <span>{providerScoreText(offer.performance)}</span>
+          </p>
+          {detail && <p>Approved skills: {offer.trade}</p>}
+        </div>
+      )}
+      <dl className="grid gap-4 rounded-xl bg-page p-4 text-sm text-muted sm:grid-cols-3">
+        <div>
+          <dt>Quoted price</dt>
+          <dd className="mt-1 text-lg font-bold tabular-nums text-brand">PKR {offer.displayPrice}</dd>
+        </div>
+        <div>
+          <dt>Quoted ETA</dt>
+          <dd className="mt-1 font-semibold text-navy">{offer.etaLabel}
+            {offer.hasEta && <span className="block font-normal text-muted">Estimate, not a guarantee.</span>}
+          </dd>
+        </div>
+        <div>
+          <dt>Repair warranty</dt>
+          <dd className="mt-1 font-semibold text-navy">{offer.warrantyLabel}</dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
+
 export default function CustomerRequestsPage() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -78,7 +128,12 @@ export default function CustomerRequestsPage() {
       if (deadline > now && deadline < nextDeadline) nextDeadline = deadline;
     }
     if (!Number.isFinite(nextDeadline)) return;
-    const timer = window.setTimeout(() => setDeadlineTick(value => value + 1),
+    const timer = window.setTimeout(() => {
+      setDeadlineTick(value => value + 1);
+      if (list.requests.some(row => row.emergencyFeedback && Date.parse(row.biddingDeadline) === nextDeadline)) {
+        setListAttempt(value => value + 1);
+      }
+    },
       Math.min(nextDeadline - now, 2_147_483_647));
     return () => window.clearTimeout(timer);
   }, [listLoading, list.requests, deadlineTick]);
@@ -95,7 +150,6 @@ export default function CustomerRequestsPage() {
   const requestGroups = groupCustomerRequests(requests);
   const drafts = requests.filter(request => request.status === 'DRAFT');
   const currentRequest = detailMatches ? requestPresentation(detail.request) : null;
-  const unsupportedAction = () => window.alert('This action is not available yet. No changes have been made.');
 
   const [currentView, setCurrentView] = useState(initialRequestId ? 'offers' : 'list');
   const [routeRequestId, setRouteRequestId] = useState(initialRequestId);
@@ -133,6 +187,26 @@ export default function CustomerRequestsPage() {
     });
     return () => { controller.abort(); setOffersState(null); setSelectedOffer(null); };
   }, [offersOpen, selectedId, user?.id, offersAttempt, dispatch]);
+  // Recheck the initial scan and expiry without interrupting an offer selection.
+  useEffect(() => {
+    if (currentView === 'list' && !listLoading && list.requests.some(row => row.emergencyFeedback === 'MATCHING')) {
+      const timer = window.setTimeout(() => setListAttempt(value => value + 1), 5000);
+      return () => window.clearTimeout(timer);
+    }
+    const row = detail.request;
+    if (currentView !== 'offers' || !detailMatches || row?.status !== 'OPEN' ||
+        !['MATCHING', 'BIDDING', 'NO_INITIAL_MATCH'].includes(row.emergencyFeedback)) return;
+    const remaining = Date.parse(row.biddingDeadline) - Date.now();
+    if (!Number.isFinite(remaining)) return;
+    const wait = row.emergencyFeedback === 'MATCHING' ? 5000 : Math.max(5000, remaining + 1000);
+    const timer = window.setTimeout(() => {
+      setDetailAttempt(value => value + 1);
+      setOffersAttempt(value => value + 1);
+      setListAttempt(value => value + 1);
+    }, wait);
+    return () => window.clearTimeout(timer);
+  }, [currentView, listLoading, list.requests, detailMatches, detail.request]);
+
   const offersMatch = Boolean(user?.id && offersState?.ownerId === user.id && offersState.requestId === selectedId && offersState.attempt === offersAttempt);
   const offersLoading = !offersMatch;
   const offersFailure = offersMatch ? offersState.error : '';
@@ -157,7 +231,7 @@ export default function CustomerRequestsPage() {
   const selecting = selectionState?.pending === true;
   const canChooseProvider = Boolean(currentView === 'offer_detail' && currentRequest &&
     ['OPEN', 'BIDDING_CLOSED'].includes(currentRequest.status) &&
-    context?.status === currentRequest.status && context.biddingDeadline && !context.hasJob &&
+    (context?.status === currentRequest.status || (currentRequest.urgent && ['OPEN', 'BIDDING_CLOSED'].includes(context?.status))) && context.biddingDeadline && !context.hasJob &&
     !providers.some(provider => provider.status === 'ACCEPTED') &&
     selectedProvider?.status === 'PENDING' && !selectionState?.confirmed && !selecting);
   const showSelectionDialog = Boolean(offersOpen && selectionTarget && selectionTarget.ownerId === user?.id &&
@@ -165,8 +239,13 @@ export default function CustomerRequestsPage() {
   useEffect(() => {
     const dialog = selectionDialog.current;
     if (!showSelectionDialog || !dialog) return;
+    const trigger = document.activeElement;
     dialog.showModal();
-    return () => { if (dialog.open) dialog.close(); };
+    dialog.querySelector('button')?.focus();
+    return () => {
+      if (dialog.open) dialog.close();
+      if (trigger?.isConnected) trigger.focus();
+    };
   }, [showSelectionDialog]);
   const [cancelTarget, setCancelTarget] = useState(null);
   const [cancellation, setCancellation] = useState(null);
@@ -179,10 +258,6 @@ export default function CustomerRequestsPage() {
   const cancelState = cancellation?.ownerId === user?.id ? cancellation : null;
   const cancelling = cancelState?.pending === true;
   const cancelled = currentRequest?.status === 'CANCELLED';
-  // Ranking badges stay hidden: historical offers are not a hiring comparison set.
-  const getProviderBadges = () => [];
-
-  const handleSiteVisit = unsupportedAction;
 
   function openOffers(requestId) {
     setSelectedId(requestId);
@@ -284,7 +359,7 @@ export default function CustomerRequestsPage() {
   return (
     <div className="mx-auto max-w-[960px] space-y-6">
       {offersOpen && confirmedName && (
-        <section role="status" className="space-y-1 rounded-xl border-2 border-emerald-700 bg-emerald-50 p-4 text-sm text-navy">
+        <section role="status" className="space-y-1 [overflow-wrap:anywhere] rounded-xl border-2 border-emerald-700 bg-emerald-50 p-4 text-sm text-navy">
           {!winningOffer && <SelectedProviderBadge />}
           <h2 className="text-base font-bold">Your Provider Is Confirmed!</h2>
           <p className="font-semibold text-emerald-900">Job Confirmed</p>
@@ -377,6 +452,7 @@ export default function CustomerRequestsPage() {
                 <div className="mt-3.5 space-y-1">
                   <h3 className="text-lg font-bold text-navy">{currentRequest.service}</h3>
                   <p className="text-sm text-muted">{currentRequest.problem}</p>
+                  {currentRequest.emergencyMessage && <p className="text-sm font-semibold text-navy">{currentRequest.emergencyMessage}</p>}
                   <p className="text-xs text-muted">📍 Location: {currentRequest.area} · {currentRequest.time}</p>
                 </div>
 
@@ -455,6 +531,9 @@ export default function CustomerRequestsPage() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-line pb-4">
             <div>
               <h1 className="text-2xl sm:text-3xl font-bold text-navy">Received Offers</h1>
+              {currentRequest.emergencyMessage && !winningBidId && <p role="status" className="mt-2 text-sm text-navy">{currentRequest.emergencyMessage}</p>}
+              {currentRequest.emergencyFeedback && !cancelled && !winningBidId &&
+                <button type="button" className="text-sm font-semibold text-brand" onClick={refreshSelectionReads}>Refresh emergency offers</button>}
               <p className="mt-1 text-sm text-muted">
                 {currentRequest.time}
               </p>
@@ -464,48 +543,11 @@ export default function CustomerRequestsPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-6 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-6 items-start">
             
             {/* Left Column: Offers List */}
             <div className="space-y-4">
               
-              {/* Site Visit alerts if any */}
-              {providers.filter(p => p.hasSiteVisit).map(p => (
-                <div key={`sv-${p.id}`} className="rounded-xl border border-amber-300 bg-amber-50/70 p-4 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-amber-900">🔍 Site Visit Suggested</span>
-                    <span className="text-xs font-bold text-navy">Visit Fee: PKR {p.siteVisitFee}</span>
-                  </div>
-                  <p className="text-xs text-ink">
-                    <b>{p.name}:</b> "{p.message}"
-                  </p>
-                  {!p.siteVisitAccepted ? (
-                    <div className="flex gap-2 pt-1">
-                      <button
-                        type="button"
-                        disabled
-                        onClick={() => handleSiteVisit(p.id, true)}
-                        className="rounded-lg bg-navy px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#16406b] cursor-pointer"
-                      >
-                        Accept Visit
-                      </button>
-                      <button
-                        type="button"
-                        disabled
-                        onClick={() => handleSiteVisit(p.id, false)}
-                        className="rounded-lg border border-line bg-white px-3.5 py-1.5 text-xs font-semibold text-muted hover:bg-slate-50 cursor-pointer"
-                      >
-                        Decline
-                      </button>
-                    </div>
-                  ) : p.siteVisitAccepted === 'accepted' ? (
-                    <p className="text-xs font-semibold text-emerald-700">✓ You accepted site visit. {p.name.split(' ')[0]} will contact you shortly.</p>
-                  ) : (
-                    <p className="text-xs text-muted">Site visit declined.</p>
-                  )}
-                </div>
-              ))}
-
               {/* Providers Offers Cards */}
               <div className="space-y-3">
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -524,81 +566,38 @@ export default function CustomerRequestsPage() {
                   <p className="text-sm text-muted" role="alert">{offersFailure} <button type="button" onClick={() => setOffersAttempt(value => value + 1)}>Try again</button></p>
                 ) : providers.length === 0 ? <p className="text-sm text-muted">No offers are available for this request.</p> : null}
                 {providers.map((p) => {
-                  const badges = getProviderBadges(p);
                   const isWinner = p.id === winningOffer?.id;
                   return (
-                    <div
-                      key={p.id}
-                      className={`rounded-xl border bg-white p-5 shadow-2xs transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${isWinner ? 'border-emerald-700 ring-2 ring-emerald-700' : 'border-line hover:border-brand'}`}
-                    >
-                      <div className="flex items-start gap-4">
-                        <div className="flex h-13 w-13 shrink-0 items-center justify-center rounded-full bg-navy text-base font-bold text-white shadow-2xs">
-                          {p.profilePhotoUrl ? <img src={p.profilePhotoUrl} alt="" className="h-full w-full rounded-full object-cover" /> : p.name.charAt(0)}
-                        </div>
-                        <div>
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <h3 className="text-base font-bold text-navy">{p.name}</h3>
-                            <span hidden={!p.isVerified} className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                              ✓ Fixly Verified
-                            </span>
-                            <span className="text-xs text-muted">· {p.trade}</span>
-                          </div>
-
-                          <div className="mt-1 flex items-center gap-3 text-xs text-muted flex-wrap">
-                            <span className="font-semibold text-navy">{providerScoreText(p.performance)}</span>
-                            <span className="font-bold text-amber-600">{typeof p.rating === 'number' ? `★ ${p.rating.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : p.rating}</span>
-                            <span>({p.reviewsCount} reviews)</span>
-                            <span>· {p.jobsCompleted} jobs completed</span>
-                            {!isWinner && <span>{cancelled && p.status === 'PENDING' ? 'Pending at cancellation' : offerStatusLabels[p.status]}</span>}
-                          </div>
-
-                          {isWinner && <div className="mt-3"><SelectedProviderBadge /></div>}
-
-                          {/* Comparison Badges */}
-                          {badges.length > 0 && (
-                            <div className="mt-2 flex gap-1.5 flex-wrap">
-                              {badges.map((b, i) => (
-                                <span key={i} className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${b.color}`}>
-                                  {b.text}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-center border-t sm:border-t-0 border-line pt-3 sm:pt-0 shrink-0 gap-2">
-                        <div className="text-left sm:text-right">
-                          <span className="text-xs text-muted block">Quoted Price</span>
-                          <span className="text-lg font-black text-brand">PKR {p.displayPrice}</span>
-                          <p className="text-sm font-semibold">Warranty: {p.warrantyLabel}</p>
-                        </div>
+                    <div key={p.id} role="article" aria-label={`Offer from ${p.name}`}
+                      className={`min-w-0 space-y-4 rounded-xl border bg-white p-4 shadow-2xs sm:p-5 ${isWinner ? 'border-emerald-700 ring-2 ring-emerald-700' : 'border-line'}`}>
+                      {renderOfferSummary(p, currentRequest.service, { selected: isWinner, cancelled })}
+                      <div className="flex flex-col items-start justify-between gap-2 sm:flex-row sm:items-center">
+                        <ComplaintLink role="customer" type="BID" id={p.id} />
                         <button
                           type="button"
+                          aria-label={`View Offer Details for ${p.name}`}
                           onClick={() => {
-                            setSelectedOffer({ ownerId: user.id, requestId: selectedId, id: p.id });
+                            setSelectedOffer({ ownerId: user.id, requestId: selectedId, id: p.id, service: currentRequest.service });
                             setCurrentView('offer_detail');
                           }}
-                          className="rounded-xl bg-brand px-5 py-2 text-xs font-bold text-white hover:bg-[#1648a0] transition-colors cursor-pointer shadow-2xs"
+                          className="min-h-12 w-full rounded-xl bg-brand px-5 py-3 text-sm font-semibold text-white hover:bg-navy sm:w-auto"
                         >
                           View Offer Details →
                         </button>
-                        <ComplaintLink role="customer" type="BID" id={p.id} />
                       </div>
                     </div>
                   );
                 })}
               </div>
-
             </div>
 
             {/* Right Column: Request Details Sidebar */}
-            <div className="rounded-xl border border-line bg-white p-5 shadow-2xs space-y-4">
+            <div className="rounded-xl border border-line bg-white p-5 shadow-2xs space-y-4 [overflow-wrap:anywhere]">
               <h3 className="font-bold text-navy text-sm uppercase tracking-wider border-b border-line pb-2.5">
                 Your Service Request
               </h3>
               
-              <div className="space-y-3 text-xs">
+              <div className="space-y-3 text-sm">
                 <div>
                   <span className="text-muted block">Service:</span>
                   <span className="font-semibold text-navy">{currentRequest.service} · {currentRequest.urgent ? 'Emergency' : 'Not an emergency'}</span>
@@ -625,7 +624,7 @@ export default function CustomerRequestsPage() {
                 </div>
               </div>
 
-              <div className="rounded-lg bg-navy-light/50 p-3 text-[11px] text-muted border border-line">
+              <div className="rounded-lg bg-navy-light/50 p-3 text-sm text-muted border border-line">
                 🔒 <b>Privacy Notice:</b> Providers can only see your general area. Your exact street address and phone number are only revealed after you choose a provider.
               </div>
             </div>
@@ -652,102 +651,21 @@ export default function CustomerRequestsPage() {
             </button>
           </div>
 
-          {/* Provider Profile Header */}
-          <div className={`rounded-xl border bg-white p-6 shadow-2xs space-y-6 ${isSelectedOffer ? 'border-emerald-700 ring-2 ring-emerald-700' : 'border-line'}`}>
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-line pb-6">
-              <div className="flex items-center gap-4">
-                <div className="flex h-16 w-16 items-center justify-center rounded-full bg-navy text-2xl font-bold text-white shadow-xs">
-                  {selectedProvider.profilePhotoUrl ? <img src={selectedProvider.profilePhotoUrl} alt="" className="h-full w-full rounded-full object-cover" /> : selectedProvider.name.charAt(0)}
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-xl font-bold text-navy">{selectedProvider.name}</h2>
-                    <span hidden={!selectedProvider.isVerified} className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                      ✓ Fixly Verified
-                    </span>
-                  </div>
-                  <p className="text-xs text-muted mt-0.5">
-                    {selectedProvider.trade} · {isSelectedOffer ? 'Job Confirmed' : cancelled && selectedProvider.status === 'PENDING' ? 'Pending at cancellation' : offerStatusLabels[selectedProvider.status]} · {typeof selectedProvider.rating === 'number' ? `★ ${selectedProvider.rating.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : selectedProvider.rating} ({selectedProvider.reviewsCount} reviews) · {selectedProvider.jobsCompleted} jobs completed
-                  </p>
-                  <p className="mt-2 text-sm font-semibold text-navy">{providerScoreText(selectedProvider.performance)}</p>
-                </div>
-              </div>
-
-              <div className="flex gap-2 w-full sm:w-auto">
-                <Link
-                  to={ROUTES.messages}
-                  className="flex-1 sm:flex-none rounded-xl border border-line px-5 py-2.5 text-center text-xs font-bold text-navy hover:bg-slate-50 transition-colors"
-                >
-                  💬 Chat
-                </Link>
-              </div>
-            </div>
-
-            {isSelectedOffer && <SelectedProviderBadge />}
-
-            {/* Offer Key Metrics Pills */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              <div className="rounded-xl bg-page p-3.5 border border-line">
-                <span className="text-xs text-muted block">Quoted Price</span>
-                <span className="text-lg font-black text-brand">PKR {selectedProvider.displayPrice}</span>
-              </div>
-              <div className="rounded-xl bg-page p-3.5 border border-line">
-                <span className="text-xs text-muted block">Quoted ETA · Estimate, not a guarantee</span>
-                <span className="text-sm font-bold text-navy">{selectedProvider.timeSlot}</span>
-                <p className="text-sm font-semibold">Warranty: {selectedProvider.warrantyLabel}</p>
-              </div>
-              <div className="rounded-xl bg-page p-3.5 border border-line col-span-2 sm:col-span-1">
-                <span className="text-xs text-muted block">Repair Warranty</span>
-                <span className="text-sm font-bold text-emerald-700">Not available</span>
-              </div>
-            </div>
+          <div className={`space-y-6 rounded-xl border bg-white p-4 shadow-2xs sm:p-6 ${isSelectedOffer ? 'border-emerald-700 ring-2 ring-emerald-700' : 'border-line'}`}>
+            {renderOfferSummary(selectedProvider, currentRequest?.service ?? selectedOffer.service, { detail: true, selected: isSelectedOffer, cancelled })}
+            <Link to={ROUTES.messages} className="inline-flex min-h-11 items-center rounded-lg border border-line px-4 text-sm font-semibold text-navy hover:bg-page">
+              Open inbox
+            </Link>
 
             {/* Provider Message */}
             {selectedProvider.message && (
-              <div className="rounded-xl bg-blue-50/60 border border-blue-200 p-4">
+              <div className="rounded-xl bg-brand-light p-4">
                 <span className="text-xs font-bold text-brand uppercase tracking-wider block mb-1">
                   Provider Message:
                 </span>
-                <p className="text-sm text-ink italic">"{selectedProvider.message}"</p>
+                <p className="whitespace-pre-wrap text-base text-ink [overflow-wrap:anywhere]">{selectedProvider.message}</p>
               </div>
             )}
-
-            {/* Provider Reliability Profile Table */}
-            <div>
-              <h3 className="text-base font-bold text-navy mb-3">Provider Reliability Profile</h3>
-              <div className="overflow-x-auto rounded-xl border border-line">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-page border-b border-line text-muted font-bold uppercase">
-                    <tr>
-                      <th className="p-3 w-1/3">Reliability Metric</th>
-                      <th className="p-3">Verified Record</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line text-ink">
-                    <tr>
-                      <td className="p-3 font-semibold text-navy">Completed Jobs</td>
-                      <td className="p-3">{selectedProvider.jobsCompleted} completed jobs</td>
-                    </tr>
-                    <tr>
-                      <td className="p-3 font-semibold text-navy">Customer Rating</td>
-                      <td className="p-3 text-amber-600 font-bold">{typeof selectedProvider.rating === 'number' ? `★ ${selectedProvider.rating.toLocaleString(undefined, { maximumFractionDigits: 2 })} average from ${selectedProvider.reviewsCount} customer reviews` : 'No Reviews Yet'}</td>
-                    </tr>
-                    <tr>
-                      <td className="p-3 font-semibold text-navy">Punctuality</td>
-                      <td className="p-3">{selectedProvider.reliability}</td>
-                    </tr>
-                    <tr>
-                      <td className="p-3 font-semibold text-navy">Verified Skills</td>
-                      <td className="p-3">{selectedProvider.skills.join(', ') || 'No approved skills available'}</td>
-                    </tr>
-                    <tr>
-                      <td className="p-3 font-semibold text-navy">Work History</td>
-                      <td className="p-3">{selectedProvider.workHistory.join(' · ')}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
 
             <section aria-label="Customer reviews" className="space-y-3">
               <h3 className="text-base font-bold text-navy">Customer Reviews</h3>
@@ -775,7 +693,7 @@ export default function CustomerRequestsPage() {
                       setSelection(null);
                       setSelectionTarget({
                         ownerId: user.id, requestId: selectedId, bidId: selectedProvider.id,
-                        name: selectedProvider.name, price: selectedProvider.displayPrice, service: currentRequest.service,
+                        name: selectedProvider.name, service: currentRequest.service,
                       });
                     }}
                     className="min-h-12 w-full rounded-xl bg-brand px-6 py-3 text-base font-bold text-white hover:bg-[#1648a0] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50 sm:w-auto"
@@ -834,16 +752,16 @@ export default function CustomerRequestsPage() {
             event.preventDefault();
             if (!selecting) setSelectionTarget(null);
           }}
-          className="fixed inset-0 m-auto w-[calc(100%_-_2rem)] max-w-[420px] rounded-2xl bg-white p-6 shadow-xl backdrop:bg-black/50">
+          className="fixed inset-0 m-auto w-[calc(100%_-_2rem)] max-h-[90dvh] max-w-2xl overflow-y-auto rounded-2xl bg-white p-4 shadow-xl backdrop:bg-black/50 sm:p-6">
           <div className="space-y-4">
             <h2 id="provider-selection-title" className="text-lg font-bold text-navy">Confirm Provider Selection</h2>
-            <p className="break-words text-sm font-semibold text-navy">{selectionTarget.name} · PKR {selectionTarget.price} · {selectionTarget.service}</p>
+            {renderOfferSummary(selectedProvider, selectionTarget.service, { confirmation: true })}
             <p id="provider-selection-description" className="text-sm text-muted">Confirming will assign this repair request to the selected provider.</p>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" autoFocus disabled={selecting} onClick={() => setSelectionTarget(null)}
-                className="flex-1 rounded-xl border border-line px-4 py-2.5 text-sm font-semibold text-navy">Cancel</button>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <button type="button" disabled={selecting} onClick={() => setSelectionTarget(null)}
+                className="min-h-12 flex-1 rounded-xl border border-line px-4 py-2.5 text-sm font-semibold text-navy">Cancel</button>
               <button type="button" disabled={!canChooseProvider} onClick={confirmSelection}
-                className="flex-1 rounded-xl bg-brand px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">
+                className="min-h-12 flex-1 rounded-xl bg-brand px-4 py-2.5 text-sm font-semibold text-white hover:bg-navy disabled:opacity-50">
                 {selecting ? 'Confirming…' : 'Confirm Selection'}
               </button>
             </div>

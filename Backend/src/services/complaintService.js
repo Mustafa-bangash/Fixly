@@ -15,7 +15,10 @@ export function complaintDTO(c) {
 }
 async function session(tx, actor) {
   await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actor.userId} FOR SHARE`;
-  const u = await tx.user.findUnique({ where: { id: actor.userId } });
+  const u = await tx.user.findUnique({
+    where: { id: actor.userId },
+    select: { role: true, isVerified: true, tokenVersion: true, customerSuspended: true, providerModerationState: true },
+  });
   if (!u || !['CUSTOMER', 'PROVIDER'].includes(u.role) || u.role !== actor.role || !u.isVerified || u.tokenVersion !== actor.session?.tokenVersion || (actor.session?.expiresAt !== undefined && actor.session.expiresAt <= Date.now()) || (u.role === 'CUSTOMER' && u.customerSuspended) || providerAccessDenied(u)) throw new AppError('Session expired.', 401);
 }
 async function resolve(tx, actor, input) {

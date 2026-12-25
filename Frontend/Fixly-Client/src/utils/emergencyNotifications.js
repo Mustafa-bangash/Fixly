@@ -1,6 +1,7 @@
 import { ROUTES } from './routes.js';
 export const emergencyNotificationLabels = {
   REQUEST: 'New emergency request',
+  NO_BIDS: 'Emergency bidding ended without pending offers',
   BID: 'New emergency bid',
   ACCEPTED: 'Emergency bid accepted',
 };

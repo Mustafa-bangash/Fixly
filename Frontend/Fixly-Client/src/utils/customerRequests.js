@@ -71,8 +71,22 @@ export function isUnbookedBiddingRequest(request) {
   return request.hasAcceptedBidOrBooking === false && ['OPEN', 'BIDDING_CLOSED'].includes(request.status);
 }
 
+const emergencyMessages = {
+  MATCHING: 'Checking for eligible providers. You can review offers as they arrive.',
+  NO_INITIAL_MATCH: 'The initial broadcast found no eligible providers. Providers may still discover your request and bid before the deadline.',
+  NO_BIDS: 'Bidding ended with no pending offers. You can cancel this request in My Requests under Expired Requests, then choose Request New Service if needed.',
+  REVIEW_BIDS: 'Bidding ended. Review pending offers and select an eligible provider if you wish.',
+};
+
+function biddingEnded(request, asOf) {
+  if (request.isEmergency && request.emergencyFeedback) {
+    return ['NO_BIDS', 'REVIEW_BIDS'].includes(request.emergencyFeedback);
+  }
+  return deadlineHasPassed(Date.parse(request.biddingDeadline), asOf);
+}
+
 function requestTab(request, asOf) {
-  if (isUnbookedBiddingRequest(request) && deadlineHasPassed(Date.parse(request.biddingDeadline), asOf)) return 'expired';
+  if (isUnbookedBiddingRequest(request) && biddingEnded(request, asOf)) return 'expired';
   if (ACTIVE_REQUEST_STATUSES.includes(request.status)) return 'active';
   if (CLOSED_REQUEST_STATUSES.includes(request.status)) return 'completed';
   return null;
@@ -91,12 +105,14 @@ export function requestPresentation(request, asOf = Date.now()) {
   if (!request) return null;
   const deadline = Date.parse(request.biddingDeadline);
   const hasDeadline = Number.isFinite(deadline);
-  const biddingOpen = request.status === 'OPEN' && !deadlineHasPassed(deadline, asOf);
+  const biddingOpen = request.status === 'OPEN' && !biddingEnded(request, asOf);
   const displayStatus = request.status === 'OPEN' && !biddingOpen ? 'BIDDING_CLOSED' : request.status;
   return {
     ...request,
     statusLabel: requestStatusLabels[displayStatus],
-    canCancel: request.canCancel === true && biddingOpen,
+    canCancel: request.canCancel === true && (biddingOpen || (request.isEmergency === true && displayStatus === 'BIDDING_CLOSED')),
+    emergencyMessage: request.isEmergency && ['OPEN', 'BIDDING_CLOSED'].includes(request.status)
+      ? emergencyMessages[request.emergencyFeedback] : null,
     service: request.category.name,
     problem: request.description,
     area: request.serviceArea || 'Not available',
@@ -187,6 +203,11 @@ export function formatDecimalPrice(price) {
 
 export function offerPresentation(offer) {
   const provider = offer.provider;
+  const days = offer.warrantyDays;
+  const warrantyLabel = days === 0 ? 'No warranty'
+    : Number.isSafeInteger(days) && days > 0 ? `${days} ${days === 1 ? 'day' : 'days'} · Workmanship only`
+    : 'Warranty not specified';
+  const minutes = offer.etaMinutes;
   return {
     id: offer.id, providerId: provider.id, status: offer.status,
     name: provider.fullName?.trim() || 'Provider name unavailable',
@@ -195,11 +216,11 @@ export function offerPresentation(offer) {
     jobsCompleted: provider.completedJobsCount, price: offer.price,
     performance: provider.performance,
     displayPrice: formatDecimalPrice(offer.price),
-    warrantyLabel: offer.warrantyDays ? `${offer.warrantyDays} days · Workmanship only` : 'No Warranty',
-    timeSlot: offer.etaMinutes === null ? 'Not provided' : `Quoted ETA: ${offer.etaMinutes} minutes · Estimate, not a guarantee.`, message: offer.note,
+    warrantyLabel,
+    etaLabel: minutes == null ? 'Not provided' : `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`,
+    hasEta: minutes != null,
+    message: offer.note,
     trade: provider.verifiedSkills.join(', ') || 'No approved skills available',
-    skills: provider.verifiedSkills, reliability: 'Not available', workHistory: ['Not available'],
-    hasSiteVisit: false,
   };
 }
 

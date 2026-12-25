@@ -87,23 +87,25 @@ test("repair evidence and completion API on disposable PostgreSQL", {
   ]);
   async function fixture(stage = "IDENTITY_CONFIRMED", status = "CONFIRMED", provider = null) {
     provider ??= await user("PROVIDER");
-    const request = await prisma.repairRequest.create({ data: {
-      customerId: customer.id, categoryId: category.id, status, description: "Original public booking description",
-      serviceArea: "Islamabad", biddingDeadline: new Date(),
-    } });
-    const accepted = await prisma.bid.create({ data: {
-      requestId: request.id, providerId: provider.id, price: "1000", status: "ACCEPTED",
-    } });
-    const confirmedAt = new Date(Date.now() - 60_000);
-    const job = await prisma.job.create({ data: {
-      requestId: request.id, acceptedBidId: accepted.id, providerId: provider.id,
-      customerId: customer.id, status, confirmedAt, journeyStage: stage,
-      ...(stage && { journeyStartedAt: confirmedAt }),
-      ...(stage === "IDENTITY_CONFIRMED" || stage === "IDENTITY_MISMATCH"
-        ? { arrivedAt: confirmedAt, identityDecidedAt: confirmedAt } : {}),
-      ...(status === "IN_PROGRESS" && { startedAt: confirmedAt }),
-    } });
-    return { job, provider };
+    return prisma.$transaction(async tx => {
+      const request = await tx.repairRequest.create({ data: {
+        customerId: customer.id, categoryId: category.id, status, description: "Original public booking description",
+        serviceArea: "Islamabad", biddingDeadline: new Date(),
+      } });
+      const accepted = await tx.bid.create({ data: {
+        requestId: request.id, providerId: provider.id, price: "1000", status: "ACCEPTED",
+      } });
+      const confirmedAt = new Date(Date.now() - 60_000);
+      const job = await tx.job.create({ data: {
+        requestId: request.id, acceptedBidId: accepted.id, providerId: provider.id,
+        customerId: customer.id, status, confirmedAt, journeyStage: stage,
+        ...(stage && { journeyStartedAt: confirmedAt }),
+        ...(stage === "IDENTITY_CONFIRMED" || stage === "IDENTITY_MISMATCH"
+          ? { arrivedAt: confirmedAt, identityDecidedAt: confirmedAt } : {}),
+        ...(status === "IN_PROGRESS" && { startedAt: confirmedAt }),
+      } });
+      return { job, provider };
+    });
   }
   const token = actor => jwt.sign({ id: actor.id, role: actor.role, tokenVersion: actor.tokenVersion }, process.env.JWT_SECRET);
   async function api(job, actor, suffix = "", { method = "GET", body, key, role = "provider" } = {}) {

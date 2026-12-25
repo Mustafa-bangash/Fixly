@@ -9,12 +9,20 @@ function matches(row,where){return !!row&&Object.entries(where).every(([key,valu
 const prisma={
  serviceCategory:{findUnique:async({where})=>where.id==='category-1'?{id:'category-1'}:null,findMany:async()=>[{id:'category-1',name:'Plumbing'}]},
  repairRequest:{
-  create:async({data})=>{created++;request={id:'draft-1',lastActivityAt:new Date(),createdAt:new Date(),...data};return request;},
+  create:async({data})=>{
+   // The marketplace trigger rejects an unknown category before insertion.
+   if(data.categoryId!=='category-1') throw Object.assign(new Error('Unknown category'), {code:'P4301'});
+   created++;request={id:'draft-1',lastActivityAt:new Date(),createdAt:new Date(),...data};return request;},
   findUnique:async()=>request,
   findFirst:async({where})=>matches(request,where)?request:null,
   updateMany:async({where,data})=>{if(!matches(request,where))return {count:0};Object.assign(request,data);return {count:1};},
  },
  requestMedia:{findMany:async()=>media,updateMany:async()=>{cleanup++;return {count:media.length};},createMany:async({data})=>{if(failPersistence)throw new Error('mock database failure');media.push(...data);return {count:data.length};}},
+ $queryRaw:async ([sql])=>{
+  if(sql.includes('clock_timestamp()')) return [{cutoff:new Date()}];
+  assert.match(sql,/SELECT id FROM public\."RepairRequest"/);
+  return [{id:request.id}];
+ },
  $transaction:async operation=>operation(prisma),
 };
 globalThis.repairDatabase=prisma;
@@ -25,6 +33,7 @@ globalThis.repairUpload={
 const serviceCode=(await readFile(new URL('../src/services/repairRequestService.js',import.meta.url),'utf8'))
  .replace('import { prisma } from "../config/prisma.js";','const prisma=globalThis.repairDatabase;')
  .replace('"../utils/apperror.js"',JSON.stringify(import.meta.resolve('../src/utils/apperror.js')))
+ .replace(/"(\.\/(?:providerRatings|providerScoreService|marketplaceCatalog)\.js)"/g, (_, file) => JSON.stringify(import.meta.resolve('../src/services/' + file)))
  .replace('"./serviceLocation.js"',JSON.stringify(import.meta.resolve('../src/services/serviceLocation.js')))
  .replace('"./providerRequestEligibility.js"',JSON.stringify(import.meta.resolve('../src/services/providerRequestEligibility.js')));
 const service=await import(moduleUrl(serviceCode));

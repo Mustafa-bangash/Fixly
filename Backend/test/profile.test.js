@@ -43,6 +43,7 @@ before(async () => {
   cloudinary.config({cloud_name:'profile-test',api_key:'test-key',api_secret:'test-secret'});
   prisma.user.findUnique=async ({where, select}) => pick(users[where.id], select);
   prisma.user.update=async ({where, data, select}) => {
+    if (!('profilePhotoUrl' in data)) assert.deepEqual(select, { id: true });
     if (failUpdate) throw new Error('mock failure');
     const u=users[where.id];
     if (!u || conflict || ('profilePhotoUrl' in where && where.profilePhotoUrl !== u.profilePhotoUrl)) throw {code:'P2025'};

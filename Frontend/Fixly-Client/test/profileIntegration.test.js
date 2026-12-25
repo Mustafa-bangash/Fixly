@@ -176,8 +176,17 @@ const avatarSource = (await source('../src/components/common/ProfilePhotoControl
   .replace("'react'", JSON.stringify(import.meta.resolve('react')));
 const avatarTransformed = await transformWithOxc(avatarSource, 'ProfilePhotoControl.jsx', { jsx: { runtime: 'automatic' } });
 const avatarUrl = moduleUrl(avatarTransformed.code.replace(/from (["'])react\/jsx-runtime\1/g, `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`));
+const maintenanceApiUrl = moduleUrl((await source('../src/api/maintenanceApi.js'))
+  .replace("'./axiosInstance.js'", JSON.stringify(apiUrl)));
+const preferencesSource = (await source('../src/components/notifications/MaintenancePreferences.jsx'))
+  .replace("'react'", JSON.stringify(import.meta.resolve('react')))
+  .replace("'../../api/maintenanceApi.js'", JSON.stringify(maintenanceApiUrl))
+  .replace("'../../utils/maintenanceNotifications.js'", JSON.stringify(import.meta.resolve('../src/utils/maintenanceNotifications.js')));
+const preferences = await transformWithOxc(preferencesSource, 'MaintenancePreferences.jsx', { jsx: { runtime: 'automatic' } });
+const preferencesUrl = moduleUrl(preferences.code.replace('"react/jsx-runtime"', JSON.stringify(import.meta.resolve('react/jsx-runtime'))));
 let pageSource = await source('../src/pages/customer/CustomerProfilePage.jsx');
 for (const [specifier, url] of [
+  ['../../components/notifications/MaintenancePreferences.jsx', preferencesUrl],
   ['../../components/common/ProfilePhotoControl.jsx', avatarUrl],
   ['react', import.meta.resolve('react')],
   ['react-redux', import.meta.resolve('react-redux')],

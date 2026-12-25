@@ -1447,3 +1447,18 @@ for (const role of ['customer', 'provider']) {
     assert.equal(h.element('button', 'Confirm zero settlement'), undefined);
   });
 }
+
+for (const role of ['customer', 'provider']) test(role + ' sees emergency context and original estimate through tracking', async t => {
+  const path = role === 'customer' ? '/bookings' : '/provider/bookings';
+  const { booking } = journeyDetail(role);
+  Object.assign(booking.request, { isEmergency: true, emergencyType: 'FLOODING' });
+  booking.acceptedBid.etaMinutes = 25;
+  const h = harness(role, path, ({ url }) => url === '/' + role + '/bookings' ? page([booking]) : { booking });
+  t.after(h.unmount);
+  for (const suffix of ['', '/' + bookingId, '/' + bookingId + '/tracking']) {
+    if (suffix) { await h.router.navigate(path + suffix); h.render(); }
+    await h.settle();
+    assert.match(h.text, /Emergency · flooding/);
+    assert.match(h.text, /bid time: 25 minutes.*not a live ETA/);
+  }
+});

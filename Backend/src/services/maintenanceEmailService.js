@@ -6,7 +6,9 @@ import { businessDay, campaignOccurrence, addDays, addMonths, dayString } from '
 import { DAY, emailConfiguration, maintenanceEmailContent, retryDelay, safelyRetryable } from './maintenanceEmailPolicy.js';
 import { reserveReminderUsage } from './emailQuotaService.js';
 
-const include = { delivery: { include: { cycle: { include: { customer: true, rule: { include: {
+const include = { delivery: { include: { cycle: { include: { customer: {
+  select: { role: true, isVerified: true, customerSuspended: true, customerRestricted: true, email: true },
+}, rule: { include: {
   targetCategory: true, targetSubcategory: true,
 } } } } } } };
 async function eligible(tx, row, now) {

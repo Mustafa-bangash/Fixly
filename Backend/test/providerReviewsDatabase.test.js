@@ -70,19 +70,30 @@ test("Provider reviews over HTTP and real PostgreSQL", {
   ]);
   const happened = new Date(Date.now() - 60_000);
   async function booking({ status = "COMPLETED", owner = customer, assigned = provider, outcome } = {}) {
-    const request = await prisma.repairRequest.create({ data: {
-      status, customerId: owner.id, categoryId: category.id, description: "Private repair description",
-      detailedAddress: "Private exact address", serviceArea: "Islamabad", biddingDeadline: new Date(),
-    } });
-    const bid = await prisma.bid.create({ data: {
-      requestId: request.id, providerId: assigned.id, price: "1000", status: "ACCEPTED",
-    } });
-    return prisma.job.create({ data: {
-      requestId: request.id, customerId: owner.id, providerId: assigned.id, acceptedBidId: bid.id,
-      status, confirmedAt: happened, completedAt: status === "COMPLETED" ? happened : null,
-      ...(status === "IN_PROGRESS" && { startedAt: happened }),
-      ...(outcome && { serviceOutcome: outcome, outcomeReportedAt: happened }),
-    } });
+    // The deferred commitment check requires the accepted bid and its job at the same commit.
+    return prisma.$transaction(async tx => {
+      const request = await tx.repairRequest.create({ data: {
+        status, customerId: owner.id, categoryId: category.id, description: "Private repair description",
+        detailedAddress: "Private exact address", serviceArea: "Islamabad", biddingDeadline: new Date(),
+      } });
+      const bid = await tx.bid.create({ data: {
+        requestId: request.id, providerId: assigned.id, price: "1000", status: "ACCEPTED",
+      } });
+      const job = await tx.job.create({ data: {
+        requestId: request.id, customerId: owner.id, providerId: assigned.id, acceptedBidId: bid.id,
+        status, confirmedAt: happened, completedAt: status === "COMPLETED" ? happened : null,
+        ...(status === "IN_PROGRESS" && { startedAt: happened }),
+        ...(outcome && { serviceOutcome: outcome, outcomeReportedAt: happened }),
+      } });
+
+      assert.equal(bid.status, "ACCEPTED");
+      assert.equal(job.acceptedBidId, bid.id);
+      assert.equal(job.requestId, request.id);
+      assert.equal(bid.requestId, job.requestId);
+      assert.equal(job.providerId, bid.providerId);
+      assert.equal(job.customerId, request.customerId);
+      return job;
+    });
   }
   async function api(path, actor, body, key = randomUUID()) {
     const headers = actor ? { Authorization: `Bearer ${jwt.sign(

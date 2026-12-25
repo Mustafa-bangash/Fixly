@@ -706,7 +706,7 @@ function historyEligibility(userId) {
 const completedJobSelect = {
   id: true, completedAt: true,
   provider: { select: {
-    userId: true, isVerified: true,
+    userId: true, isVerified: true, completedJobsCount: true,
     user: { select: { fullName: true, profilePhotoUrl: true } },
   } },
   acceptedBid: { select: { price: true, requestId: true, providerId: true } },
