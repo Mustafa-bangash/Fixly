@@ -1,3 +1,4 @@
+import ServicePhoto from '../../components/common/ServicePhoto.jsx';
 import { useState } from 'react';
 import BookingReviewActions from '../../components/reviews/BookingReviewActions.jsx';
 import { Link, useNavigate } from 'react-router-dom';
@@ -39,7 +40,7 @@ export default function CustomerHistoryPage() {
       <div className="rounded-xl border border-line bg-white shadow-2xs overflow-hidden">
         
         {/* Table Header for desktop */}
-        <div className="hidden sm:grid grid-cols-[1.5fr_1.2fr_1fr_1fr_1.1fr_auto] gap-4 p-4 border-b border-line bg-page/50 text-xs font-bold text-muted uppercase">
+        <div className="hidden lg:grid grid-cols-[1.5fr_1.2fr_1fr_1fr_1.1fr_auto] gap-4 p-4 border-b border-line bg-page/50 text-xs font-bold text-muted uppercase">
           <span>Job Details</span>
           <span>Provider</span>
           <span>Date</span>
@@ -54,10 +55,10 @@ export default function CustomerHistoryPage() {
           {pastRepairs.map((job) => (
             <div
               key={job.id}
-              className="p-4 sm:p-5 flex flex-col sm:grid sm:grid-cols-[1.5fr_1.2fr_1fr_1fr_1.1fr_auto] gap-3 sm:gap-4 items-start sm:items-center hover:bg-slate-50 transition-colors"
+              className="p-4 sm:p-5 flex flex-col lg:grid lg:grid-cols-[1.5fr_1.2fr_1fr_1fr_1.1fr_auto] gap-3 sm:gap-4 items-start lg:items-center [overflow-wrap:anywhere] [&>div]:min-w-0 hover:bg-slate-50 transition-colors"
             >
               <div>
-                <span className="text-xs font-bold text-muted"></span>
+                <ServicePhoto name={job.service} />
                 <h3 className="text-sm font-bold text-navy">{job.service}</h3>
                 <p className="text-xs text-muted truncate">{job.problem}</p>
               </div>
@@ -93,7 +94,7 @@ export default function CustomerHistoryPage() {
                 <button
                   type="button"
                   onClick={() => openDetails(job.id)}
-                  className="rounded-lg border border-line px-3 py-1.5 text-xs font-semibold text-brand hover:bg-brand-light transition-colors cursor-pointer"
+                  className="min-h-11 rounded-lg border border-line px-3 py-1.5 text-xs font-semibold text-brand hover:bg-brand-light transition-colors cursor-pointer"
                 >
                   View Details
                 </button>
@@ -106,24 +107,25 @@ export default function CustomerHistoryPage() {
 
       {/* Modal for Job Details & Receipt (hd view in prototype) */}
       {showDetails && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto">
-          <div className="w-full max-w-[650px] rounded-2xl bg-white p-6 shadow-xl space-y-5 my-8">
+        <dialog ref={openDialog} aria-labelledby="repair-details" onCancel={event => { event.preventDefault(); closeDetails(); }}
+          className="m-auto max-h-[90dvh] w-[calc(100%-2rem)] [&_button]:min-h-11 max-w-[650px] space-y-5 overflow-y-auto rounded-2xl bg-white p-4 text-ink shadow-xl [overflow-wrap:anywhere] backdrop:bg-black/50 sm:p-6 print:max-h-none print:overflow-visible">
             <div className="flex items-center justify-between border-b border-line pb-3">
               <div>
-                <h2 className="text-lg font-bold text-navy">Repair Details</h2>
-                <p className="text-xs text-muted" role={detailError ? 'alert' : 'status'}>{detailLoading ? 'Loading repair details...' : detailError || `${selectedJob?.service || 'Unavailable'} · ${selectedJob?.problem || ''}`}</p>
+                <ServicePhoto name={selectedJob?.service} />
+                <h2 id="repair-details" className="text-lg font-bold text-navy">Repair Details</h2>
+                <p className="text-xs text-muted" role={detailError ? 'alert' : 'status'}>{detailLoading ? 'Loading repair details...' : detailError || selectedJob?.service || 'Unavailable'}</p>
               </div>
               <button
                 type="button"
                 onClick={closeDetails}
-                className="text-muted hover:text-navy font-bold text-lg cursor-pointer p-1"
+                aria-label="Close" className="size-11 shrink-0 text-muted hover:text-navy font-bold text-lg cursor-pointer p-1"
               >
                 ✕
               </button>
             </div>
 
             {/* Provider Info Card */}
-            <div className="rounded-xl bg-page p-4 border border-line flex items-center justify-between">
+            <div className="rounded-xl bg-page p-4 border border-line flex flex-wrap gap-3 items-center justify-between">
               <div className="flex items-center gap-3">
                 <div className="flex h-12 w-12 items-center justify-center rounded-full bg-navy text-sm font-bold text-white">
                   {selectedJob?.providerInitial || ''}
@@ -141,24 +143,24 @@ export default function CustomerHistoryPage() {
             </div>
 
             {/* Job Details Grid */}
-            <div className="space-y-2.5 text-xs">
-              <div className="flex justify-between border-b border-line pb-2">
+            <div className="space-y-3 text-sm">
+              <div className="flex flex-wrap gap-2 justify-between border-b border-line pb-2">
                 <span className="text-muted">Issue Description:</span>
                 <span className="font-semibold text-navy text-right max-w-[320px]">{selectedJob?.description || 'Unavailable'}</span>
               </div>
-              <div className="flex justify-between border-b border-line pb-2">
+              <div className="flex flex-wrap gap-2 justify-between border-b border-line pb-2">
                 <span className="text-muted">Location:</span>
                 <span className="font-semibold text-navy text-right">{selectedJob?.address || 'Not recorded'}</span>
               </div>
-              <div className="flex justify-between border-b border-line pb-2">
+              <div className="flex flex-wrap gap-2 justify-between border-b border-line pb-2">
                 <span className="text-muted">Completed Date:</span>
                 <span className="font-semibold text-navy">{selectedJob?.date || 'Not recorded'}</span>
               </div>
-              <div className="flex justify-between border-b border-line pb-2">
+              <div className="flex flex-wrap gap-2 justify-between border-b border-line pb-2">
                 <span className="text-muted">Payment Mode:</span>
                 <span className="font-semibold text-navy">{selectedJob?.paymentMethod || 'Not recorded'} ({selectedJob?.paymentStatus || 'Not recorded'})</span>
               </div>
-              <div className="flex justify-between border-b border-line pb-2">
+              <div className="flex flex-wrap gap-2 justify-between border-b border-line pb-2">
                 <span className="text-muted">Other Offers Received:</span>
                 <span className="font-semibold text-navy">{selectedJob?.offersReceived.length ? selectedJob.offersReceived.join(', ') : 'No other offers recorded'}</span>
               </div>
@@ -171,7 +173,7 @@ export default function CustomerHistoryPage() {
 
             {/* Warranty Coverage Card */}
             <div className={`rounded-xl p-4 border ${selectedJob?.warrantyActive ? 'bg-emerald-50/60 border-emerald-200' : 'bg-slate-50 border-line'}`}>
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h4 className="text-xs font-bold text-navy uppercase tracking-wider">Warranty Information</h4>
                   <p className="text-xs text-ink mt-0.5">
@@ -186,7 +188,7 @@ export default function CustomerHistoryPage() {
                       setWarrantyClaimModal(selectedJob);
                       closeDetails();
                     }}
-                    className="rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 transition-colors cursor-pointer"
+                    className="min-h-11 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 transition-colors cursor-pointer"
                   >
                     Claim Warranty
                   </button>
@@ -221,20 +223,19 @@ export default function CustomerHistoryPage() {
                 </button>
               </div>
             </div>
-          </div>
-        </div>
+        </dialog>
       )}
 
       {/* Modal for Warranty Claim */}
       {warrantyClaimModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-[500px] rounded-2xl bg-white p-6 shadow-xl space-y-4">
+        <dialog ref={openDialog} aria-labelledby="warranty-claim" onCancel={event => { event.preventDefault(); setWarrantyClaimModal(null); }}
+          className="m-auto max-h-[90dvh] w-[calc(100%-2rem)] [&_button]:min-h-11 max-w-[500px] space-y-5 overflow-y-auto rounded-2xl bg-white p-4 text-ink shadow-xl [overflow-wrap:anywhere] backdrop:bg-black/50 sm:p-6 print:max-h-none print:overflow-visible">
             <div className="flex items-center justify-between border-b border-line pb-3">
-              <h2 className="text-lg font-bold text-navy">Submit Warranty Claim</h2>
+              <h2 id="warranty-claim" className="text-lg font-bold text-navy">Submit Warranty Claim</h2>
               <button
                 type="button"
                 onClick={() => setWarrantyClaimModal(null)}
-                className="text-muted hover:text-navy font-bold text-lg cursor-pointer"
+                aria-label="Close" className="size-11 shrink-0 text-muted hover:text-navy font-bold text-lg cursor-pointer"
               >
                 ✕
               </button>
@@ -248,12 +249,12 @@ export default function CustomerHistoryPage() {
 
             <form onSubmit={handleClaimWarranty} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-navy uppercase tracking-wider mb-1.5">
+                <label htmlFor="claim-reason" className="block text-sm font-bold text-navy mb-1.5">
                   What issue are you facing again?
                 </label>
                 <textarea
                   rows={3}
-                  value={claimReason}
+                  id="claim-reason" value={claimReason}
                   onChange={(e) => setClaimReason(e.target.value)}
                   placeholder="Describe what went wrong with the repair..."
                   className="w-full rounded-xl border border-line p-3 text-xs text-ink outline-none focus:border-brand"
@@ -261,15 +262,7 @@ export default function CustomerHistoryPage() {
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-navy uppercase tracking-wider mb-1.5">
-                  Attach Photo / Video (Optional)
-                </label>
-                <div className="border border-dashed border-line rounded-xl p-4 text-center text-xs text-muted">
-                  <span>📸 Tap to select proof image</span>
-                </div>
-              </div>
-
+              <p className="text-sm text-muted">Attachments and claim submission are unavailable here. Use My Warranties to check your coverage and submit an eligible claim.</p>
               <div className="flex gap-2 pt-2">
                 <button
                   type="button"
@@ -287,10 +280,14 @@ export default function CustomerHistoryPage() {
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </dialog>
       )}
 
     </div>
   );
+}
+
+function openDialog(element) {
+  element.showModal();
+  return () => element.close();
 }

@@ -1,3 +1,4 @@
+import ServicePhoto from '../../components/common/ServicePhoto.jsx';
 import ComplaintLink from '../../components/complaints/ComplaintLink.jsx';
 import ProviderReviewList from '../../components/reviews/ProviderReviewList.jsx';
 import { useEffect, useRef, useState } from 'react';
@@ -28,8 +29,11 @@ function renderOfferSummary(offer, service, { detail = false, confirmation = fal
   return (
     <div className="min-w-0 space-y-4 [overflow-wrap:anywhere]">
       <div className="flex items-start gap-3">
-        <div aria-hidden="true" className="grid size-12 shrink-0 place-items-center rounded-full bg-navy text-lg font-bold text-white">
-          {offer.profilePhotoUrl ? <img src={offer.profilePhotoUrl} alt="" className="size-12 rounded-full object-cover" /> : offer.name.charAt(0)}
+        <div aria-hidden="true" className="relative grid size-12 shrink-0 place-items-center rounded-full bg-navy text-lg font-bold text-white">
+          {offer.name.charAt(0)}
+          {offer.profilePhotoUrl && <img key={offer.profilePhotoUrl} src={offer.profilePhotoUrl} alt="" loading="lazy"
+            referrerPolicy="no-referrer" className="absolute inset-0 size-12 rounded-full object-cover"
+            onError={event => { event.currentTarget.style.display = 'none'; }} />}
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -450,6 +454,7 @@ export default function CustomerRequestsPage() {
                 </div>
 
                 <div className="mt-3.5 space-y-1">
+                  <ServicePhoto name={currentRequest.service} />
                   <h3 className="text-lg font-bold text-navy">{currentRequest.service}</h3>
                   <p className="text-sm text-muted">{currentRequest.problem}</p>
                   {currentRequest.emergencyMessage && <p className="text-sm font-semibold text-navy">{currentRequest.emergencyMessage}</p>}
@@ -712,10 +717,9 @@ export default function CustomerRequestsPage() {
       {/* MODAL 3: CANCEL REQUEST                                                   */}
       {/* ========================================================================= */}
       {showCancelModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div role="dialog" aria-modal="true" aria-labelledby="cancel-request-title" aria-describedby="cancel-request-description"
-            onKeyDown={event => { if (event.key === 'Escape' && !cancelling) setCancelTarget(null); }}
-            className="w-full max-w-[420px] rounded-2xl bg-white p-6 shadow-xl space-y-4">
+        <dialog ref={openDialog} role="dialog" aria-modal="true" aria-labelledby="cancel-request-title" aria-describedby="cancel-request-description"
+          onCancel={event => { event.preventDefault(); if (!cancelling) setCancelTarget(null); }}
+          className="m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-[420px] [&_button]:min-h-11 space-y-4 overflow-y-auto rounded-2xl bg-white p-4 text-ink shadow-xl backdrop:bg-black/50 sm:p-6">
             <h2 id="cancel-request-title" className="text-lg font-bold text-navy border-b border-line pb-3">
               Cancel Repair Request?
             </h2>
@@ -724,7 +728,7 @@ export default function CustomerRequestsPage() {
               Are you sure you want to cancel this repair request? Service providers will no longer be able to bid, and existing pre-booking conversations will become read-only.
             </p>
             {cancelState?.error && <p role="alert" className="text-xs text-danger">{cancelState.error}</p>}
-            <div className="flex gap-2 pt-2">
+            <div className="flex flex-wrap gap-2 pt-2">
               <button
                 type="button"
                 autoFocus
@@ -743,8 +747,7 @@ export default function CustomerRequestsPage() {
                 {cancelling ? 'Cancelling…' : 'Cancel Request'}
               </button>
             </div>
-          </div>
-        </div>
+        </dialog>
       )}
       {showSelectionDialog && (
         <dialog ref={selectionDialog} aria-labelledby="provider-selection-title" aria-describedby="provider-selection-description"
@@ -771,4 +774,9 @@ export default function CustomerRequestsPage() {
 
     </div>
   );
+}
+
+function openDialog(element) {
+  element.showModal();
+  return () => element.close();
 }

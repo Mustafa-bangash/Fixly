@@ -34,7 +34,7 @@ export default function Hero() {
         src={HERO.image}
         alt={HERO.imageAlt}
         ratio="4/3"
-        label="Hero image placeholder"
+        loading="eager"
       />
     </section>
   );

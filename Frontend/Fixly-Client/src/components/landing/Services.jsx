@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { getServiceCategories } from '../../api/repairRequestApi.js';
 import { approvedServiceCategories } from '../../utils/serviceCategories.js';
 import { useNavigate } from 'react-router-dom';
-import ImagePlaceholder from '../common/ImagePlaceholder.jsx';
+import ServicePhoto from '../common/ServicePhoto.jsx';
 import { SERVICES } from './landingContent.js';
 import { ROUTES } from '../../utils/routes.js';
 
@@ -50,12 +50,7 @@ export default function Services() {
             onClick={() => startService(service.categoryId)}
             className="cursor-pointer text-left transition-transform hover:-translate-y-1 focus-visible:outline-2 focus-visible:outline-navy"
           >
-            <ImagePlaceholder
-              src={service.image}
-              alt={service.imageAlt}
-              ratio="3/2"
-              label={service.imageAlt}
-            />
+            <ServicePhoto name={service.code} size="tile" />
             <b className="mt-2 block text-[17px] text-navy font-semibold">
               {service.label}
             </b>

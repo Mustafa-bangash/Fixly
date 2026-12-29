@@ -79,7 +79,7 @@ const journeyUpdates = url((await read('../src/hooks/useBookingJourneyUpdates.js
   .replace("'react'", JSON.stringify(mocks.react))
   .replace("'socket.io-client'", JSON.stringify(url('export const io = (...args) => globalThis.bookingUI.socket(...args);')))
   .replace("'../api/axiosInstance.js'", JSON.stringify(axiosUrl)));
-const { default: Page } = await import(await componentUrl('BookingsPage.jsx', {
+const { default: Page } = await import(await componentUrl('BookingsPage.jsx', { '../../components/common/ServicePhoto.jsx': url('export default function ServicePhoto(){return null;}'), 
   ...mocks, './LiveServiceTracking.jsx': trackingUrl,
   './CashPayment.jsx': await componentUrl('CashPayment.jsx', { ...mocks, '../../api/axiosInstance.js': axiosUrl }),
   '../../components/reviews/BookingReviewActions.jsx': reviewActions,

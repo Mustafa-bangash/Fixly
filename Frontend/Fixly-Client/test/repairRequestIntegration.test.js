@@ -32,7 +32,7 @@ const locationFields=url(`export default function ServiceLocationFields({address
 }`);
 async function compile(path,extra={}){
  let code=await source(path);
- const mapping={'../../components/location/ServiceLocationFields.jsx':locationFields,'../../utils/serviceLocation.js':import.meta.resolve('../src/utils/serviceLocation.js'),'../../api/providerRequestApi.js':providerApiUrl,'../../utils/customerRequests.js':customerRequestsUrl,'../../components/repair-requests/RepairRequestUI.jsx':uiUrl,react:hooks,'react-router-dom':router,'react-redux':redux,'../../api/repairRequestApi.js':repairApiUrl,'../../api/profileApi.js':profileApiUrl,'../../store/authSlice.js':auth,'../../utils/routes.js':import.meta.resolve('../src/utils/routes.js'),'../../utils/serviceCategories.js':import.meta.resolve('../src/utils/serviceCategories.js'),'../../utils/repairRequest.js':import.meta.resolve('../src/utils/repairRequest.js'),...extra};
+ const mapping={ '../../components/common/ServicePhoto.jsx': url('export default function ServicePhoto(){return null;}'), '../../components/location/ServiceLocationFields.jsx':locationFields,'../../utils/serviceLocation.js':import.meta.resolve('../src/utils/serviceLocation.js'),'../../api/providerRequestApi.js':providerApiUrl,'../../utils/customerRequests.js':customerRequestsUrl,'../../components/repair-requests/RepairRequestUI.jsx':uiUrl,react:hooks,'react-router-dom':router,'react-redux':redux,'../../api/repairRequestApi.js':repairApiUrl,'../../api/profileApi.js':profileApiUrl,'../../store/authSlice.js':auth,'../../utils/routes.js':import.meta.resolve('../src/utils/routes.js'),'../../utils/serviceCategories.js':import.meta.resolve('../src/utils/serviceCategories.js'),'../../utils/repairRequest.js':import.meta.resolve('../src/utils/repairRequest.js'),...extra};
  for(const [specifier,target]of Object.entries(mapping))code=code.replace(`'${specifier}'`,JSON.stringify(target));
  const result=await transformWithOxc(code,path,{jsx:{runtime:'automatic'}});
  return (await import(url(result.code.replace(/from (["'])react\/jsx-runtime\1/g,`from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)))).default;
@@ -42,7 +42,7 @@ const Emergency=await compile('../src/pages/customer/EmergencyPage.jsx');
 const Dashboard=await compile('../src/pages/customer/CustomerDashboardPage.jsx');
 const Marketing=await compile('../src/components/landing/Services.jsx',{
  '../utils/routes.js':import.meta.resolve('../src/utils/routes.js'),
- '../common/ImagePlaceholder.jsx':url(`export default function Image(){return null;}`),
+ '../common/ServicePhoto.jsx':url(`export default function Image(){return null;}`),
  './landingContent.js':url(`export const SERVICES=[{code:'Plumbing',label:'Plumbing'}];`),
 });
 const Login=await compile('../src/pages/auth/SignInPage.jsx',{
@@ -59,7 +59,7 @@ const categories=[{id:'plumbing-id',name:'Plumbing',description:'Pipes and leaks
 const fields={categoryId:'plumbing-id',description:'Leaking kitchen pipe',serviceArea:'Islamabad',detailedAddress:'House 10',isComplexJob:false,isEmergency:false,emergencyType:null};
 const draft={id:'draft-1',status:'DRAFT',...fields};
 const submitted={...draft,status:'OPEN',submittedAt:'2026-10-28T00:00:00Z',biddingDeadline:'2026-10-30T00:00:00Z',biddingDurationMinutes:2880};
-const children=node=>['ProgressSteps','RepairSteps','RepairSummary','RequestReference','UploadIcon','ServiceLocationFields'].includes(node?.type?.name)?node.type(node.props):node?.props?.children;
+const children=node=>['ProgressSteps','RepairSteps','RepairSummary','UploadIcon','ServiceLocationFields'].includes(node?.type?.name)?node.type(node.props):node?.props?.children;
 const text=node=>['string','number'].includes(typeof node)?String(node):Array.isArray(node)?node.map(text).join(' '):node?.props?text(children(node)):'';
 function all(node,predicate){if(Array.isArray(node))return node.flatMap(child=>all(child,predicate));if(!node||typeof node!=='object')return [];return [...(predicate(node)?[node]:[]),...all(children(node),predicate)];}
 const storage=new Map();globalThis.sessionStorage={getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)};
@@ -149,7 +149,7 @@ test('unconfirmed media upload cannot be repeated or submitted on the same draft
 });
 test('expired submission disables further submission and retains draft context',async()=>{
  const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();await h.upload();h.respond(async()=>{throw {response:{status:410,data:{message:'Draft expired'}}};});await h.submit();
- assert.match(text(h.tree),/Draft expired|draft has expired/);assert.equal(h.button('Submit Request').props.disabled,true);assert.match(text(h.tree),/draft-1/);
+ assert.match(text(h.tree),/Draft expired|draft has expired/);assert.equal(h.button('Submit Request').props.disabled,true);assert.doesNotMatch(text(h.tree),/draft-1/);
 });
 test('unexpected media/submission responses never claim success',async()=>{
  assert.equal(confirmedSubmission({request:{...submitted,id:'another-draft'}},'draft-1'),false);
@@ -226,10 +226,10 @@ test('landing definitions contain exactly the eight approved customer-facing lab
  assert.deepEqual(SERVICES.map(service=>service.code),SERVICES.map(service=>service.label));
 });
 
-test('saved details show a compact read-only summary with secondary reference and no restart action',async()=>{
+test('saved details show a compact read-only summary without exposing a reference and no restart action',async()=>{
  const h=harness();await h.settle();await h.fill();await h.save();
  assert.match(text(h.tree),/Your repair details are saved/);assert.match(text(h.tree),/House 10/);assert.match(text(h.tree),/Plumbing/);
- const references=all(h.tree,node=>node.type==='details');assert.equal(references.length,1);assert.match(text(references[0]),/draft-1/);
+ assert.doesNotMatch(text(h.tree),/draft-1|Request reference/);
  assert.equal(all(h.tree,node=>node.type==='h1'&&text(node).includes('draft-1')).length,0);
  assert.equal(h.button('Start another draft'),undefined);assert.equal(h.button('Start a new request'),undefined);
  assert.equal(all(h.tree,node=>node.type==='form').length,0);assert.equal(h.button('Submit Request'),undefined);
@@ -285,6 +285,7 @@ test('authorization/validation submission failures never advance to success',asy
 
 test('success shows submitted summary, completed steps and dashboard navigation only',async()=>{
  const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();await h.upload();await h.submit();
+ assert.doesNotMatch(text(h.tree),/draft-1|Request reference/);
  assert.match(text(h.tree),/Your repair request has been submitted!/);assert.match(text(h.tree),/Submitted successfully/);
  assert.equal(all(h.tree,node=>node.props?.['aria-current']==='step').length,0);
  assert.equal(all(h.tree,node=>node.type==='li'&&text(node).includes('completed')).length,3);
@@ -466,4 +467,18 @@ test('provider popup counts, pages and safely opens emergency updates without ma
   all(h.tree,n=>n.type==='button' && n.props['aria-expanded']!==undefined)[0].props.onClick();h.render();await h.settle();
   assert.match(text(h.tree),/Unable to load notifications/);
  }finally{globalThis.document=original;}
+});
+
+test('required service fields connect to the existing validation message before any write', async () => {
+ const h = harness();
+ await h.settle();
+ for (const field of ['categoryId', 'description', 'serviceArea']) {
+  await h.save();
+  const control = all(h.tree, n => n.props?.id === field)[0];
+  assert.equal(control.props['aria-invalid'], true);
+  assert.ok(control.props['aria-describedby'].includes('request-error'));
+  assert.equal(all(h.tree, n => n.props?.id === 'request-error').length, 1);
+  h.input(field, fields[field]);
+ }
+ assert.equal(h.calls.some(call => call.method === 'post'), false);
 });

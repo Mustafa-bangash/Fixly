@@ -56,7 +56,12 @@ test('unified list differentiates sources, persists filters and paginates', asyn
   const data = ['COMPLAINT', 'BOOKING_DISPUTE', 'WARRANTY_DISPUTE'].map(fixture), h = harness({ list: true, data });
   assert.match(h.text(), /Loading cases/); await h.flush();
   for (const label of ['Private complaint', 'Booking dispute', 'Warranty dispute']) assert.ok(h.text().includes(label));
-  assert.equal(h.nodes(n => n.type === 'a' && text(n) === 'View case details').length, 3);
+  const links = h.nodes(n => n.type === 'a' && text(n) === 'View case details');
+  assert.equal(links.length, 3);
+  for (const item of data) {
+    assert.equal(h.text().includes(item.id), false);
+    assert.ok(links.some(link => link.props.to.endsWith('/' + item.id)));
+  }
   h.nodes(n => n.type === 'select')[1].props.onChange({ target: { value: 'ACTIVE' } }); h.render(); await h.flush();
   assert.deepEqual(h.calls.at(-1).args[0], { source: 'ALL', status: 'ACTIVE', page: 1, limit: 20 });
   h.button('Next').props.onClick(); h.render(); await h.flush(); assert.equal(h.calls.at(-1).args[0].page, 2); h.unmount();
@@ -70,6 +75,7 @@ test('complaint detail has private evidence, chronological history and no messag
   const data = fixture('COMPLAINT'); data.evidence = { description: 'Private photo', photos: [{ position: 1, url: 'https://private.example/image' }, { position: 2, url: 'javascript:bad' }] };
   data.timeline.push({ id: 'withdrawn', kind: 'WITHDRAWN', at: '2026-12-12T02:00:00Z' });
   const h = harness({ data }); await h.flush();
+  assert.equal(h.text().includes(data.id), false);
   assert.match(h.text(), /private to you/); assert.equal(h.nodes(n => n.type === 'img').length, 1);
   assert.deepEqual(h.nodes(n => n.type === 'time').map(n => n.props.dateTime), data.timeline.map(e => e.at));
   assert.equal(h.nodes(n => n.type === 'textarea').length, 0); assert.equal(h.nodes(n => n.type === 'form').length, 0);

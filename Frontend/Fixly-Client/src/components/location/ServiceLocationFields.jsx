@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { locateDevice } from '../../utils/serviceLocation.js';
 import ServiceMap from './ServiceMap.jsx';
 
-const input = 'mt-2 w-full rounded-xl border border-line bg-white px-3.5 py-3 text-sm text-ink focus:border-brand focus:ring-2 focus:ring-brand/10';
-const control = 'rounded-lg border border-line bg-white px-3 py-2 text-sm font-semibold text-brand hover:bg-page disabled:opacity-50';
+const input = 'scroll-mt-24 mt-2 w-full rounded-xl border border-line bg-white px-3.5 py-3 text-base font-normal text-ink focus:border-brand focus:ring-2 focus:ring-brand/30 aria-invalid:border-danger';
+const control = 'min-h-11 rounded-lg border border-line bg-white px-3 py-2 text-sm font-semibold text-brand hover:bg-page disabled:opacity-50';
 
 export default function ServiceLocationFields({ serviceArea, address, changeAddress, landmark, setLandmark,
-  point, setPoint, disabled, savedAddress, addressError }) {
+  point, setPoint, disabled, savedAddress, addressError, invalid }) {
   const [showMap, setShowMap] = useState(Boolean(point));
   const [device, setDevice] = useState(null);
   const [locating, setLocating] = useState(false);
@@ -31,19 +31,20 @@ export default function ServiceLocationFields({ serviceArea, address, changeAddr
   }
 
   return (
-    <section className="space-y-4 rounded-2xl border border-line bg-page/40 p-4 sm:p-5" aria-labelledby="service-location-heading">
+    <section className="min-w-0 space-y-4 border-t border-line pt-5" aria-labelledby="service-location-heading">
       <div>
         <h3 id="service-location-heading" className="text-base font-bold text-navy">Service location</h3>
-        <p className="mt-1 text-sm text-muted">Enter the service address. Add a pin if it helps the assigned provider find you.</p>
+        <p className="mt-1 text-sm text-muted">A map pin is optional. It can help your provider find the address.</p>
       </div>
       <div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label htmlFor="detailedAddress" className="text-sm font-semibold text-navy">Service address <span className="text-danger" aria-hidden="true">*</span></label>
           {savedAddress && savedAddress.length <= 500 && <button type="button" disabled={disabled} className={control} onClick={() => changeAddress(savedAddress)}>Use my saved address</button>}
         </div>
-        <textarea id="detailedAddress" required disabled={disabled} rows={2} maxLength={500} value={address}
+        <textarea id="detailedAddress" aria-invalid={invalid}
+          aria-describedby={invalid ? 'request-error' : addressError ? 'saved-address-note' : undefined} required disabled={disabled} rows={2} maxLength={500} value={address}
           onChange={event => changeAddress(event.target.value)} placeholder="House or building number, street and sector" className={input} />
-        {addressError && <p className="text-xs text-muted">{addressError}</p>}
+        {addressError && <p id="saved-address-note" className="text-xs text-muted">{addressError}</p>}
       </div>
       <label className="block text-sm font-semibold text-navy">Nearby landmark <span className="font-normal text-muted">(optional)</span>
         <input className={input} maxLength={200} value={landmark} disabled={disabled} onChange={event => setLandmark(event.target.value)} />
@@ -63,7 +64,7 @@ export default function ServiceLocationFields({ serviceArea, address, changeAddr
       </div>}
       {showMap && <ServiceMap serviceArea={serviceArea} point={point} device={device} onPick={pick} disabled={disabled} />}
       <div className="flex flex-wrap items-center gap-2 text-sm text-muted" aria-live="polite">
-        {point?.confirmed ? 'Service pin confirmed.' : point ? 'Blue marker: review your service pin.' : 'Saving without a pin confirms the written address only.'}
+        {point?.confirmed ? 'Service pin confirmed.' : point ? 'Blue marker: review your service pin.' : 'Without a pin, we’ll use your written address.'}
         {point && !point.confirmed && <button type="button" className={control} disabled={disabled || !address.trim() || !serviceArea}
           onClick={() => setPoint({ ...point, confirmed: true })}>Confirm service pin</button>}
       </div>

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 
 export default function ProfilePhotoControl({ fullName, photoUrl, disabled, pending, onUpload, onRemove }) {
+  const [failedPhoto, setFailedPhoto] = useState(null);
   const [open, setOpen] = useState(false);
   const containerRef = useRef(null);
   const triggerRef = useRef(null);
@@ -65,8 +66,8 @@ export default function ProfilePhotoControl({ fullName, photoUrl, disabled, pend
         onClick={() => setOpen(current => !current)}
         className="relative flex h-16 w-16 items-center justify-center rounded-full bg-navy text-xl font-bold text-white outline-none transition-shadow hover:ring-2 hover:ring-brand/30 focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-4 disabled:cursor-wait"
       >
-        {photoUrl
-          ? <img src={photoUrl} alt="Your profile" className="h-full w-full rounded-full object-cover" />
+        {photoUrl && failedPhoto !== photoUrl
+          ? <img src={photoUrl} onError={() => setFailedPhoto(photoUrl)} alt="Your profile" className="h-full w-full rounded-full object-cover" />
           : <span aria-hidden="true">{initials}</span>}
         <span aria-hidden="true" className="absolute -bottom-0.5 -right-0.5 flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-brand text-white">
           {pending ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-white/40 border-t-white motion-reduce:animate-none" /> : (

@@ -7,33 +7,34 @@ export function RepairSteps({ current }) {
     label,
     state: index + 1 < current ? 'completed' : index + 1 === current ? 'current' : 'upcoming',
   }));
-  return <ProgressSteps label="Request progress" steps={steps} />;
-}
-
-export function RepairSummary({ request, categoryName, submitted = false }) {
   return (
-    <section aria-label="Repair summary" className="rounded-xl border border-line bg-page/60 p-4 sm:p-5">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-semibold text-navy">Your repair</h2>
-        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${submitted ? 'bg-green-50 text-green-800' : 'bg-brand-light text-brand'}`}>{submitted ? 'Submitted' : 'Details saved'}</span>
-      </div>
-      <dl className="grid gap-4 text-sm sm:grid-cols-2">
-        <div><dt className="text-xs text-muted">Service</dt><dd className="mt-1 font-semibold text-navy">{categoryName}</dd></div>
-        <div><dt className="text-xs text-muted">Service area</dt><dd className="mt-1 text-ink">{request.serviceArea}</dd></div>
-        <div className="min-w-0 sm:col-span-2"><dt className="text-xs text-muted">Service address</dt><dd className="mt-1 whitespace-pre-wrap break-words text-ink">{request.detailedAddress}</dd></div>
-        {request.landmark && <div className="min-w-0 sm:col-span-2"><dt className="text-xs text-muted">Landmark</dt><dd className="mt-1 wrap-break-word text-ink">{request.landmark}</dd></div>}
-        <div><dt className="text-xs text-muted">Emergency</dt><dd className={`mt-1 font-medium ${request.isEmergency ? 'text-danger' : 'text-ink'}`}>{request.isEmergency ? 'Yes — urgent help requested' : 'No'}</dd></div>
-      </dl>
-    </section>
+    <div className="[&_li]:min-w-0 [&_li[aria-current=step]>span:nth-last-child(2)]:ring-4 [&_li[aria-current=step]>span:nth-last-child(2)]:ring-brand-light [&_li>span:last-child]:text-xs sm:[&_li>span:last-child]:text-sm">
+      <ProgressSteps label="Request progress" steps={steps} />
+    </div>
   );
 }
 
-export function RequestReference({ id }) {
+export function RepairSummary({ request, categoryName, photo, submitted = false }) {
   return (
-    <details className="border-t border-line pt-4 text-xs text-muted">
-      <summary className="w-fit cursor-pointer rounded font-medium outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2">Request reference</summary>
-      <code className="mt-2 block select-all break-all text-ink">{id}</code>
-    </details>
+    <section aria-label="Repair summary" className="rounded-xl bg-page p-3 sm:p-5">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-3">
+          {photo}
+          <h2 className="font-bold text-navy">{categoryName}</h2>
+        </div>
+        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${submitted ? 'bg-green-50 text-green-800' : 'bg-brand-light text-brand'}`}>{submitted ? 'Submitted' : 'Details saved'}</span>
+      </div>
+      <dl className="grid gap-4 text-sm sm:grid-cols-2">
+        {request.description && <div className="sm:col-span-2">
+          <dt className="text-sm font-semibold text-navy">Problem</dt>
+          <dd className="mt-1 whitespace-pre-wrap text-ink">{request.description}</dd>
+        </div>}
+        <div><dt className="text-sm text-muted">Service area</dt><dd className="mt-1 text-ink">{request.serviceArea}</dd></div>
+        <div className="min-w-0 sm:col-span-2"><dt className="text-sm text-muted">Service address</dt><dd className="mt-1 whitespace-pre-wrap break-words text-ink">{request.detailedAddress}</dd></div>
+        {request.landmark && <div className="min-w-0 sm:col-span-2"><dt className="text-sm text-muted">Landmark</dt><dd className="mt-1 wrap-break-word text-ink">{request.landmark}</dd></div>}
+        <div><dt className="text-sm text-muted">Emergency</dt><dd className={`mt-1 font-medium ${request.isEmergency ? 'text-danger' : 'text-ink'}`}>{request.isEmergency ? 'Yes — urgent help requested' : 'No'}</dd></div>
+      </dl>
+    </section>
   );
 }
 
@@ -56,12 +57,12 @@ export function MediaPreview({ item, isVideo, onRemove, disabled }) {
     <div className="min-w-0 overflow-hidden rounded-xl border border-line bg-white">
       {isVideo
         ? <video ref={mediaRef} controls preload="metadata" aria-label={`Preview of ${item.file.name}`} className="h-36 w-full bg-page object-contain" />
-        : <img ref={mediaRef} alt={item.file.name} className="h-36 w-full bg-page object-cover" />}
+        : <img ref={mediaRef} alt={item.file.name} className="h-40 w-full bg-page object-contain" />}
       <div className="space-y-2 p-3">
         <p className="truncate text-xs font-semibold text-navy" title={item.file.name}>{item.file.name}</p>
         <div className="flex items-center justify-between gap-2">
-          <p className="text-xs text-muted">{(item.file.size / (1024 * 1024)).toFixed(2)} MB</p>
-          <button type="button" onClick={() => onRemove(item.id)} disabled={disabled} aria-label={`Remove ${item.file.name}`} className="rounded px-2 py-1.5 text-xs font-semibold text-danger outline-none hover:bg-red-50 focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50">Remove</button>
+          <p className="text-sm text-muted">{(item.file.size / (1024 * 1024)).toFixed(2)} MB</p>
+          <button type="button" onClick={() => onRemove(item.id)} disabled={disabled} aria-label={`Remove ${item.file.name}`} className="min-h-11 rounded-lg px-2 py-2 text-sm font-semibold text-danger outline-none hover:bg-red-50 focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50">Remove</button>
         </div>
       </div>
     </div>

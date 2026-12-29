@@ -37,7 +37,7 @@ function harness({ type = 'PLATFORM', id = '', role = 'CUSTOMER', respond, inter
     useRef(initial) { return slots[cursor++] ??= { current: initial }; },
     useEffect(fn, deps) { const i = cursor++, old = slots[i]; if (old && deps.every((d, j) => d === old.deps[j])) return; old?.cleanup?.(); const entry = { deps }; slots[i] = entry; effects.push(() => { entry.cleanup = fn(); }); },
   };
-  const props = componentProps ?? { userId: randomUUID(), initialType: type, initialId: id, onNew: () => changed++ };
+  const props = componentProps ?? { role: role.toLowerCase(), userId: randomUUID(), initialType: type, initialId: id, onNew: () => changed++ };
   function render() {
     cursor = 0; tree = Component(props);
     nodes(tree, n => n.type === 'img' && n.props.ref).forEach(n => { n.props.ref.current = { src: '' }; });
@@ -83,11 +83,13 @@ test('general form is accessible, private and does not request an interaction', 
   assert.equal(h.calls[0].args[0].context.type, 'PLATFORM');
   assert.equal(h.calls[0].args[0].reportedUserId, undefined);
   assert.match(h.text(), /Complaint submitted/);
+  assert.doesNotMatch(h.text(), /Reference:/);
   h.button('Submit a separate complaint').props.onClick(); assert.equal(h.changed(), 1); h.unmount();
 });
 test('customer/provider categories and server-validated booking/bid/conversation selection', async () => {
   for (const [role, type] of [['CUSTOMER', 'BOOKING'], ['PROVIDER', 'BID'], ['PROVIDER', 'CONVERSATION']]) {
     const id = randomUUID(), h = harness({ role, type, id }); await h.flush();
+    if (role === 'CUSTOMER') assert.equal(h.text().includes(id.slice(0, 8)), false);
     const codes = h.nodes(n => n.type === 'select').at(-1).props.children[1].map(n => n.props.value);
     assert.equal(codes.includes('ADDITIONAL_CHARGES'), role === 'CUSTOMER');
     assert.equal(codes.includes('PLATFORM_TECHNICAL'), false);

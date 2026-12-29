@@ -18,7 +18,6 @@ export default function JoinFixly() {
                 src={option.image}
                 alt={option.imageAlt}
                 ratio="3/2"
-                label={option.imageAlt}
               />
               <h3 className="mt-4 mb-2 text-[20px] font-bold text-navy">
                 {option.title}

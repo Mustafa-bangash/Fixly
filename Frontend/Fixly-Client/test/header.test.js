@@ -5,7 +5,7 @@ import { transformWithOxc } from 'vite';
 
 const url = code => `data:text/javascript,${encodeURIComponent(code)}`;
 const source = await readFile(new URL('../src/layouts/Header.jsx', import.meta.url), 'utf8');
-const hooks = url('export const useState=v=>globalThis.headerUI.useState(v);');
+const hooks = url('export const useEffect=()=>{};export const useRef=current=>({current});export const useState=v=>globalThis.headerUI.useState(v);');
 const redux = url('export const useSelector=fn=>fn(globalThis.headerUI.state);export const useDispatch=()=>globalThis.headerUI.dispatch;');
 const router = url("export const Link='a';export const useNavigate=()=>globalThis.headerUI.navigate;export const useLocation=()=>globalThis.headerUI.location;");
 const auth = url("export const selectCurrentUser=s=>s.auth.user;export const selectIsAuthenticated=s=>s.auth.isAuthenticated;export const selectLogoutError=s=>s.auth.logoutError;export const logoutSession=()=>({type:'auth/logoutSession'});");
@@ -27,7 +27,7 @@ function harness({ user = { id: 'customer-1', role: 'CUSTOMER', fullName: 'Real 
   function render() { cursor = 0; globalThis.headerUI = ui; tree = Header(); return tree; }
   render();
   return { ui, actions, navigation, render, get tree() { return tree; },
-    button(label, index = 0) { return all(tree, node => node.type === 'button' && text(node) === label)[index]; },
+    button(label, index = 0) { return all(tree, node => node.type === 'button' && (node.props['aria-label'] === label || text(node) === label))[index]; },
     async click(label, index = 0) { const button = this.button(label, index); assert.ok(button, `Missing ${label}`); await button.props.onClick(); render(); },
   };
 }
@@ -46,8 +46,8 @@ test('desktop and mobile provider navigation reuse the same Alerts component', a
   assert.equal(alerts.length,2);assert.ok(alerts.every(node=>node.props.userId==='provider-1' && node.props.role==='provider'));
 });
 test('profile controls remain usable alongside delegated alerts', async () => {
-  const h=harness();await h.click('R Real ▾');assert.match(text(h.tree),/View & Edit Profile/);
-  await h.click('R Real ▾');assert.equal(text(h.tree).includes('View & Edit Profile'),false);
+  const h=harness();await h.click('Account and navigation');assert.match(text(h.tree),/View & Edit Profile/);
+  await h.click('Account and navigation');assert.equal(text(h.tree).includes('View & Edit Profile'),false);
 });
 test('Messages navigation keeps its destination without an unsupported unread dot', () => {
   const h=harness();const link=all(h.tree,node=>node.type==='a' && text(node)==='Messages')[0];
@@ -55,29 +55,29 @@ test('Messages navigation keeps its destination without an unsupported unread do
   assert.equal(all(link,node=>node.type==='span' && !node.props.hidden && node.props.style?.display!=='none').length,0);
 });
 test('authenticated customer identity is read from the existing session', async () => {
-  const h = harness(); await h.click('R Real ▾'); assert.match(text(h.tree), /Real Customer/); assert.match(text(h.tree), /real@example.test/); assert.equal(text(h.tree).includes('customer@fixly.pk'), false);
+  const h = harness(); await h.click('Account and navigation'); assert.match(text(h.tree), /Real Customer/); assert.match(text(h.tree), /real@example.test/); assert.equal(text(h.tree).includes('customer@fixly.pk'), false);
   const profile = all(h.tree, node => node.type === 'a' && text(node) === 'View & Edit Profile')[0]; assert.equal(profile.props.to, '/profile'); profile.props.onClick(); h.render(); assert.equal(text(h.tree).includes('View & Edit Profile'), false);
 });
 test('missing email and missing identity never produce a fabricated email address', async () => {
   for (const user of [{ fullName: 'Real Customer' }, null]) {
-    const h = harness({ user }); await h.click(user ? 'R Real ▾' : 'U Profile ▾');
+    const h = harness({ user }); await h.click('Account and navigation');
     assert.equal(text(h.tree).includes('@'), false); assert.equal(source.includes('customer@fixly.pk'), false);
-    const email = all(h.tree, node => node.type === 'p' && node.props.className === 'text-[11px] text-muted truncate')[0]; assert.equal(email.props.children, '');
+    const email = all(h.tree, node => node.type === 'p' && node.props.className === 'truncate text-sm text-muted')[0]; assert.equal(email.props.children, '');
   }
 });
 test('desktop logout still uses the existing action and returns home only on success', async () => {
-  const h = harness(); await h.click('R Real ▾'); await h.click('Log Out');
+  const h = harness(); await h.click('Account and navigation'); await h.click('Log Out');
   assert.deepEqual(h.actions, [{ type: 'auth/logoutSession' }]); assert.deepEqual(h.navigation, [['/']]); assert.equal(h.ui.state.auth.isAuthenticated, false); assert.match(text(h.tree), /Sign In/);
 });
 test('failed logout preserves identity, remains on the page and shows the shared error', async () => {
-  const h = harness({ logoutFails: true }); await h.click('R Real ▾'); await h.click('Log Out');
+  const h = harness({ logoutFails: true }); await h.click('Account and navigation'); await h.click('Log Out');
   assert.equal(h.ui.state.auth.isAuthenticated, true); assert.equal(h.ui.state.auth.user.email, 'real@example.test'); assert.deepEqual(h.navigation, []); assert.match(text(h.tree), /Unable to log out/);
 });
 test('mobile navigation and logout destinations remain unchanged', async () => {
-  const h = harness(); await h.click('☰ Menu');
-  for (const target of ['/dashboard', '/requests', '/messages', '/history', '/emergency', '/profile']) assert.ok(all(h.tree, node => node.type === 'a' && node.props.to === target && typeof node.props.onClick === 'function').length, target);
+  const h = harness(); await h.click('Account and navigation');
+  for (const target of ['/dashboard', '/requests', '/messages', '/bookings', '/warranties', '/cases', '/complaints/new', '/history', '/emergency', '/profile']) assert.ok(all(h.tree, node => node.type === 'a' && node.props.to === target && typeof node.props.onClick === 'function').length, target);
   const mobileRequests = all(h.tree, node => node.type === 'a' && node.props.to === '/requests' && node.props.onClick)[0]; mobileRequests.props.onClick(); h.render(); assert.equal(h.button('Log Out'), undefined);
-  await h.click('☰ Menu'); await h.click('Log Out'); assert.deepEqual(h.navigation, [['/']]);
+  await h.click('Account and navigation'); await h.click('Log Out'); assert.deepEqual(h.navigation, [['/']]);
 });
 test('public navigation and header layout retain existing classes and controls', async () => {
   const h = harness({ authenticated: false, user: null }); assert.equal(h.button('Alerts'), undefined);
@@ -85,4 +85,17 @@ test('public navigation and header layout retain existing classes and controls',
   const classes = ['sticky top-0 z-20 border-b border-line bg-white shadow-xs', 'mx-auto flex max-w-[1240px] items-center justify-between gap-3 px-5 py-3', 'hidden phone:flex items-center gap-2', 'phone:hidden rounded-md border border-line px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light'];
   for (const value of classes) assert.ok(source.includes(`className="${value}"`), value);
   await h.click('☰ Menu'); assert.ok(all(h.tree, node => node.props?.className?.includes('phone:hidden flex flex-col')).length);
+});
+
+test('customer disclosure exposes its state and keeps one Alerts instance', async () => {
+  const h = harness();
+  const label = 'Account and navigation';
+  assert.equal(h.button(label).props['aria-expanded'], false);
+  await h.click(label);
+  assert.equal(h.button(label).props['aria-expanded'], true);
+  const id = h.button(label).props['aria-controls'];
+  assert.equal(all(h.tree, node => node.props?.id === id).length, 1);
+  assert.equal(all(h.tree, node => node.type?.name === 'NavbarAlerts').length, 1);
+  await h.click(label);
+  assert.equal(h.button(label).props['aria-expanded'], false);
 });

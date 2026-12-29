@@ -1,3 +1,4 @@
+import ServicePhoto from '../../components/common/ServicePhoto.jsx';
 import ComplaintLink from '../../components/complaints/ComplaintLink.jsx';
 import WarrantyDetails from '../../components/WarrantyDetails.jsx';
 import CashPayment from './CashPayment.jsx';
@@ -231,10 +232,11 @@ function BookingTracking({ booking, role, userId, onStart, onFailure, onDecision
     <div className="space-y-5 tracking-page-enter">
       <section aria-label="Service summary" className={`${panel} flex flex-wrap items-center justify-between gap-4`}>
         <div className="min-w-0 space-y-1">
+          {role === 'customer' && <ServicePhoto name={booking.request.category.name} />}
           <h2 className="wrap-break-word text-lg font-bold text-navy">{booking.request.category.name}</h2>
           <EmergencySummary booking={booking} />
           <p className="wrap-break-word text-sm text-muted">{provider ? 'Customer' : 'Provider'} · {counterpart.fullName}</p>
-          <p className="wrap-break-word text-xs text-muted">Booking reference {booking.id}</p>
+          {role === 'provider' && <p className="wrap-break-word text-xs text-muted">Booking reference {booking.id}</p>}
           <ComplaintLink role={role} type="BOOKING" id={booking.id} />
         </div>
         <button type="button" className={button} onClick={onRefresh} disabled={refreshing}>
@@ -258,6 +260,7 @@ function BookingDetails({ booking, role, userId, trackingPath, onStart, onFailur
   return (
     <article className={`${panel} space-y-5`}>
       <div>
+        {role === 'customer' && <ServicePhoto name={request.category.name} />}
         <h2 className="wrap-break-word text-xl font-bold text-navy">{request.category.name}</h2>
         <p className="mt-2 whitespace-pre-wrap wrap-break-word text-sm">{request.description}</p>
       </div>
@@ -353,6 +356,7 @@ function BookingList({ data, status, detailRoute, setPage, role }) {
       <ul className="space-y-4">
         {bookings.map(booking => (
           <li key={booking.id} className={`${panel} space-y-3`}>
+            {role === 'customer' && <ServicePhoto name={booking.request.category.name} />}
             <h2 className="wrap-break-word text-lg font-bold text-navy">{booking.request.category.name}</h2>
             <EmergencySummary booking={booking} />
             <BookingFacts booking={booking} />

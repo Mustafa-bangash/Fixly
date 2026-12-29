@@ -1,3 +1,4 @@
+import ServicePhoto from '../../components/common/ServicePhoto.jsx';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
@@ -11,6 +12,7 @@ export default function CustomerDashboardPage() {
   const navigate = useNavigate();
   const user = useSelector(selectCurrentUser);
   const dispatch = useDispatch();
+  const [requestAttempt, setRequestAttempt] = useState(0);
   const [activeRequestState, setActiveRequestState] = useState({ ownerId: null, request: null, loaded: false, error: '' });
   useEffect(() => {
     const controller = new AbortController();
@@ -23,7 +25,7 @@ export default function CustomerDashboardPage() {
       if (error.response?.status === 401) dispatch(restoreSession());
     });
     return () => controller.abort();
-  }, [user?.id, dispatch]);
+  }, [user?.id, dispatch, requestAttempt]);
   const loadingRequest = !activeRequestState.loaded || activeRequestState.ownerId !== user?.id;
   const activeRequest = !loadingRequest ? activeRequestState.request : null;
   const activeRequestError = !loadingRequest ? activeRequestState.error : '';
@@ -44,7 +46,6 @@ export default function CustomerDashboardPage() {
   }, [serviceAttempt]);
 
 
-  // 1. Time ke mutabiq dynamic greeting (Good morning, afternoon, evening)
   const getGreeting = () => {
     const hour = new Date().getHours();
     if (hour < 12) return 'Good morning';
@@ -54,200 +55,117 @@ export default function CustomerDashboardPage() {
 
   const displayName = user?.fullName || 'Customer';
 
-  // 2. Search filter - user jo type karega us k mutabiq services filter hon gi
   const filteredServices = services.filter((svc) =>
     svc.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
     (svc.description || '').toLowerCase().includes(searchQuery.toLowerCase())
   );
 
+  const request = requestPresentation(activeRequest);
+  const searching = Boolean(searchQuery);
   return (
-    <div className="space-y-8">
-      {/* Main 2-Column Layout matching Fixly Prototype */}
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-8 items-start">
-        
-        {/* LEFT COLUMN: Hero banner, search, popular services, emergency */}
-        <div className="space-y-7">
-          
-          {/* Dark Hero Card */}
-          <div className="rounded-2xl bg-navy p-7 text-white shadow-md relative overflow-hidden">
-            <div className="max-w-[520px]">
-              <p className="text-sm font-medium text-blue-200">
-                {getGreeting()}, <span className="font-semibold text-white">{displayName}</span>
-              </p>
-              <h1 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-white">
-                What do you need help with?
-              </h1>
-              <p className="mt-2 text-sm sm:text-base text-blue-100/90 leading-relaxed">
-                Post your repair problem, receive prices from verified local providers, and pick the best offer.
-              </p>
-
-              {/* Action Button */}
-              <div className="mt-5">
-                <button
-                  type="button"
-                  onClick={() => navigate(ROUTES.createRepairRequest)}
-                  className="rounded-xl bg-brand px-6 py-3 text-base font-semibold text-white shadow-xs hover:bg-[#1648a0] transition-colors cursor-pointer"
-                >
-                  Get a Service
-                </button>
-              </div>
-
-              {/* Live Search Bar */}
-              <div className="mt-6">
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search for a service (e.g. plumber, electrician, cleaning)..."
-                  className="w-full rounded-xl bg-white px-4 py-3 text-sm text-ink placeholder-muted shadow-xs outline-none focus:ring-2 focus:ring-brand"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Popular Services Section */}
-          <div>
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-xl font-bold text-navy">Popular Services</h2>
-              <span className="text-xs font-medium text-muted">Islamabad & Rawalpindi</span>
-            </div>
-
-            {loadingServices && <p role="status" className="mb-3 text-sm text-muted">Loading services...</p>}
-            {servicesError && <div role="alert" className="mb-3 text-sm text-danger">{servicesError} <button type="button" className="font-semibold text-brand hover:underline" onClick={() => { setServicesError(''); setLoadingServices(true); setServiceAttempt(value => value + 1); }}>Try again</button></div>}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
-              {filteredServices.map((service) => (
-                <button
-                  type="button"
-                  key={service.id}
-                  onClick={() => navigate(`${ROUTES.createRepairRequest}?categoryId=${encodeURIComponent(service.id)}`)}
-                  className="group flex flex-col items-center justify-center rounded-xl border border-line bg-white p-5 text-center shadow-2xs hover:border-brand hover:shadow-xs transition-all cursor-pointer"
-                >
-                  <span className="text-3xl mb-2 group-hover:scale-110 transition-transform">
-                    🔧
-                  </span>
-                  <h3 className="text-base font-bold text-navy group-hover:text-brand">
-                    {service.name}
-                  </h3>
-                  <p className="mt-1 text-xs text-muted leading-tight">
-                    {service.description || 'Tell us what needs repairing.'}
-                  </p>
-                </button>
-              ))}
-            </div>
-
-            {!loadingServices && !servicesError && filteredServices.length === 0 && (
-              <div className="rounded-xl border border-dashed border-line bg-white p-6 text-center text-sm text-muted">
-                No services found matching &ldquo;{searchQuery}&rdquo;.
-              </div>
-            )}
-          </div>
-
-          {/* Emergency Alert Banner */}
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 rounded-xl border-2 border-danger bg-red-50/50 p-5">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-lg">🚨</span>
-                <h3 className="text-base font-bold text-danger">Having an Emergency?</h3>
-              </div>
-              <p className="mt-1 text-xs sm:text-sm text-muted">
-                Dangerous sparks, gas leak smell, or urgent water flooding? Get instant guidance and immediate help.
-              </p>
-            </div>
-            <Link
-              to={ROUTES.emergency}
-              className="inline-block whitespace-nowrap rounded-lg border-2 border-danger bg-white px-4 py-2 text-sm font-bold text-danger hover:bg-danger hover:text-white transition-colors"
-            >
-              Get Emergency Help
-            </Link>
+    <div className="grid gap-6 [overflow-wrap:anywhere] lg:grid-cols-[minmax(0,1fr)_324px] lg:gap-8 xl:grid-cols-[minmax(0,1fr)_360px]">
+      <section className="relative isolate overflow-hidden rounded-2xl bg-navy p-5 text-white sm:p-8 lg:col-span-2 lg:px-10">
+        <svg aria-hidden="true" viewBox="0 0 360 250" className="absolute right-4 bottom-0 -z-10 hidden w-[31%] lg:block">
+          <circle cx="190" cy="148" r="138" className="fill-brand/25" />
+          <g stroke="currentColor" strokeWidth="2" strokeLinejoin="round" fill="none" className="text-brand-light/70">
+            <path d="M16 218h330M76 218V113l72-62 72 62v105M61 113l87-76 87 76M167 52h78l58 61h-72m60 0v105M99 80V43h21v19" />
+            <path d="M127 218v-58h42v58M158 188h5M233 144h44v45h-44zM255 144v45m-22-23h44M126 96h44v38h-44zM148 96v38m-22-19h44" />
+            <path d="M42 218v-57m0 37c-37 0-10-78 0-78s37 78 0 78ZM319 218v-37m0 23c-30 0-8-58 0-58s30 58 0 58Z" />
+          </g>
+        </svg>
+        <div className="lg:w-2/3">
+          <p className="text-sm font-semibold text-brand-light">{getGreeting()}, {displayName}</p>
+          <h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-4xl">What do you need help with?</h1>
+          <p className="mt-2 text-sm leading-6 text-brand-light sm:text-base">Find a service, describe the job and compare provider offers.</p>
+          <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:gap-1 sm:rounded-xl sm:bg-white sm:p-1.5">
+            <label className="flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-lg bg-white px-3 text-muted focus-within:ring-2 focus-within:ring-brand">
+              <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" fill="none"><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" /></svg>
+              <input type="search" aria-label="Search services" aria-controls="services" placeholder="Search services"
+                value={searchQuery} onChange={event => setSearchQuery(event.target.value)}
+                className="min-w-0 flex-1 text-base text-ink outline-none placeholder:text-muted" />
+            </label>
+            <Link to={ROUTES.createRepairRequest} className="flex min-h-12 items-center justify-center rounded-lg bg-brand px-5 font-semibold text-white hover:bg-navy hover:ring-1 hover:ring-white focus-visible:ring-2 focus-visible:ring-white">Get a Service</Link>
           </div>
         </div>
+      </section>
 
-        {/* RIGHT SIDEBAR: Active Request, Maintenance Reminder, Why Fixly */}
-        <aside className="space-y-6">
-          
-          {/* Active Request Card */}
-          <div className="rounded-xl border border-line bg-white p-5 shadow-2xs">
-            <div className="flex items-center justify-between border-b border-line pb-3">
-              <h3 className="text-base font-bold text-navy">Active Request</h3>
-              <span className="rounded-full bg-brand-light px-2.5 py-0.5 text-xs font-semibold text-brand">
-                {requestPresentation(activeRequest)?.statusLabel || (loadingRequest ? 'Loading...' : '')}
+      <section id="services" className="min-w-0 lg:col-start-1 lg:row-span-2 lg:row-start-2">
+        <h2 className="mb-4 text-xl font-bold text-navy">Available Services</h2>
+        {loadingServices && <p role="status">Loading services...</p>}
+        {servicesError && <div role="alert" className="text-danger">{servicesError} <button type="button" className={textAction} onClick={() => {
+          setServicesError('');
+          setLoadingServices(true);
+          setServiceAttempt(value => value + 1);
+        }}>Try again</button></div>}
+        {!loadingServices && !servicesError && (
+          <p role="status" className={filteredServices.length ? 'sr-only' : 'rounded-xl bg-white p-5 text-muted'}>
+            {filteredServices.length ? `${filteredServices.length} services available` : searching ? 'No matching services. Try another name or keyword.' : 'No services available.'}
+          </p>
+        )}
+        <div className="grid gap-3 sm:grid-cols-2">
+          {filteredServices.map(service => (
+            <button type="button" key={service.id}
+              onClick={() => navigate(`${ROUTES.createRepairRequest}?categoryId=${encodeURIComponent(service.id)}`)}
+              className="group flex items-start gap-3 rounded-2xl border border-line bg-white p-3 text-left shadow-2xs hover:border-brand hover:shadow-sm">
+              <ServicePhoto name={service.name} size="card" />
+              <span className="min-w-0 flex-1">
+                <span className="block font-bold text-navy group-hover:text-brand">{service.name}</span>
+                <span className="mt-1 block text-sm leading-relaxed text-muted">{service.description || 'Tell us what needs repairing.'}</span>
               </span>
-            </div>
-            
-            <div className="mt-4 space-y-2">
-              <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-navy-light text-xl">
-                  ❄️
-                </div>
-                <div>
-                  <h4 className="text-sm font-bold text-navy">{activeRequest?.category.name || (loadingRequest ? 'Loading requests...' : activeRequestError || 'No active requests.')}</h4>
-                  <p className="text-xs text-muted">{activeRequest?.submittedAt ? `Submitted: ${requestDate(activeRequest.submittedAt)}` : ''}</p>
-                  <p className="text-xs font-medium text-brand mt-1">
-                    {activeRequest ? `${activeRequest.bidCount} bids received` : ''}
-                  </p>
-                </div>
-              </div>
+              <svg aria-hidden="true" className="mt-1 text-brand" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="m5 2 6 6-6 6" /></svg>
+            </button>
+          ))}
+        </div>
+        <Link to={ROUTES.emergency} className="mt-4 flex min-h-12 items-center justify-between rounded-xl border border-danger/30 bg-white px-4 text-sm font-bold text-danger hover:underline">Get Emergency Help <span aria-hidden="true">→</span></Link>
+      </section>
 
-              <div className="mt-4 pt-3 border-t border-line flex gap-2">
-                <Link
-                  to={ROUTES.requests}
-                  state={activeRequest ? { requestId: activeRequest.id } : undefined}
-                  className="flex-1 rounded-lg bg-brand py-2 text-center text-xs font-bold text-white hover:bg-[#1648a0] transition-colors"
-                >
-                  View Offers
-                </Link>
-                <Link
-                  to={ROUTES.messages}
-                  className="rounded-lg border border-line px-3 py-2 text-center text-xs font-semibold text-navy hover:bg-navy-light transition-colors"
-                >
-                  Chat
-                </Link>
-              </div>
-            </div>
+      <section aria-labelledby="active-title" className={`self-start rounded-2xl border border-line bg-white p-5 shadow-sm lg:col-start-2 lg:row-start-2 ${searching ? '' : 'row-start-2'}`}>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-4">
+          <h2 id="active-title" className="text-lg font-bold text-navy">Active Request</h2>
+          {request && <span className="rounded-full bg-brand-light px-3 py-1 text-xs font-semibold text-brand">{request.statusLabel}</span>}
+        </div>
+        {loadingRequest ? <p role="status" className="mt-4 text-muted">Loading requests...</p>
+          : activeRequestError ? <div role="alert" className="mt-4 text-danger">{activeRequestError}
+            <button type="button" className={textAction} onClick={() => {
+              setActiveRequestState({ loaded: false });
+              setRequestAttempt(value => value + 1);
+            }}>Retry</button>
           </div>
-
-          {/* Maintenance Reminder Card */}
-          <div className="rounded-xl border border-line bg-white p-5 shadow-2xs">
-            <h3 className="text-sm font-bold text-navy">Seasonal Maintenance Tip</h3>
-            <p className="mt-1.5 text-xs text-muted leading-relaxed">
-              Regular deep cleaning helps keep rooms, floors, and frequently used surfaces clean. Choose a cleaning service that suits your home.
-            </p>
-            <div className="mt-3">
-              <Link
-                to={`${ROUTES.createRepairRequest}?service=${encodeURIComponent('Deep House Cleaning')}`}
-                className="text-xs font-bold text-brand hover:underline"
-              >
-                Plan a deep house clean →
+          : !request ? <div className="mt-4 text-muted">No active requests.
+            <Link className={textAction} to={ROUTES.createRepairRequest}>Request a service →</Link>
+          </div>
+          : <>
+            <div className="my-5 flex items-start gap-3">
+              <ServicePhoto name={request.service} />
+              <div className="min-w-0 flex-1">
+                <h3 className="font-bold text-navy">{request.service}</h3>
+                {request.submittedAt && <p className="mt-1 text-sm text-muted">Submitted: {requestDate(request.submittedAt)}</p>}
+                <p className="mt-2 text-sm font-semibold text-brand">{request.bidCount} {request.bidCount === 1 ? 'bid' : 'bids'} received</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-3 text-center text-sm font-semibold">
+              <Link to={ROUTES.requests} state={{ requestId: request.id }} className="flex-1 rounded-lg bg-brand px-4 py-3 text-white hover:bg-navy">
+                {request.bidCount ? 'View Offers' : 'View Request'}
               </Link>
+              <Link to={ROUTES.messages} className="rounded-lg border border-line px-5 py-3 text-navy hover:bg-page">Chat</Link>
             </div>
-          </div>
+          </>}
+      </section>
 
-          {/* Why Fixly Trust Guarantees */}
-          <div className="rounded-xl border border-line bg-white p-5 shadow-2xs space-y-3">
-            <h3 className="text-sm font-bold text-navy">Why Fixly?</h3>
-            <ul className="space-y-2.5 text-xs text-ink font-medium">
-              <li className="flex items-center gap-2">
-                <span className="text-green-600 font-bold">✓</span>
-                <span>Verified & CNIC checked service technicians</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="text-green-600 font-bold">✓</span>
-                <span>Multiple transparent bids with no hidden costs</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="text-green-600 font-bold">✓</span>
-                <span>Direct payment to provider after satisfaction</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="text-green-600 font-bold">✓</span>
-                <span>Real reviews and job completion history</span>
-              </li>
-            </ul>
-          </div>
-
-        </aside>
-
-      </div>
+      <aside className="self-start space-y-5 text-sm leading-relaxed text-muted lg:col-start-2 lg:row-start-3">
+        <section className="rounded-2xl bg-brand-light p-5">
+          <h2 className="mb-2 font-bold text-navy">General maintenance tip</h2>
+          <p>When planning a deep clean, list the rooms and surfaces that need extra attention.</p>
+          {services.some(service => service.name === 'Deep House Cleaning') &&
+            <Link to={`${ROUTES.createRepairRequest}?service=${encodeURIComponent('Deep House Cleaning')}`} className={textAction}>Plan a deep house clean →</Link>}
+        </section>
+        <section className="px-5">
+          <h2 className="mb-2 font-bold text-navy">Why Fixly?</h2>
+          <p>Compare prices and warranty terms, message providers and keep track of your bookings in one place.</p>
+        </section>
+      </aside>
     </div>
   );
 }
+
+const textAction = 'flex min-h-11 items-center font-semibold text-brand hover:underline';

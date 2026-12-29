@@ -17,7 +17,7 @@ export function PhotoPreview({ photo, index, onRemove }) {
     <button type="button" className={secondary} onClick={onRemove}>Remove photo {index + 1}</button>
   </li>;
 }
-export default function ComplaintForm({ userId, initialType = 'PLATFORM', initialId = '', onNew, onView }) {
+export default function ComplaintForm({ role = 'customer', userId, initialType = 'PLATFORM', initialId = '', onNew, onView }) {
   const validType = Object.hasOwn(complaintTypes, initialType) ? initialType : 'PLATFORM';
   const [type, setType] = useState(validType);
   const [lookupId, setLookupId] = useState(complaintUuid(initialId) ? initialId.toLowerCase() : '');
@@ -107,7 +107,7 @@ export default function ComplaintForm({ userId, initialType = 'PLATFORM', initia
   if (saved) return <section role="status" aria-live="polite" className="space-y-4 rounded-xl border border-emerald-200 bg-emerald-50 p-5 text-navy">
     <h2 className="text-xl font-bold">{saved.replayed ? 'Complaint already saved' : 'Complaint submitted'}</h2>
     <p>{saved.status === 'WITHDRAWN' ? 'This earlier complaint was withdrawn. No new complaint was created.' : 'Your private complaint was saved. The reported user has not been notified.'}</p>
-    <p className="wrap-break-word text-sm">Reference: {saved.id}</p>
+    {role === 'provider' && <p className="wrap-break-word text-sm">Reference: {saved.id}</p>}
     <p className="text-sm">Submissions cannot be edited. No booking, payment or account state has changed.</p>
     {onView && <button type="button" className={secondary} onClick={() => onView(saved.id)}>View complaint details</button>}
     <button type="button" className={secondary} onClick={onNew}>Submit a separate complaint</button>
@@ -134,7 +134,7 @@ export default function ComplaintForm({ userId, initialType = 'PLATFORM', initia
           <label className="block text-sm font-semibold">Select {complaintTypes[type].toLowerCase()}
             <select required value={interactionId} className={field} onChange={e => edit(() => setInteractionId(e.target.value))}>
               <option value="">Select an interaction</option>
-              {rows.interactions.map(row => <option key={row.id} value={row.id}>{row.otherPartyName} · {row.label} · {row.id.slice(0, 8)}</option>)}
+              {rows.interactions.map(row => <option key={row.id} value={row.id}>{row.otherPartyName} · {row.label}{role === 'provider' && ` · ${row.id.slice(0, 8)}`}</option>)}
             </select>
           </label>
           {rows.interactions.length === 0 && <p className="text-sm text-muted">No eligible interaction found. Empty conversations alone do not qualify. Choose another interaction or a general platform complaint.</p>}
@@ -146,7 +146,7 @@ export default function ComplaintForm({ userId, initialType = 'PLATFORM', initia
         </>}
         {rows?.error && <button type="button" className={secondary} onClick={() => setLoadAttempt(v => v + 1)}>Retry loading interactions</button>}
         {lookupId && <button type="button" className={secondary} onClick={() => edit(() => { setLookupId(''); setInteractionId(''); setPage(1); })}>Choose another interaction</button>}
-        {selected && <p className="wrap-break-word text-xs text-muted">Interaction reference: {selected.id}. Fixly verifies the other participant when you submit.</p>}
+        {selected && <p className="wrap-break-word text-xs text-muted">{role === 'provider' && `Interaction reference: ${selected.id}. `}Fixly verifies the other participant when you submit.</p>}
       </section>}
       <label className="block text-sm font-semibold">Category
         <select required value={category} className={field} onChange={e => edit(() => setCategory(e.target.value))}>

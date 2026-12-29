@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { FOOTER_COLUMNS } from '../components/landing/landingContent.js';
 import { ROUTES } from '../utils/routes.js';
 
@@ -11,6 +11,8 @@ function linkTo(link) {
 }
 
 export default function Footer() {
+  const { pathname } = useLocation();
+  const showCredits = !pathname.startsWith('/provider') && !pathname.startsWith('/admin');
   return (
     <footer className="mt-[50px] border-t border-line bg-white px-5 py-7 text-[15px]">
       <div className="mx-auto grid max-w-[1240px] grid-cols-2 gap-5 phone:grid-cols-[1.4fr_1fr_1fr_1fr]">
@@ -43,6 +45,7 @@ export default function Footer() {
       </div>
       <div className="mx-auto mt-5 max-w-[1240px] text-muted">
         © Fixly · Islamabad &amp; Rawalpindi, Pakistan
+        {showCredits && <a href="/services/credits.txt" className="ml-3 underline hover:text-brand">Photo credits</a>}
       </div>
     </footer>
   );

@@ -32,7 +32,7 @@ export function CasesList({ role, userId }) {
     </div><Link className={button} to={role === 'provider' ? ROUTES.providerComplaintSubmission : ROUTES.customerComplaintSubmission}>Submit a complaint</Link></header>
     <p className="rounded-lg bg-white p-4 text-sm">Complaints are private to you and authorized Admin staff. Structured disputes retain their existing participant visibility and lifecycle rules.</p>
     {!filters ? <div role="alert"><p>Invalid case filters.</p><Link to={caseBase(role)}>Reset filters</Link></div> : <>
-      <div className="flex flex-wrap gap-3 rounded-xl border border-line bg-white p-4">
+      <div className={`flex flex-wrap gap-3 rounded-xl border border-line bg-white p-4 ${role === 'customer' ? 'items-end [&_label]:min-w-0 [&_select]:min-h-11 [&_select]:max-w-full' : ''}`}>
         <label className="text-sm font-semibold">Case type<select className="mt-1 block rounded-lg border border-line p-2" value={filters.source} onChange={e => change('source', e.target.value)}>
           <option value="ALL">All case types</option>{Object.entries(caseSourceLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
@@ -47,7 +47,7 @@ export function CasesList({ role, userId }) {
           <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs font-bold text-brand">{caseSourceLabels[item.source]}</span><span className="rounded bg-page px-2 py-1 text-sm">{caseStatusLabels[item.status] ?? item.status}</span></div>
           <h2 className="font-semibold text-navy"><Link to={casePath(role, item.source, item.id)} className="hover:underline">{caseTitle(item)}</Link></h2>
           <p className="text-xs text-muted">Submitted {caseDate(item.createdAt)} (Pakistan time)</p>
-          <p className="wrap-break-word text-xs text-muted">Reference: {item.id}</p>
+          {role === 'provider' && <p className="wrap-break-word text-xs text-muted">Reference: {item.id}</p>}
           <Link to={casePath(role, item.source, item.id)} className="inline-flex min-h-10 items-center text-sm font-semibold text-brand underline">View case details</Link>
         </li>)}</ul>
         <nav aria-label="Case pagination" className="flex flex-wrap items-center gap-3">

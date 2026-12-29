@@ -16,15 +16,14 @@ const router = url("export const Link='a';export const useNavigate=()=>globalThi
 const auth = url("export const selectCurrentUser=s=>s.auth.user;export const restoreSession=()=>({type:'restoreSession'});");
 const source = await read('../src/pages/customer/CustomerDashboardPage.jsx');
 let code = source;
-for (const [specifier, target] of Object.entries({ react: hooks, 'react-redux': redux, 'react-router-dom': router, '../../store/authSlice.js': auth, '../../api/repairRequestApi.js': repairApiUrl, '../../utils/customerRequests.js': utilsUrl, '../../utils/routes.js': import.meta.resolve('../src/utils/routes.js'), '../../utils/serviceCategories.js': import.meta.resolve('../src/utils/serviceCategories.js') })) code = code.replace(`'${specifier}'`, JSON.stringify(target));
+for (const [specifier, target] of Object.entries({ '../../components/common/ServicePhoto.jsx': url('export default function ServicePhoto(){return null;}'),  react: hooks, 'react-redux': redux, 'react-router-dom': router, '../../store/authSlice.js': auth, '../../api/repairRequestApi.js': repairApiUrl, '../../utils/customerRequests.js': utilsUrl, '../../utils/routes.js': import.meta.resolve('../src/utils/routes.js'), '../../utils/serviceCategories.js': import.meta.resolve('../src/utils/serviceCategories.js') })) code = code.replace(`'${specifier}'`, JSON.stringify(target));
 const transformed = await transformWithOxc(code, 'CustomerDashboardPage.jsx', { jsx: { runtime: 'automatic' } });
 const { default: Dashboard } = await import(url(transformed.code.replace(/from (["'])react\/jsx-runtime\1/g, `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)));
 const rawText = node => typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(rawText).join(' ') : node?.props ? rawText(node.props.children) : '';
 const text = node => rawText(node).replace(/\s+/g, ' ').trim();
 function all(node, predicate) { if (Array.isArray(node)) return node.flatMap(child => all(child, predicate)); if (!node || typeof node !== 'object') return []; return [...(predicate(node) ? [node] : []), ...all(node.props?.children, predicate)]; }
-const activeCard = tree => all(all(tree, node => node.type === 'aside')[0], node => node.props?.className === 'rounded-xl border border-line bg-white p-5 shadow-2xs')[0];
-const viewLink = tree => all(activeCard(tree), node => node.type === 'a' && text(node) === 'View Offers')[0];
-const shape = node => all(node, () => true).map(node => [node.type, node.props.className || '']);
+const activeCard = tree => all(tree, node => node.props?.['aria-labelledby'] === 'active-title')[0];
+const viewLink = tree => all(activeCard(tree), node => node.type === 'a' && node.props.to === '/requests')[0];
 const row = (id = '40f02ecb-17bf-454d-8d4e-4c2561bf9a45', status = 'OPEN', submittedAt = '2026-10-27T20:15:32.112Z') => ({ id, status, submittedAt, createdAt: '2026-10-27T20:11:32.771Z', biddingDeadline: '2020-01-01T00:00:00Z', category: { id: 'category', name: 'Carpenter', description: null }, description: 'Repair a wooden door', serviceArea: 'Islamabad', isEmergency: false, bidCount: 0, mediaCount: 1, photoCount: 1, videoCount: 0 });
 const page = (requests, number = 1, total = requests.length) => ({ requests, pagination: { page: number, limit: 100, total, totalPages: Math.ceil(total / 100) } });
 const failure = status => Object.assign(new Error('private server detail'), { response: { status } });
@@ -84,21 +83,24 @@ test('past bidding deadline does not change the persisted OPEN status', async ()
   assert.equal(request.status, 'OPEN');
   h.unmount();
 });
-test('empty list and closed-only list keep the existing card and normal requests navigation', async () => {
+test('empty list and closed-only list offer service creation without stale actions', async () => {
   for (const requests of [[], [row('closed', 'COMPLETED')]]) {
-    const h = harness(async () => page(requests)); const initialShape = shape(activeCard(h.tree)); await h.settle();
-    assert.match(text(activeCard(h.tree)), /No active requests/); assert.equal(viewLink(h.tree).props.state, undefined); assert.equal(viewLink(h.tree).props.to, '/requests'); assert.deepEqual(shape(activeCard(h.tree)), initialShape); h.unmount();
+    const h = harness(async () => page(requests)); assert.equal(viewLink(h.tree), undefined); await h.settle();
+    assert.match(text(activeCard(h.tree)), /No active requests/);
+    assert.equal(viewLink(h.tree), undefined);
+    assert.deepEqual(all(activeCard(h.tree), node => node.type === 'a').map(node => node.props.to), ['/repair-requests/new']);
+    h.unmount();
   }
 });
 test('API network failure shows safe error in existing text and does not clear authentication', async () => {
   const h = harness(async () => { throw new Error('private server detail'); }); await h.settle();
-  assert.match(text(activeCard(h.tree)), /Unable to load requests/); assert.equal(text(h.tree).includes('private server detail'), false); assert.deepEqual(h.actions, []); assert.equal(viewLink(h.tree).props.state, undefined); h.unmount();
+  assert.match(text(activeCard(h.tree)), /Unable to load requests/); assert.equal(text(h.tree).includes('private server detail'), false); assert.deepEqual(h.actions, []); assert.equal(viewLink(h.tree), undefined); h.unmount();
 });
 test('401 delegates session handling to existing restoration; forbidden role does not show sample data', async () => {
   for (const status of [401, 403]) {
     const h = harness(async () => { throw failure(status); }); await h.settle();
     assert.match(text(activeCard(h.tree)), status === 401 ? /session has expired/ : /customer accounts only/);
-    assert.equal(h.actions.length, status === 401 ? 1 : 0); assert.equal(viewLink(h.tree).props.state, undefined); h.unmount();
+    assert.equal(h.actions.length, status === 401 ? 1 : 0); assert.equal(viewLink(h.tree), undefined); h.unmount();
   }
 });
 test('selection considers all pages, including the newest submitted request on page two', async () => {
@@ -108,7 +110,7 @@ test('selection considers all pages, including the newest submitted request on p
 });
 test('partial pagination failure never displays an incomplete or stale active request', async () => {
   const h = harness(async config => { if (config.params.page === 2) throw failure(500); return page(Array.from({ length: 100 }, (_, i) => row(`first-${i}`)), 1, 101); });
-  await h.settle(); assert.match(text(activeCard(h.tree)), /Unable to load requests/); assert.equal(viewLink(h.tree).props.state, undefined); h.unmount();
+  await h.settle(); assert.match(text(activeCard(h.tree)), /Unable to load requests/); assert.equal(viewLink(h.tree), undefined); h.unmount();
 });
 test('account changes hide the previous customer card immediately and ignore cancelled responses', async () => {
   let finish;
@@ -120,25 +122,16 @@ test('account changes hide the previous customer card immediately and ignore can
   firstFinish(page([{ ...row('old-owner'), category: { name: 'Plumbing' } }])); await h.settle();
   assert.match(text(activeCard(h.tree)), /Painter/); assert.equal(viewLink(h.tree).props.state.requestId, 'new-owner'); assert.equal(h.calls.find(call => call.url === '/repair-requests').signal.aborted, true); h.unmount();
 });
-test('original dashboard card hierarchy, icons, labels, styling and unrelated actions remain intact', async () => {
-  const h = harness(async () => page([row()])); const initialShape = shape(activeCard(h.tree)); await h.settle(); assert.deepEqual(shape(activeCard(h.tree)), initialShape);
-  const expected = [
-    ['div', 'rounded-xl border border-line bg-white p-5 shadow-2xs'],
-    ['div', 'flex items-center justify-between border-b border-line pb-3'],
-    ['h3', 'text-base font-bold text-navy'],
-    ['span', 'rounded-full bg-brand-light px-2.5 py-0.5 text-xs font-semibold text-brand'],
-    ['div', 'mt-4 space-y-2'], ['div', 'flex items-start gap-3'],
-    ['div', 'flex h-10 w-10 items-center justify-center rounded-lg bg-navy-light text-xl'],
-    ['div', ''], ['h4', 'text-sm font-bold text-navy'], ['p', 'text-xs text-muted'],
-    ['p', 'text-xs font-medium text-brand mt-1'], ['div', 'mt-4 pt-3 border-t border-line flex gap-2'],
-    ['a', 'flex-1 rounded-lg bg-brand py-2 text-center text-xs font-bold text-white hover:bg-[#1648a0] transition-colors'],
-    ['a', 'rounded-lg border border-line px-3 py-2 text-center text-xs font-semibold text-navy hover:bg-navy-light transition-colors'],
-  ];
-  assert.deepEqual(shape(activeCard(h.tree)), expected);
-  assert.match(text(activeCard(h.tree)), /❄️/); assert.match(text(activeCard(h.tree)), /Active Request/); assert.match(text(activeCard(h.tree)), /View Offers/); assert.match(text(activeCard(h.tree)), /Chat/);
-  assert.ok(all(h.tree, node => node.props?.className === 'grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-8 items-start').length);
-  assert.match(text(h.tree), /Seasonal Maintenance Tip/); assert.match(text(h.tree), /Why Fixly/);
-  const service = all(h.tree, node => node.type === 'button' && node.props.className?.includes('group flex flex-col'))[0]; service.props.onClick(); assert.deepEqual(h.navigation[0], ['/repair-requests/new?categoryId=category']);
+test('dashboard exposes search, service selection and contextual request actions', async () => {
+  const h = harness(async () => page([{ ...row(), bidCount: 1 }]));
+  await h.settle();
+  assert.equal(text(viewLink(h.tree)), 'View Offers');
+  assert.match(text(activeCard(h.tree)), /1 bid received/);
+  assert.match(text(h.tree), /Available Services/);
+  assert.ok(all(h.tree, node => node.props?.['aria-label'] === 'Search services').length);
+  const service = all(h.tree, node => node.type === 'button' && text(node).includes('Carpenter'))[0];
+  service.props.onClick();
+  assert.deepEqual(h.navigation[0], ['/repair-requests/new?categoryId=category']);
   const chat = all(activeCard(h.tree), node => node.type === 'a' && text(node) === 'Chat')[0]; assert.equal(chat.props.to, '/messages'); h.unmount();
 });
 
@@ -154,4 +147,21 @@ test('dashboard selects the latest active request after excluding elapsed unbook
   } finally {
     h.unmount();
   }
+});
+
+test('retry replaces the error with loading and restores a zero-bid request link', async () => {
+  let offline = true;
+  const h = harness(async () => {
+    if (offline) throw new Error('offline');
+    return page([row('recovered')]);
+  });
+  await h.settle();
+  offline = false;
+  all(activeCard(h.tree), node => node.type === 'button' && text(node) === 'Retry')[0].props.onClick();
+  h.render();
+  assert.match(text(activeCard(h.tree)), /Loading requests/);
+  await h.settle();
+  assert.equal(text(viewLink(h.tree)), 'View Request');
+  assert.equal(viewLink(h.tree).props.state.requestId, 'recovered');
+  h.unmount();
 });

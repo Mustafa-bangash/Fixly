@@ -46,9 +46,9 @@ export function CaseDetails({ role, source, id, userId }) {
     {notice && <p role="status" className="rounded-lg bg-page p-3 text-sm">{notice}</p>}
     {!current ? <p role="status">Loading case…</p> : current.error ? <div role="alert"><h1 className="text-xl font-bold">{current.missing ? 'Case unavailable' : 'Unable to load case'}</h1><p>This case may be unavailable or you may not have access.</p><button type="button" className={button} onClick={() => setAttempt(v => v + 1)}>Retry loading case</button></div> : <>
       <header className="space-y-2"><p className="text-sm font-bold text-brand">{caseSourceLabels[item.source]}</p><h1 className="text-2xl font-bold text-navy">{caseTitle(item)}</h1>
-        <p>Status: {caseStatusLabels[item.status] ?? item.status}</p><p className="wrap-break-word text-xs text-muted">Reference: {item.id}</p></header>
+        <p>Status: {caseStatusLabels[item.status] ?? item.status}</p>{role === 'provider' && <p className="wrap-break-word text-xs text-muted">Reference: {item.id}</p>}</header>
       <section className="space-y-3 rounded-xl border border-line bg-white p-4 sm:p-6" aria-label="Case details">
-        <p className="text-sm">{source === 'COMPLAINT' ? 'This complaint is private to you and authorized Admin staff. The reported user is not notified.' : 'This structured dispute is visible to the original booking participants. Its existing lifecycle is unchanged.'}</p>
+        <p className="text-sm">{source === 'COMPLAINT' ? 'This complaint is private to you and authorized Admin staff. The reported user is not notified.' : role === 'customer' ? 'Both booking participants can see this dispute.' : 'This structured dispute is visible to the original booking participants. Its existing lifecycle is unchanged.'}</p>
         {item.reason && <p className="whitespace-pre-wrap wrap-break-word text-sm"><strong>Reported reason:</strong> {item.reason}</p>}
         <p className="whitespace-pre-wrap wrap-break-word">{item.description || 'No additional description recorded.'}</p>
         <div className="flex flex-wrap gap-3">
@@ -57,7 +57,7 @@ export function CaseDetails({ role, source, id, userId }) {
           {item.context?.type === 'CONVERSATION' && <Link className="text-sm font-semibold text-brand underline" to={role === 'provider' ? `${ROUTES.providerMessages}?conversationId=${encodeURIComponent(item.context.id)}` : ROUTES.messages}>Open messages</Link>}
           {item.claimId && <Link className="text-sm font-semibold text-brand underline" to={role === 'provider' ? ROUTES.providerWarrantyClaims : ROUTES.customerWarranties}>Open warranty claims</Link>}
         </div>
-        {item.claimId && <p className="wrap-break-word text-xs text-muted">Warranty claim reference: {item.claimId}</p>}
+        {role === 'provider' && item.claimId && <p className="wrap-break-word text-xs text-muted">Warranty claim reference: {item.claimId}</p>}
         <button type="button" className={button} disabled={busy} onClick={() => { setConfirm(false); setAttempt(v => v + 1); }}>Refresh case and evidence</button>
       </section>
       <section aria-label="Supporting evidence" className="space-y-3 rounded-xl border border-line bg-white p-4 sm:p-6"><h2 className="font-bold text-navy">Supporting evidence</h2>
@@ -71,7 +71,7 @@ export function CaseDetails({ role, source, id, userId }) {
       <section aria-label="Case history" className="space-y-3 rounded-xl border border-line bg-white p-4 sm:p-6"><h2 className="font-bold text-navy">Case history</h2><p className="text-xs text-muted">Oldest first · Asia/Karachi (Pakistan time). Only recorded milestones are shown.</p>
         <ol className="space-y-3 border-l-2 border-line pl-4">{item.timeline?.map(event => <li key={event.id}><p className="text-sm font-semibold">{caseEventLabels[event.kind] ?? 'Case update'}</p><time className="text-xs text-muted" dateTime={event.at}>{caseDate(event.at)}</time></li>)}</ol>
       </section>
-      <section aria-label="Case communication" className="rounded-xl border border-line bg-white p-4 text-sm sm:p-6"><h2 className="font-bold text-navy">Case communication</h2><p className="mt-2">Case messaging is not available yet. This case reference keeps future communication separate from marketplace chat.</p></section>
+      <section aria-label="Case communication" className="rounded-xl border border-line bg-white p-4 text-sm sm:p-6"><h2 className="font-bold text-navy">Case communication</h2><p className="mt-2">Case messaging is not available yet.{role === 'provider' && ' This case reference keeps future communication separate from marketplace chat.'}</p></section>
       {canWithdraw && <section className="space-y-3 rounded-xl border border-line bg-white p-4 sm:p-6"><h2 className="font-bold">Withdraw complaint</h2><p className="text-sm">Withdrawal is available only before Admin review. Your submission and evidence will remain in history.</p>
         {!confirm ? <button type="button" className={button} disabled={busy} aria-expanded={confirm} onClick={() => setConfirm(true)}>Withdraw complaint</button> : <div role="group" aria-label="Confirm complaint withdrawal" className="space-y-3"><p>Withdraw this complaint?</p><div className="flex flex-wrap gap-3"><button type="button" className={button} disabled={busy} onClick={withdraw}>{busy ? 'Withdrawing…' : 'Confirm withdrawal'}</button><button type="button" className={button} disabled={busy} onClick={() => setConfirm(false)}>Keep complaint</button></div></div>}
       </section>}

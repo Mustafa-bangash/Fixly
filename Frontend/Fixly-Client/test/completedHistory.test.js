@@ -19,7 +19,7 @@ for (const [specifier, target] of Object.entries({ react: hooks, 'react-redux': 
 const hookUrl = url(hookSource);
 const source = await read('../src/pages/customer/CustomerHistoryPage.jsx');
 let code = source;
-for (const [specifier, target] of Object.entries({ '../../components/reviews/BookingReviewActions.jsx': url('export default function BookingReviewActions() { return null; }'), react: hooks, 'react-router-dom': url("export const Link='a';export const useNavigate=()=>globalThis.historyUI.navigate;"), '../../hooks/useCompletedHistory.js': hookUrl, '../../utils/completedHistory.js': utilsUrl, '../../utils/routes.js': import.meta.resolve('../src/utils/routes.js') })) code = code.replace(`'${specifier}'`, JSON.stringify(target));
+for (const [specifier, target] of Object.entries({ '../../components/common/ServicePhoto.jsx': url('export default function ServicePhoto(){return null;}'),  '../../components/reviews/BookingReviewActions.jsx': url('export default function BookingReviewActions() { return null; }'), react: hooks, 'react-router-dom': url("export const Link='a';export const useNavigate=()=>globalThis.historyUI.navigate;"), '../../hooks/useCompletedHistory.js': hookUrl, '../../utils/completedHistory.js': utilsUrl, '../../utils/routes.js': import.meta.resolve('../src/utils/routes.js') })) code = code.replace(`'${specifier}'`, JSON.stringify(target));
 const transformed = await transformWithOxc(code, 'CustomerHistoryPage.jsx', { jsx: { runtime: 'automatic' } });
 const { default: Page } = await import(url(transformed.code.replace(/from (["'])react\/jsx-runtime\1/g, `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)));
 const rawText = node => typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(rawText).join(' ') : node?.props ? rawText(node.props.children) : '';
@@ -198,17 +198,16 @@ test('read API encodes IDs and only opts history consumers into completed mode',
   await getCompletedRepair('id/with?query'); await getMyRepairRequests(); await getMyRepairRequest(uuid);
   assert.equal(calls[0].url, '/repair-requests/id%2Fwith%3Fquery'); assert.deepEqual(calls[0].params, { history: 'completed' }); assert.equal(calls[1].params.history, undefined); assert.equal(calls[2].params, undefined);
 });
-test('original History columns, responsive classes, modal sections and button positions remain intact', async () => {
-  const classes = [
-    'mx-auto max-w-[960px] space-y-6', 'hidden sm:grid grid-cols-[1.5fr_1.2fr_1fr_1fr_1.1fr_auto] gap-4 p-4 border-b border-line bg-page/50 text-xs font-bold text-muted uppercase',
-    'p-4 sm:p-5 flex flex-col sm:grid sm:grid-cols-[1.5fr_1.2fr_1fr_1fr_1.1fr_auto] gap-3 sm:gap-4 items-start sm:items-center hover:bg-slate-50 transition-colors',
-    'w-full max-w-[650px] rounded-2xl bg-white p-6 shadow-xl space-y-5 my-8', 'rounded-xl bg-page p-4 border border-line flex items-center justify-between',
-    'rounded-lg border border-line px-4 py-2 text-xs font-semibold text-navy hover:bg-slate-50',
-    'w-full max-w-[500px] rounded-2xl bg-white p-6 shadow-xl space-y-4',
-  ];
-  for (const value of classes) assert.ok(source.includes(`className="${value}"`), value);
-  for (const section of ['Warranty Coverage Card', 'Provider Info Card', 'Job Details Grid', 'Modal for Warranty Claim']) assert.ok(source.includes(section));
-  const h = harness(); await h.settle(); assert.equal(all(h.tree, node => node.type === 'img').length, 0); assert.equal(all(h.tree, node => node.type === 'span' && ['Job Details', 'Provider', 'Date', 'Price', 'Status & Warranty', 'Action'].includes(text(node))).length, 6); h.unmount();
+test('history keeps all columns and provides a labeled, scrollable details dialog', async () => {
+  assert.match(source, /hidden lg:grid/);
+  const h = harness(); await h.settle(); assert.equal(all(h.tree, node => node.type === 'img').length, 0); assert.equal(all(h.tree, node => node.type === 'span' && ['Job Details', 'Provider', 'Date', 'Price', 'Status & Warranty', 'Action'].includes(text(node))).length, 6); 
+  h.click('View Details');
+  await h.settle();
+  const dialog = all(h.tree, node => node.type === 'dialog')[0];
+  assert.match(dialog.props.className, /overflow-y-auto/);
+  assert.equal(all(dialog, node => node.props.id === dialog.props['aria-labelledby']).length, 1);
+  assert.ok(h.button('Print Receipt'));
+  h.unmount();
 });
 
 test('zero cash settlement records Paid without a transfer receipt', () => {

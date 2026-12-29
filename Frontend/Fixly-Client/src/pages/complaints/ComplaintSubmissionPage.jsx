@@ -15,7 +15,7 @@ export default function ComplaintSubmissionPage() {
     <header><h1 className="text-2xl font-bold text-navy sm:text-3xl">Submit a complaint</h1>
       <p className="mt-2 text-sm text-muted">Report a concern about a marketplace interaction or the Fixly platform.</p></header>
     <section className="min-w-0 rounded-xl border border-line bg-white p-4 shadow-2xs sm:p-6">
-      <ComplaintForm key={`${user?.id}:${search.toString()}:${attempt}`} userId={user?.id} initialType={search.get('type') ?? 'PLATFORM'} initialId={search.get('id') ?? ''}
+      <ComplaintForm role={role} key={`${user?.id}:${search.toString()}:${attempt}`} userId={user?.id} initialType={search.get('type') ?? 'PLATFORM'} initialId={search.get('id') ?? ''}
         onView={id => navigate(casePath(role, 'COMPLAINT', id))}
         onNew={() => { setSearch({}, { replace: true }); setAttempt(v => v + 1); }} />
     </section>
