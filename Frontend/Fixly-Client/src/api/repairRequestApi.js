@@ -159,3 +159,11 @@ export async function getMyRepairRequestOffers(requestId, { page = 1, limit = 10
   });
   return response.data;
 }
+
+export async function updateDraftClassification(requestId, categoryId, subcategoryId) {
+  const { data } = await api.patch(`/repair-requests/${encodeURIComponent(requestId)}/classification`, {
+    categoryId,
+    subcategoryId: subcategoryId || null,
+  });
+  return data;
+}

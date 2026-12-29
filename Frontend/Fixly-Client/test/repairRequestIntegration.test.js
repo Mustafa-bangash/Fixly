@@ -23,9 +23,9 @@ const uiUrl=url(uiTransformed.code.replace(/from (["'])react\/jsx-runtime\1/g,`f
 const presentation=await import(uiUrl);
 
 const providerApiUrl=url((await source('../src/api/providerRequestApi.js')).replace("'./axiosInstance.js'",JSON.stringify(apiUrl)));
-const locationFields=url(`export default function ServiceLocationFields({address,changeAddress,disabled,savedAddress}){
+const locationFields=url(`export default function ServiceLocationFields({address,changeAddress,disabled,savedAddress,addressValidation,pinValidation}){
  const el=(type,props)=>({type,props});
- return el('section',{children:[
+ return el('section',{children:[addressValidation,pinValidation,
   el('textarea',{id:'detailedAddress',value:address,disabled,onChange:event=>changeAddress(event.target.value)}),
   savedAddress && el('button',{children:'Use my saved address',onClick:()=>changeAddress(savedAddress)})
  ]});
@@ -99,7 +99,7 @@ function harness(Component=Page,{search='',keepMarker=false,initialResponse,from
 
 test('loads real categories and offers saved address only after an explicit choice',async()=>{
  const h=harness();assert.match(text(h.tree),/Loading service categories/);await h.settle();
- assert.ok(all(h.tree,node=>node.type==='option'&&node.props.value==='plumbing-id').length);
+ assert.ok(all(h.tree,node=>node.props?.name==='categoryId'&&node.props.value==='plumbing-id').length);
  assert.equal(all(h.tree,node=>node.props?.id==='detailedAddress')[0].props.value,'');
  h.button('Use my saved address').props.onClick();h.render();assert.equal(all(h.tree,node=>node.props?.id==='detailedAddress')[0].props.value,'Saved house, Islamabad');
 });
@@ -165,8 +165,8 @@ test('navigation context resolves only actual unique categories and valid emerge
  assert.equal(emergencyFromContext('?emergencyType=FLOODING'),'FLOODING');assert.equal(emergencyFromContext('?emergencyType=unknown'),'');
 });
 test('creation preselects emergency/category context but keeps controls editable',async()=>{
- const h=harness(Page,{search:'?service=Plumber&emergencyType=FLOODING'});await h.settle();assert.equal(all(h.tree,node=>node.props?.id==='categoryId')[0].props.value,'plumbing-id');assert.equal(all(h.tree,node=>node.props?.id==='emergencyType')[0].props.value,'FLOODING');
- h.input('categoryId','electric-id');assert.equal(all(h.tree,node=>node.props?.id==='categoryId')[0].props.value,'electric-id');
+ const h=harness(Page,{search:'?service=Plumber&emergencyType=FLOODING'});await h.settle();assert.equal(all(h.tree,node=>node.props?.name==='categoryId'&&node.props.checked)[0].props.value,'plumbing-id');assert.equal(all(h.tree,node=>node.props?.id==='emergencyType')[0].props.value,'FLOODING');
+ h.input('categoryId','electric-id');assert.equal(all(h.tree,node=>node.props?.name==='categoryId'&&node.props.checked)[0].props.value,'electric-id');
 });
 test('dashboard, marketing services and emergency actions preserve navigation intent',async()=>{
  const dashboard=harness(Dashboard);await dashboard.settle();const service=all(dashboard.tree,node=>node.type==='button'&&text(node).includes('Plumbing'))[0];service.props.onClick();assert.match(dashboard.navigation[0][0],/categoryId=plumbing-id/);
@@ -216,7 +216,7 @@ test('dashboard and request category selection hide provisional services returne
  const dashboard=harness(Dashboard,{initialResponse:response});await dashboard.settle();
  assert.equal(all(dashboard.tree,node=>node.type==='button'&&/Electrical|HVAC|Roofing/.test(text(node))).length,0);
  const creation=harness(Page,{initialResponse:response});await creation.settle();
- assert.equal(all(creation.tree,node=>node.type==='option'&&['old-electrical','hvac','roof'].includes(node.props.value)).length,0);
+ assert.equal(all(creation.tree,node=>node.props?.name==='categoryId'&&['old-electrical','hvac','roof'].includes(node.props.value)).length,0);
 });
 
 test('landing definitions contain exactly the eight approved customer-facing labels',async()=>{
@@ -283,13 +283,14 @@ test('authorization/validation submission failures never advance to success',asy
  }
 });
 
-test('success shows submitted summary, completed steps and dashboard navigation only',async()=>{
+test('success shows submitted summary, completed steps and request and dashboard navigation',async()=>{
  const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();await h.upload();await h.submit();
  assert.doesNotMatch(text(h.tree),/draft-1|Request reference/);
  assert.match(text(h.tree),/Your repair request has been submitted!/);assert.match(text(h.tree),/Submitted successfully/);
  assert.equal(all(h.tree,node=>node.props?.['aria-current']==='step').length,0);
  assert.equal(all(h.tree,node=>node.type==='li'&&text(node).includes('completed')).length,3);
  h.button('Go to Dashboard').props.onClick();assert.equal(h.navigation[0][0],'/dashboard');
+ h.button('View Request').props.onClick();assert.equal(h.navigation[1][0],'/requests?request=draft-1');
  assert.equal(h.button('View My Requests'),undefined);assert.doesNotMatch(text(h.tree),/provider assigned|offer received|bidding activity/i);
 });
 
@@ -360,7 +361,7 @@ test('maintenance navigation selects an available service and never creates a dr
   return { draft };
  } });
  await h.settle();
- assert.equal(all(h.tree, n => n.props?.id === 'categoryId')[0].props.value, 'plumbing-id');
+ assert.equal(all(h.tree, n => n.props?.name === 'categoryId' && n.props.checked)[0].props.value, 'plumbing-id');
  assert.equal(all(h.tree, n => n.props?.id === 'subcategoryId')[0].props.value, 'pipe-service');
  assert.equal(h.calls.some(c => c.method === 'post'), false);
  for (const [id, value] of Object.entries(fields)) if (['description', 'serviceArea', 'detailedAddress'].includes(id)) h.input(id, value);
@@ -481,4 +482,55 @@ test('required service fields connect to the existing validation message before 
   h.input(field, fields[field]);
  }
  assert.equal(h.calls.some(call => call.method === 'post'), false);
+});
+
+test('a rejected upload keeps the files and retries against the saved draft', async () => {
+  const h = harness();
+  await h.settle();
+  await h.fill();
+  await h.save();
+  await h.selectImage();
+  h.respond(async () => { throw { response: { status: 400, data: { message: 'Invalid photo' } } }; });
+  await h.upload();
+  assert.match(text(h.tree), /Invalid photo/);
+  assert.equal(h.button('Upload & Continue').props.disabled, false);
+  assert.equal(all(h.tree, n => n.type?.name === 'MediaPreview').length, 1);
+  h.respond(async () => ({ success: true, data: {
+    requestId: draft.id, images: [{ mediaUrl: 'https://example.com/saved.jpg' }], video: null,
+  } }));
+  await h.upload();
+  assert.ok(h.button('Submit Request'));
+  assert.equal(h.calls.filter(c => c.url === '/upload/draft-1/media').length, 2);
+});
+
+test('review allows service correction and saved file navigation without another upload', async () => {
+  const h = harness();
+  await h.settle();
+  await h.fill();
+  await h.save();
+  await h.selectImage();
+  await h.upload();
+  h.button('Back to saved files').props.onClick();
+  h.render();
+  assert.equal(h.button('Submit Request'), undefined);
+  assert.ok(all(h.tree, n => n.props?.src === 'https://example.com/photo.jpg').length);
+  h.button('Continue to review').props.onClick();
+  h.render();
+  h.button('Edit service').props.onClick();
+  h.render();
+  h.input('category-1', 'electric-id');
+  h.respond(async () => ({ draft: { ...draft, id: 'other' } }));
+  await h.save();
+  assert.match(text(h.tree), /couldn’t confirm the new service/);
+  assert.equal(h.button('Submit Request'), undefined);
+  h.respond(async config => ({ draft: { id: draft.id, status: 'DRAFT', ...JSON.parse(config.data) } }));
+  await h.save();
+  const patch = h.calls.at(-1);
+  assert.equal(patch.method, 'patch');
+  assert.equal(patch.url, '/repair-requests/draft-1/classification');
+  assert.deepEqual(JSON.parse(patch.data), { categoryId: 'electric-id', subcategoryId: null });
+  assert.match(text(h.tree), /Electrician/);
+  assert.match(text(h.tree), /Leaking kitchen pipe/);
+  assert.ok(h.button('Submit Request'));
+  assert.equal(h.calls.filter(c => c.url.endsWith('/media')).length, 1);
 });
