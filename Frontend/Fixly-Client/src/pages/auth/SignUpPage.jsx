@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useDispatch } from 'react-redux';
 import { signUpSchema } from '../../schemas/authSchemas.js';
 import { setPendingAuth } from '../../store/authSlice.js';
@@ -10,13 +10,53 @@ import { ROUTES } from '../../utils/routes.js';
 import { authPath } from '../../utils/authNavigation.js';
 import usePendingProviderRegistration from '../../hooks/usePendingProviderRegistration.js';
 import { authErrorMessage, validPendingRegistration } from '../../utils/pendingRegistration.js';
+import RegistrationPolicy from '../../components/legal/RegistrationPolicy.jsx';
 import AuthLayout from '../../layouts/AuthLayout.jsx';
+import { inputStyle, secondaryLink, submitStyle, PasswordToggle } from '../../components/auth/AuthControls.jsx';
+
+function registrationError(error) {
+  const status = error.response?.status;
+  if (status === 409) return 'This email or mobile number is already registered. Sign in or use different details.';
+  if (status === 429) return 'Too many attempts. Please try again later.';
+  if (status === 400) return 'Check your name, email, mobile number and password, then try again.';
+  if (status === 503) return 'Registration may have started. Check your email or sign in to request a new verification code.';
+  if (!status && error.request) return 'Couldn’t connect to Fixly. Check your connection and try again.';
+  return 'Fixly couldn’t complete registration. Please try again later.';
+}
+
+function RegistrationField({ label, field, error, hint, toggle, ...input }) {
+  const id = field.name;
+  const description = error ? `${id}-error` : hint ? `${id}-hint` : undefined;
+  return (
+    <div>
+      <label htmlFor={id} className="mb-2 block text-[15px] font-semibold text-navy">{label}</label>
+      <div className="relative">
+        <input {...field} {...input} id={id} required aria-invalid={!!error} aria-describedby={description}
+          className={toggle ? `${inputStyle} pr-14` : inputStyle} />
+        {toggle}
+      </div>
+      {hint && !error && <p id={`${id}-hint`} className="mt-1.5 text-sm text-muted">{hint}</p>}
+      {error && <p id={`${id}-error`} role="alert" className="mt-1.5 text-sm text-danger">{error.message}</p>}
+    </div>
+  );
+}
 
 export default function SignUpPage({ role = 'customer' }) {
   const isProvider = role === 'provider';
   const activeRole = isProvider ? 'provider' : 'customer';
 
   const navigate = useNavigate();
+  const location = useLocation();
+  const policy = location.state?.registrationPolicy;
+
+  function openPolicy(event, name) {
+    event.preventDefault();
+    event.currentTarget.focus({ preventScroll: true });
+    // Same URL, separate history entry. The form stays mounted on Back/Forward.
+    const { pathname, search, hash } = location;
+    navigate({ pathname, search, hash }, { state: { registrationPolicy: name } });
+  }
+
   const dispatch = useDispatch();
   const registration = usePendingProviderRegistration(isProvider);
   const operation = useRef({ busy: false, generation: 0 });
@@ -68,7 +108,7 @@ export default function SignUpPage({ role = 'customer' }) {
       if (isProvider && err.response?.status === 503 && validPendingRegistration(err.response.data)) {
         goToVerification(err.response.data, true, message);
       } else {
-        setServerError(message);
+        setServerError(isProvider ? message : registrationError(err));
       }
     } finally {
       if (generation === operation.current.generation) operation.current.busy = false;
@@ -76,242 +116,77 @@ export default function SignUpPage({ role = 'customer' }) {
   };
 
   return (
-    <AuthLayout>
-      <div className="mb-6">
-        <h1 className="text-[26px] font-bold text-navy leading-tight">
-          {isProvider ? 'Join as a Provider' : 'Create your account'}
-        </h1>
-        <p className="mt-1.5 text-sm text-muted">
-          {isProvider
-            ? 'Create your provider account. You will complete identity and skill verification after you log in.'
-            : 'We will verify your email address with a 6-digit code when you sign up.'}
-        </p>
-      </div>
+    <AuthLayout plain portrait>
+      <h1 className="text-[30px] leading-tight font-bold tracking-tight text-balance text-navy sm:text-4xl">
+        {isProvider ? 'Create your provider account' : 'Create your customer account'}
+      </h1>
+      <p className="mt-2 leading-relaxed text-muted">
+        {isProvider
+          ? 'Verify your email first. After signing in, complete identity and skill verification.'
+          : 'We’ll email you a six-digit code to verify your account.'}
+      </p>
 
-      {serverError && (
-        <div
-          role="alert"
-          className="mb-4 rounded-lg border border-danger/30 bg-red-50 p-3 text-sm text-danger font-medium"
-        >
-          {serverError}
-        </div>
-      )}
+      <form noValidate className="mt-6 space-y-4" onSubmit={event => handleSubmit(onSubmit, () => setServerError(''))(event)}>
+        <RegistrationField label="Full name" field={register('fullName')} error={errors.fullName}
+          type="text" autoComplete="name" placeholder="Enter your full name" />
+        <RegistrationField label="Email address" field={register('email')} error={errors.email}
+          type="email" autoComplete="email" autoCapitalize="none" spellCheck={false} placeholder="name@example.com" />
+        <RegistrationField label="Mobile number" field={register('phone')} error={errors.phone}
+          type="tel" autoComplete="tel" placeholder="03001234567" />
+        <RegistrationField label="Password" field={register('password')} error={errors.password}
+          type={showPassword ? 'text' : 'password'} autoComplete="new-password" autoCapitalize="none" spellCheck={false}
+          placeholder="Create a password" hint="Use at least 8 characters."
+          toggle={<PasswordToggle visible={showPassword} onToggle={() => setShowPassword(value => !value)} />} />
+        <RegistrationField label="Confirm password" field={register('confirmPassword')} error={errors.confirmPassword}
+          type={showConfirmPassword ? 'text' : 'password'} autoComplete="new-password" autoCapitalize="none" spellCheck={false}
+          placeholder="Re-enter your password"
+          toggle={<PasswordToggle label="confirmation password" visible={showConfirmPassword} onToggle={() => setShowConfirmPassword(value => !value)} />} />
 
-      <form onSubmit={event => handleSubmit(onSubmit)(event)} className="space-y-4">
-        {/* Full Name */}
         <div>
-          <label
-            htmlFor="fullName"
-            className="block text-sm font-semibold text-navy"
-          >
-            Full name
-          </label>
-          <input
-            id="fullName"
-            type="text"
-            autoComplete="name"
-            placeholder={isProvider ? 'e.g. Usman Tariq' : 'e.g. Ahmed Khan'}
-            {...register('fullName')}
-            className={`mt-1.5 w-full rounded-lg border px-3.5 py-2.5 text-base text-ink outline-none transition-colors ${
-              errors.fullName
-                ? 'border-danger focus:border-danger'
-                : 'border-line focus:border-brand'
-            }`}
-          />
-          {errors.fullName && (
-            <p className="mt-1 text-xs text-danger font-medium">
-              {errors.fullName.message}
-            </p>
-          )}
-        </div>
-
-        {/* Email */}
-        <div>
-          <label
-            htmlFor="email"
-            className="block text-sm font-semibold text-navy"
-          >
-            Email address
-          </label>
-          <input
-            id="email"
-            type="email"
-            autoComplete="email"
-            placeholder="name@example.com"
-            {...register('email')}
-            className={`mt-1.5 w-full rounded-lg border px-3.5 py-2.5 text-base text-ink outline-none transition-colors ${
-              errors.email
-                ? 'border-danger focus:border-danger'
-                : 'border-line focus:border-brand'
-            }`}
-          />
-          {errors.email && (
-            <p className="mt-1 text-xs text-danger font-medium">
-              {errors.email.message}
-            </p>
-          )}
-        </div>
-
-        {/* Mobile Number */}
-        <div>
-          <label
-            htmlFor="phone"
-            className="block text-sm font-semibold text-navy"
-          >
-            Mobile number
-          </label>
-          <input
-            id="phone"
-            type="tel"
-            inputMode="tel"
-            autoComplete="tel"
-            placeholder="03XX XXXXXXX"
-            {...register('phone')}
-            className={`mt-1.5 w-full rounded-lg border px-3.5 py-2.5 text-base text-ink outline-none transition-colors ${
-              errors.phone
-                ? 'border-danger focus:border-danger'
-                : 'border-line focus:border-brand'
-            }`}
-          />
-          {errors.phone && (
-            <p className="mt-1 text-xs text-danger font-medium">
-              {errors.phone.message}
-            </p>
-          )}
-        </div>
-
-        {/* Password */}
-        <div>
-          <label
-            htmlFor="password"
-            className="block text-sm font-semibold text-navy"
-          >
-            Password
-          </label>
-          <div className="relative mt-1.5">
-            <input
-              id="password"
-              type={showPassword ? 'text' : 'password'}
-              autoComplete="new-password"
-              placeholder="At least 8 characters"
-              {...register('password')}
-              className={`w-full rounded-lg border px-3.5 py-2.5 pr-14 text-base text-ink outline-none transition-colors ${
-                errors.password
-                  ? 'border-danger focus:border-danger'
-                  : 'border-line focus:border-brand'
-              }`}
-            />
-            <button
-              type="button"
-              onClick={() => setShowPassword(!showPassword)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-brand hover:underline"
-            >
-              {showPassword ? 'Hide' : 'Show'}
-            </button>
-          </div>
-          {errors.password && (
-            <p className="mt-1 text-xs text-danger font-medium">
-              {errors.password.message}
-            </p>
-          )}
-        </div>
-
-        {/* Confirm Password */}
-        <div>
-          <label
-            htmlFor="confirmPassword"
-            className="block text-sm font-semibold text-navy"
-          >
-            Confirm password
-          </label>
-          <div className="relative mt-1.5">
-            <input
-              id="confirmPassword"
-              type={showConfirmPassword ? 'text' : 'password'}
-              autoComplete="new-password"
-              placeholder="Re-type password"
-              {...register('confirmPassword')}
-              className={`w-full rounded-lg border px-3.5 py-2.5 pr-14 text-base text-ink outline-none transition-colors ${
-                errors.confirmPassword
-                  ? 'border-danger focus:border-danger'
-                  : 'border-line focus:border-brand'
-              }`}
-            />
-            <button
-              type="button"
-              onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-brand hover:underline"
-            >
-              {showConfirmPassword ? 'Hide' : 'Show'}
-            </button>
-          </div>
-          {errors.confirmPassword && (
-            <p className="mt-1 text-xs text-danger font-medium">
-              {errors.confirmPassword.message}
-            </p>
-          )}
-        </div>
-
-        {/* Agree to Terms */}
-        <div className="pt-1">
-          <label className="flex items-start gap-2.5 cursor-pointer">
-            <input
-              type="checkbox"
-              {...register('agreeToTerms')}
-              className="mt-1 h-4 w-4 rounded border-line text-brand focus:ring-brand"
-            />
-            <span className="text-xs text-muted leading-snug">
+          <label className="flex min-h-11 cursor-pointer items-start gap-3 py-2 text-[15px] leading-relaxed text-ink">
+            <input type="checkbox" required {...register('agreeToTerms')} aria-invalid={!!errors.agreeToTerms}
+              aria-describedby={errors.agreeToTerms ? 'consent-error' : undefined}
+              className="mt-0.5 size-5 shrink-0 cursor-pointer accent-navy focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-navy" />
+            <span className="[&_a]:font-semibold [&_a]:text-navy [&_a]:underline [&_a]:underline-offset-4 [&_a:hover]:text-brand">
               I agree to the{' '}
-              <Link to={ROUTES.terms} className="text-brand underline">
-                Terms &amp; Conditions
-              </Link>{' '}
-              and{' '}
-              <Link to={ROUTES.privacy} className="text-brand underline">
-                Privacy Policy
-              </Link>
+              <Link to={authPath(ROUTES.terms, activeRole)} aria-haspopup="dialog" onClick={event => openPolicy(event, 'terms')}>Terms &amp; Conditions</Link>
+              {' '}and{' '}
+              <Link to={ROUTES.privacy} aria-haspopup="dialog" onClick={event => openPolicy(event, 'privacy')}>Privacy Policy</Link>
             </span>
           </label>
-          {errors.agreeToTerms && (
-            <p className="mt-1 text-xs text-danger font-medium">
-              {errors.agreeToTerms.message}
-            </p>
-          )}
+          {errors.agreeToTerms && <p id="consent-error" role="alert" className="text-sm text-danger">{errors.agreeToTerms.message}</p>}
         </div>
 
-        {/* Submit Button */}
-        <button
-          type="submit"
-          disabled={isSubmitting}
-          className="mt-2 w-full rounded-lg bg-brand py-3 text-center text-base font-semibold text-white transition-colors hover:bg-[#1648a0] disabled:opacity-60 cursor-pointer"
-        >
-          {isSubmitting
-            ? 'Creating account...'
-            : isProvider
-            ? 'Create Provider Account'
-            : 'Create Account'}
+        {serverError && <p role="alert" className="text-[15px] text-danger">{serverError}</p>}
+        <button type="submit" disabled={isSubmitting} aria-busy={isSubmitting} className={submitStyle}>
+          <span role="status">{isSubmitting ? 'Creating account…' : 'Create account'}</span>
         </button>
       </form>
 
-      {isProvider && (
-        <div className="mt-5 text-center text-sm text-muted">
-          {registration.pending && <Link to={authPath(ROUTES.verifyEmail, 'provider')} className="block font-semibold text-brand hover:underline">Continue pending registration</Link>}
-          {registration.error && <p role="alert">{registration.error} <button type="button" onClick={registration.retry} className="font-semibold text-brand hover:underline">Check again</button></p>}
-          <Link to={ROUTES.providerRegistrationRecovery} className="font-semibold text-brand hover:underline">Recover an interrupted registration</Link>
-        </div>
-      )}
-
-      {/* Footer Navigation Links */}
-      <div className="mt-6 border-t border-line pt-4 text-center text-sm text-muted">
+      <div className={`mt-4 text-center text-[15px] text-muted ${isProvider ? '[&_a]:font-medium' : ''}`}>
         <p>
-          {isProvider ? 'Already have a provider account?' : 'Already have an account?'}{' '}
-          <Link
-            to={isProvider ? ROUTES.providerLogin : ROUTES.login}
-            className="font-semibold text-brand hover:underline"
-          >
-            Sign In
-          </Link>
+          Already have an account?{' '}
+          <Link to={isProvider ? ROUTES.providerLogin : ROUTES.login} className={secondaryLink}>Sign in</Link>
         </p>
+        {isProvider && (
+          <>
+            <p>
+              Already started registering?{' '}
+              <Link to={ROUTES.providerRegistrationRecovery} className={secondaryLink}>Recover registration</Link>
+            </p>
+            {registration.pending && (
+              <Link to={authPath(ROUTES.verifyEmail, activeRole)} className={secondaryLink}>Continue pending registration</Link>
+            )}
+            {registration.error && (
+              <p role="alert" className="text-danger">
+                Couldn’t check your registration.{' '}
+                <button type="button" onClick={registration.retry} className={`${secondaryLink} cursor-pointer`}>Check again</button>
+              </p>
+            )}
+          </>
+        )}
       </div>
+      {(policy === 'terms' || policy === 'privacy') && <RegistrationPolicy policy={policy} role={activeRole} />}
     </AuthLayout>
   );
 }

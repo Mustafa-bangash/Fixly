@@ -10,6 +10,18 @@ import { ROUTES } from '../../utils/routes.js';
 import { authPath, providerLoginDestination } from '../../utils/authNavigation.js';
 import usePendingProviderRegistration from '../../hooks/usePendingProviderRegistration.js';
 import AuthLayout from '../../layouts/AuthLayout.jsx';
+import { inputStyle, secondaryLink, submitStyle, PasswordToggle } from '../../components/auth/AuthControls.jsx';
+
+function loginError(error, isProvider) {
+  const status = error.response?.status;
+  if (status === 403) return 'Verify your email to finish signing in.';
+  if (status === 429) return 'Too many sign-in attempts. Please try again later.';
+  if (status === 401) return 'Check your email or mobile number and password, then try again.';
+  if (status === 400) return 'Check your email or mobile number and password.';
+  if (isProvider && !status && !error.request) return 'Invalid email or password. Please try again.';
+  if (!status && error.request) return 'Couldn’t connect to Fixly. Check your connection and try again.';
+  return 'Fixly couldn’t sign you in right now. Please try again later.';
+}
 
 export default function SignInPage({ role = 'customer' }) {
   const isProvider = role === 'provider';
@@ -65,7 +77,6 @@ export default function SignInPage({ role = 'customer' }) {
       }
       dispatch(setUser(result.user));
 
-
       navigate(
         isProvider ? providerLoginDestination(location.state?.from) :
           ((location.state?.from ? `${location.state.from.pathname}${location.state.from.search || ''}${location.state.from.hash || ''}` : '') || ROUTES.dashboard),
@@ -75,8 +86,6 @@ export default function SignInPage({ role = 'customer' }) {
     } catch (err) {
       if (requestId !== loginRequest.current) return;
       const status = err.response?.status;
-      const message =
-        err.response?.data?.message || 'Invalid email or password. Please try again.';
 
       if (status === 403) {
         // Account not verified yet
@@ -86,7 +95,7 @@ export default function SignInPage({ role = 'customer' }) {
         const email = forgotPasswordSchema.safeParse({ email: data.identifier });
         setUnverifiedEmail(isProvider ? (email.success ? email.data.email.toLowerCase() : '') : data.identifier);
       }
-      setServerError(message);
+      setServerError(loginError(err, isProvider));
     } finally {
       if (requestId === loginRequest.current) loginPending.current = false;
     }
@@ -98,163 +107,80 @@ export default function SignInPage({ role = 'customer' }) {
   };
 
   return (
-    <AuthLayout>
-      <div className="mb-6">
-        {isProvider && (
-          <span className="inline-block rounded-full bg-brand-light px-3 py-1 text-xs font-bold text-brand uppercase tracking-wider mb-2">
-            Service Provider
-          </span>
-        )}
-        <h1 className="text-[26px] font-bold text-navy leading-tight">
-          {isProvider ? 'Provider Sign In' : 'Welcome back'}
-        </h1>
-        <p className="mt-1.5 text-sm text-muted">
-          {isProvider
-            ? 'Sign in to your Fixly provider account to view local jobs and submit bids.'
-            : 'Sign in to your Fixly customer account to request repairs and track bids.'}
-        </p>
-      </div>
+    <AuthLayout plain>
+      <h1 className="text-[30px] leading-tight font-bold tracking-tight text-navy sm:text-4xl">
+        {isProvider ? 'Provider sign in' : 'Customer sign in'}
+      </h1>
+      <p className="mt-2 leading-relaxed text-muted">
+        {isProvider ? 'Welcome back. Sign in to manage your jobs and offers.' : 'Welcome back. Sign in to manage your repairs.'}
+      </p>
 
-      {successMessage && (
-        <div
-          role="status"
-          className="mb-4 rounded-lg border border-green-300 bg-green-50 p-3 text-sm text-green-800 font-medium"
-        >
-          {successMessage}
-        </div>
-      )}
-
+      {successMessage && !serverError && <p role="status" className="mt-4 text-base text-navy">{successMessage}</p>}
       {serverError && (
-        <div
-          role="alert"
-          className="mb-4 rounded-lg border border-danger/30 bg-red-50 p-3 text-sm text-danger font-medium"
-        >
-          {serverError}
+        <div role="alert" className="mt-4 text-[15px] text-danger">
+          <p>{serverError}</p>
           {needsVerification && (
-            <div className="mt-2">
-              <button
-                type="button"
-                onClick={handleGoToVerification}
-                className="text-xs font-bold underline cursor-pointer text-brand hover:text-navy"
-              >
-                Click here to verify your email code →
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {isProvider && (
-        <div className="mb-4 text-sm text-muted">
-          {registration.pending && <Link to={authPath(ROUTES.verifyEmail, 'provider')} className="block font-semibold text-brand hover:underline">Continue pending registration</Link>}
-          {registration.error && <p role="alert">{registration.error} <button type="button" onClick={registration.retry} className="font-semibold text-brand hover:underline">Check again</button></p>}
-          <Link to={ROUTES.providerRegistrationRecovery} className="font-semibold text-brand hover:underline">Recover an interrupted registration</Link>
-        </div>
-      )}
-
-      <form onSubmit={event => handleSubmit(onSubmit)(event)} className="space-y-4">
-        {/* Email or Phone */}
-        <div>
-          <label
-            htmlFor="identifier"
-            className="block text-sm font-semibold text-navy"
-          >
-            Email or mobile number
-          </label>
-          <input
-            id="identifier"
-            type="text"
-            autoComplete="username"
-            placeholder="e.g. name@example.com or 03001234567"
-            {...register('identifier')}
-            className={`mt-1.5 w-full rounded-lg border px-3.5 py-2.5 text-base text-ink outline-none transition-colors ${
-              errors.identifier
-                ? 'border-danger focus:border-danger'
-                : 'border-line focus:border-brand'
-            }`}
-          />
-          {errors.identifier && (
-            <p className="mt-1 text-xs text-danger font-medium">
-              {errors.identifier.message}
-            </p>
-          )}
-        </div>
-
-        {/* Password */}
-        <div>
-          <div className="flex items-center justify-between">
-            <label
-              htmlFor="password"
-              className="block text-sm font-semibold text-navy"
-            >
-              Password
-            </label>
-            <Link
-              to={authPath(ROUTES.forgotPassword, activeRole)}
-              state={isProvider ? { role: activeRole } : undefined}
-              className="text-xs font-semibold text-brand hover:underline"
-            >
-              Forgot password?
-            </Link>
-          </div>
-          <div className="relative mt-1.5">
-            <input
-              id="password"
-              type={showPassword ? 'text' : 'password'}
-              autoComplete="current-password"
-              placeholder="Your password"
-              {...register('password')}
-              className={`w-full rounded-lg border px-3.5 py-2.5 pr-14 text-base text-ink outline-none transition-colors ${
-                errors.password
-                  ? 'border-danger focus:border-danger'
-                  : 'border-line focus:border-brand'
-              }`}
-            />
-            <button
-              type="button"
-              onClick={() => setShowPassword(!showPassword)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-brand hover:underline"
-            >
-              {showPassword ? 'Hide' : 'Show'}
+            <button type="button" onClick={handleGoToVerification} className={`${secondaryLink} cursor-pointer`}>
+              {isProvider ? 'Click here to verify your email' : 'Verify your email'}
             </button>
-          </div>
-          {errors.password && (
-            <p className="mt-1 text-xs text-danger font-medium">
-              {errors.password.message}
-            </p>
           )}
         </div>
+      )}
 
-        {/* Submit Button */}
-        <button
-          type="submit"
-          disabled={isSubmitting}
-          className="mt-2 w-full rounded-lg bg-brand py-3 text-center text-base font-semibold text-white transition-colors hover:bg-[#1648a0] disabled:opacity-60 cursor-pointer"
-        >
-          {isSubmitting ? 'Signing in...' : 'Sign In'}
+      <form onSubmit={event => handleSubmit(onSubmit, () => setServerError(''))(event)} noValidate className="mt-7">
+        <label htmlFor="identifier" className="mb-2 block text-[15px] font-semibold text-navy">Email or mobile number</label>
+        <input id="identifier" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false}
+          autoCorrect="off" enterKeyHint="next" placeholder="Enter email or mobile number"
+          aria-invalid={!!errors.identifier} aria-describedby={errors.identifier ? 'identifier-error' : undefined}
+          {...register('identifier')} className={inputStyle} />
+        {errors.identifier && <p id="identifier-error" role="alert" className="mt-2 text-sm text-danger">{errors.identifier.message}</p>}
+
+        <label htmlFor="password" className="mt-5 mb-2 block text-[15px] font-semibold text-navy">Password</label>
+        <div className="relative">
+          <input id="password" type={showPassword ? 'text' : 'password'} autoComplete="current-password"
+            autoCapitalize="none" spellCheck={false} autoCorrect="off" enterKeyHint="go" placeholder="Enter your password"
+            aria-invalid={!!errors.password} aria-describedby={errors.password ? 'password-error' : undefined}
+            {...register('password')} className={`${inputStyle} pr-14`} />
+          <PasswordToggle visible={showPassword} onToggle={() => setShowPassword(value => !value)} />
+        </div>
+        {errors.password && <p id="password-error" role="alert" className="mt-2 text-sm text-danger">{errors.password.message}</p>}
+        <div className="text-right text-[15px]">
+          <Link to={authPath(ROUTES.forgotPassword, activeRole)} state={isProvider ? { role: activeRole } : undefined} className={secondaryLink}>Forgot password?</Link>
+        </div>
+        <button type="submit" disabled={isSubmitting} aria-busy={isSubmitting}
+          className={submitStyle}>
+          <span role="status">{isSubmitting ? 'Signing in…' : 'Sign in'}</span>
         </button>
       </form>
 
-      {/* Footer Navigation */}
-      <div className="mt-6 border-t border-line pt-4 text-center text-sm text-muted">
-        <p>
-          {isProvider ? "Don't have a provider account?" : "Don't have an account?"}{' '}
-          <Link
-            to={isProvider ? ROUTES.providerSignup : ROUTES.signup}
-            className="font-semibold text-brand hover:underline"
-          >
-            {isProvider ? 'Join as a Provider' : 'Join as a Customer'}
-          </Link>
-        </p>
-        <p className="mt-2">
-          {isProvider ? 'Looking for repair services?' : 'Are you a service technician?'}{' '}
-          <Link
-            to={isProvider ? ROUTES.login : ROUTES.providerLogin}
-            className="font-semibold text-brand hover:underline"
-          >
-            {isProvider ? 'Sign in as a Customer' : 'Sign in as a Provider'}
-          </Link>
-        </p>
+      <div className={`mt-4 text-[15px] text-muted ${isProvider ? 'grid gap-4 text-left [&_a]:min-h-0' : 'text-center'}`}>
+        {isProvider ? (
+          <>
+            <p>New to Fixly?{' '}<Link to={ROUTES.providerSignup} className={secondaryLink}>Become a provider</Link></p>
+            {registration.pending && (
+              <p><Link to={authPath(ROUTES.verifyEmail, activeRole)} className={secondaryLink}>Continue pending registration</Link></p>
+            )}
+            {registration.error && (
+              <p role="alert" className="text-danger">
+                Couldn’t check your registration.{' '}
+                <button type="button" onClick={registration.retry} className={`${secondaryLink} cursor-pointer`}>Check again</button>
+              </p>
+            )}
+            <p>Already started registering?{' '}
+              <Link to={ROUTES.providerRegistrationRecovery} className={secondaryLink}>Recover registration</Link>
+            </p>
+            <p className="border-t border-line pt-4">Looking for repair services?{' '}
+              <Link to={ROUTES.login} className={secondaryLink}>Customer sign in</Link>
+            </p>
+          </>
+        ) : (
+          <>
+            <p>New to Fixly?{' '}<Link to={ROUTES.signup} className={secondaryLink}>Create an account</Link></p>
+            <p className="mt-4 border-t border-line pt-4">Are you a service provider?{' '}
+              <Link to={ROUTES.providerLogin} className={secondaryLink}>Provider sign in</Link>
+            </p>
+          </>
+        )}
       </div>
     </AuthLayout>
   );

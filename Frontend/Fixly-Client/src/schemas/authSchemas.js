@@ -3,9 +3,11 @@ import { z } from 'zod';
 // Pakistani mobile phone regex: 03XXXXXXXXX (11 digits) or +923XXXXXXXXX
 const phoneRegex = /^((\+92)|(0092)|(0))?3[0-9]{9}$/;
 
-const passwordSchema = z.string()
+const passwordWithLimit = message => z.string()
   .min(8, 'Password must be at least 8 characters long')
-  .refine(value => new TextEncoder().encode(value).length <= 72, 'Password must be at most 72 UTF-8 bytes');
+  .refine(value => new TextEncoder().encode(value).length <= 72, message);
+
+const passwordSchema = passwordWithLimit('Password must be at most 72 UTF-8 bytes');
 
 // Shared customer/provider signup schema
 export const signUpSchema = z
@@ -23,7 +25,7 @@ export const signUpSchema = z
       .string()
       .trim()
       .regex(phoneRegex, 'Please enter a valid Pakistani mobile number (e.g. 03001234567)'),
-    password: passwordSchema,
+    password: passwordWithLimit('This password is too long. Please use a shorter password.'),
     confirmPassword: z
       .string()
       .min(1, 'Please confirm your password'),

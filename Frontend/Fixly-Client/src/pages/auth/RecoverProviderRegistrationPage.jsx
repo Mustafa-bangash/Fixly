@@ -6,10 +6,11 @@ import { useDispatch } from 'react-redux';
 import { forgotPasswordSchema, providerRegistrationRecoverySchema } from '../../schemas/authSchemas.js';
 import { recoverProviderRegistration, confirmProviderRegistrationRecovery } from '../../api/authApi.js';
 import { setPendingAuth } from '../../store/authSlice.js';
-import { authErrorMessage, confirmedAuthResponse, retryAfterSeconds, validPendingRegistration } from '../../utils/pendingRegistration.js';
+import { confirmedAuthResponse, retryAfterSeconds, validPendingRegistration } from '../../utils/pendingRegistration.js';
 import { authPath } from '../../utils/authNavigation.js';
 import { ROUTES } from '../../utils/routes.js';
 import AuthLayout from '../../layouts/AuthLayout.jsx';
+import { inputStyle, secondaryLink, submitStyle, PasswordToggle } from '../../components/auth/AuthControls.jsx';
 
 const emptyFields = { email: '', recoveryToken: '', newPassword: '', confirmPassword: '' };
 
@@ -22,6 +23,14 @@ export default function RecoverProviderRegistrationPage() {
   const [cooldowns, setCooldowns] = useState({ request: 0, confirm: 0 });
   const cooldown = confirming ? cooldowns.confirm : cooldowns.request;
   const [visible, setVisible] = useState(false);
+  const formRef = useRef(null);
+  const focusAfterSwitch = useRef(false);
+  useEffect(() => {
+    if (focusAfterSwitch.current) {
+      formRef.current?.querySelector("input")?.focus();
+      focusAfterSwitch.current = false;
+    }
+  }, [confirming]);
   const operation = useRef({ busy: false, generation: 0 });
   useEffect(() => () => { operation.current.generation += 1; }, []);
   useEffect(() => {
@@ -37,6 +46,7 @@ export default function RecoverProviderRegistrationPage() {
   function changeStep(next) {
     if (operation.current.busy) return;
     reset(emptyFields); // Secrets never enter router/Redux/browser storage.
+    focusAfterSwitch.current = true;
     setConfirming(next);
     setMessage('');
     setError('');
@@ -53,7 +63,7 @@ export default function RecoverProviderRegistrationPage() {
         const result = await recoverProviderRegistration(data.email);
         if (generation !== operation.current.generation) return;
         if (!confirmedAuthResponse(result)) throw new Error('Invalid recovery response');
-        setMessage(result.message); // Preserve generic privacy-safe wording verbatim.
+        setMessage("If an eligible pending registration exists, check your email for recovery instructions.");
         setCooldowns(value => ({ ...value, request: 60 }));
       } else {
         const result = await confirmProviderRegistrationRecovery(data);
@@ -67,51 +77,75 @@ export default function RecoverProviderRegistrationPage() {
       }
     } catch (failure) {
       if (generation !== operation.current.generation) return;
-      setError(authErrorMessage(failure, 'Unable to recover registration. Please check your connection and try again.'));
-      if (failure.response?.status === 429) setCooldowns(value => ({ ...value, [confirming ? 'confirm' : 'request']: retryAfterSeconds(failure) }));
+      const status = failure.response?.status;
+      if (status === 429) setError("Too many attempts. Please wait before trying again.");
+      else if (confirming && status === 400) setError("Invalid or expired recovery secret. Check your email or request new instructions.");
+      else if (status) setError("Service unavailable. Please try again later.");
+      else setError("Unable to recover registration. Please check your connection and try again.");
+      if (status === 429) setCooldowns(value => ({ ...value, [confirming ? 'confirm' : 'request']: retryAfterSeconds(failure) }));
     } finally {
       if (generation === operation.current.generation) operation.current.busy = false;
     }
   }
-  const inputClass = 'mt-1.5 w-full rounded-lg border border-line px-3.5 py-2.5 text-base text-ink outline-none transition-colors focus:border-brand';
+
+  const fields = confirming ? ['recoveryToken', 'newPassword', 'confirmPassword'] : ['email'];
+  const labels = {
+    email: 'Email address',
+    recoveryToken: 'Recovery secret',
+    newPassword: 'New password',
+    confirmPassword: 'Confirm password',
+  };
+
   return (
-    <AuthLayout>
-      <div className="mb-6">
-        <h1 className="text-[26px] font-bold leading-tight text-navy">Resume provider registration</h1>
-        <p className="mt-1.5 text-sm text-muted">{confirming
-          ? 'Enter the recovery secret from your email and choose a new password. You will still need your email verification code.'
-          : 'Request recovery instructions using your registration email.'}</p>
-      </div>
-      {error && <div role="alert" className="mb-4 rounded-lg border border-danger/30 bg-red-50 p-3 text-sm font-medium text-danger">{error}</div>}
-      {message && <div role="status" className="mb-4 rounded-xl border border-brand/20 bg-brand-light p-4 text-sm font-medium leading-relaxed text-navy">{message}</div>}
-      <form onSubmit={event => handleSubmit(onSubmit)(event)} className="space-y-4" noValidate>
-        <fieldset disabled={isSubmitting} className="space-y-4">
-          {confirming ? <>
-            <div>
-              <label htmlFor="recoveryToken" className="block text-sm font-semibold text-navy">Recovery secret</label>
-              <input id="recoveryToken" type="password" autoComplete="off" {...register('recoveryToken')} className={inputClass} aria-invalid={!!errors.recoveryToken} />
-              {errors.recoveryToken && <p className="mt-1 text-xs font-medium text-danger">{errors.recoveryToken.message}</p>}
-            </div>
-            {['newPassword', 'confirmPassword'].map(field => <div key={field}>
-              <label htmlFor={field} className="block text-sm font-semibold text-navy">{field === 'newPassword' ? 'New password' : 'Confirm password'}</label>
-              <input id={field} type={visible ? 'text' : 'password'} autoComplete="new-password" {...register(field)} className={inputClass} aria-invalid={!!errors[field]} />
-              {errors[field] && <p className="mt-1 text-xs font-medium text-danger">{errors[field].message}</p>}
-            </div>)}
-            <button type="button" onClick={() => setVisible(value => !value)} className="text-xs font-semibold text-brand hover:underline">{visible ? 'Hide passwords' : 'Show passwords'}</button>
-            <p className="text-xs text-muted">Use at least 8 characters, up to 72 UTF-8 bytes. Recovery secrets expire in 5 minutes.</p>
-          </> : <div>
-            <label htmlFor="email" className="block text-sm font-semibold text-navy">Registration email</label>
-            <input id="email" type="email" autoComplete="email" {...register('email')} className={inputClass} aria-invalid={!!errors.email} />
-            {errors.email && <p className="mt-1 text-xs font-medium text-danger">{errors.email.message}</p>}
-          </div>}
-          <button type="submit" disabled={isSubmitting || cooldown > 0} className="mt-2 w-full rounded-lg bg-brand py-3 text-center text-base font-semibold text-white transition-colors hover:bg-[#1648a0] disabled:opacity-60">{isSubmitting ? 'Please wait...' : confirming ? 'Continue to verification' : 'Send recovery instructions'}</button>
+    <AuthLayout plain>
+      <h1 className="text-[30px] leading-tight font-bold tracking-tight text-balance text-navy sm:text-4xl">
+        Resume provider registration
+      </h1>
+      <p className="mt-2 leading-relaxed text-muted">
+        {confirming
+          ? 'Enter the recovery secret from your email within 5 minutes and choose a new password. You’ll use your verification code next.'
+          : "Enter the email address you used to register. We'll send you instructions to continue."}
+      </p>
+      <form ref={formRef} onSubmit={event => handleSubmit(onSubmit, () => setError(''))(event)} className="mt-7" noValidate>
+        <fieldset disabled={isSubmitting} className="min-w-0 space-y-5">
+          {fields.map(field => {
+            const password = field === 'newPassword' || field === 'confirmPassword';
+            const hint = field === 'newPassword';
+            const description = [hint && 'password-hint', errors[field] && field + '-error'].filter(Boolean).join(' ');
+            return (
+              <div key={field}>
+                <label htmlFor={field} className="mb-2 block text-[15px] font-semibold text-navy">{labels[field]}</label>
+                <div className="relative">
+                  <input id={field} type={field === 'email' ? 'email' : password && visible ? 'text' : 'password'}
+                    autoComplete={field === 'email' ? 'email' : password ? 'new-password' : 'off'}
+                    autoCapitalize="none" autoCorrect="off" spellCheck={false} required
+                    placeholder={field === 'email' ? 'name@example.com' : undefined}
+                    aria-invalid={!!errors[field]} aria-describedby={description || undefined}
+                    {...register(field)} className={hint ? `${inputStyle} pr-14` : inputStyle} />
+                  {hint && <PasswordToggle visible={visible} label="both passwords" onToggle={() => setVisible(value => !value)} />}
+                </div>
+                {hint && <p id="password-hint" className="mt-2 text-sm text-muted">Use at least 8 characters, up to 72 UTF-8 bytes.</p>}
+                {errors[field] && <p id={field + '-error'} role="alert" className="mt-2 text-sm text-danger">{errors[field].message}</p>}
+              </div>
+            );
+          })}
         </fieldset>
+        {error && <p role="alert" className="mt-3 text-[15px] text-danger">{error}</p>}
+        <div className="mt-3">
+          <button type="submit" disabled={isSubmitting || cooldown > 0} aria-busy={isSubmitting} className={submitStyle}>
+            <span role="status">{isSubmitting ? 'Please wait…' : confirming ? 'Continue to verification' : 'Send recovery instructions'}</span>
+          </button>
+        </div>
       </form>
-      {cooldown > 0 && <p role="status" className="mt-2 text-xs text-muted">Please wait {cooldown}s before submitting again.</p>}
-      <div className="mt-6 space-y-3 border-t border-line pt-4 text-center text-sm">
-        <button type="button" disabled={isSubmitting} onClick={() => changeStep(!confirming)} className="block w-full font-semibold text-brand hover:underline">{confirming ? 'Request a new recovery email' : 'I already have a recovery secret'}</button>
-        <Link to={ROUTES.providerLogin} className="block font-semibold text-brand hover:underline">Back to Provider Sign In</Link>
-        <Link to={ROUTES.providerSignup} className="block font-semibold text-brand hover:underline">Start a new registration</Link>
+      {message && <p role="status" className="mt-4 leading-relaxed text-navy">{message}</p>}
+      {cooldown > 0 && <p role="timer" className="mt-2 text-sm text-muted">Try again in {cooldown}s.</p>}
+      <div className="mt-4 flex flex-col items-center text-center text-[15px] text-muted">
+        <button type="button" disabled={isSubmitting} onClick={() => changeStep(!confirming)}
+          className={`${secondaryLink} cursor-pointer justify-center disabled:cursor-wait`}>
+          {confirming ? 'Request a new recovery email' : 'I already have recovery instructions'}
+        </button>
+        <p>Remember your password? <Link to={ROUTES.providerLogin} className={secondaryLink}>Sign in</Link></p>
+        <Link to={ROUTES.providerSignup} className={secondaryLink}>Start a new registration</Link>
       </div>
     </AuthLayout>
   );

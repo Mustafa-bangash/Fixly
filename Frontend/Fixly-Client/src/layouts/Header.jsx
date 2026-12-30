@@ -33,7 +33,7 @@ export default function Header() {
   const account = useRef(null);
   const customer = isAuthenticated && !isProvider;
   useEffect(() => {
-    if (!customer || !profileDropdownOpen) return;
+    if (isProvider || !profileDropdownOpen) return;
     function dismiss(event) {
       if (!account.current?.contains(event.target)) setProfileDropdownOpen(false);
     }
@@ -43,7 +43,52 @@ export default function Header() {
       document.removeEventListener('pointerdown', dismiss);
       document.removeEventListener('focusin', dismiss);
     };
-  }, [customer, profileDropdownOpen]);
+  }, [isProvider, profileDropdownOpen]);
+
+  if (!isAuthenticated) {
+    const close = () => setProfileDropdownOpen(false);
+    const navigation = <>
+      <a href="/#services">Services</a>
+      <Link to={ROUTES.how} aria-current={isActive(ROUTES.how) ? 'page' : undefined}
+        className="aria-[current=page]:text-brand aria-[current=page]:underline underline-offset-4">How it works</Link>
+    </>;
+    return (
+      <header className="sticky top-0 z-20 border-b border-line bg-white">
+        <div className="mx-auto flex max-w-[1240px] items-center gap-3 px-4 py-3 text-[15px] font-semibold text-navy sm:px-5">
+          <Link to={ROUTES.home} className="mr-auto py-1 text-[22px] font-bold tracking-[1px]">FIXLY</Link>
+          <nav aria-label="Main" className="mr-auto hidden gap-8 md:flex [&_a]:py-3 [&_a:hover]:underline">
+            {navigation}
+          </nav>
+          <Link to={ROUTES.createRepairRequest} className="rounded-lg bg-brand px-4 py-3 text-sm text-white hover:bg-navy md:order-last md:px-5 md:text-base">Get a service</Link>
+          <div ref={account} className="relative" onKeyDown={event => {
+            if (event.key === 'Escape') {
+              close();
+              account.current.querySelector('button').focus();
+            }
+          }}>
+            <button type="button" aria-expanded={profileDropdownOpen} aria-controls="visitor-links"
+              onClick={() => setProfileDropdownOpen(!profileDropdownOpen)}
+              className="flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-2 rounded-lg hover:bg-page aria-expanded:bg-page md:px-3">
+              <span className="hidden md:inline">Sign in</span>
+              <span className="sr-only md:hidden">Menu</span>
+              <svg aria-hidden="true" width="22" height="22" className="md:hidden" stroke="currentColor" strokeWidth="2"><path d="M1 5h20M1 11h20M1 17h20" /></svg>
+              <svg aria-hidden="true" width="12" height="8" className={profileDropdownOpen ? "hidden rotate-180 md:block" : "hidden md:block"} fill="none" stroke="currentColor" strokeWidth="2"><path d="m1 1 5 5 5-5" /></svg>
+            </button>
+            <nav hidden={!profileDropdownOpen} id="visitor-links" aria-label="Visitor links"
+              onClick={close} className="absolute right-0 top-full mt-2 max-h-[75dvh] w-64 overflow-auto rounded-xl border border-line bg-white p-2 shadow-lg [&_a]:block [&_a]:rounded-md [&_a]:p-3 [&_a:hover]:bg-page [&_a:focus-visible]:bg-page">
+              <div className="border-b border-line md:hidden">{navigation}</div>
+              <Link to={ROUTES.login}>Customer sign in</Link>
+              <Link to={ROUTES.signup}>Create customer account</Link>
+              <div className="border-t border-line">
+                <Link to={ROUTES.providerLogin}>Provider sign in</Link>
+                <Link to={ROUTES.providerSignup}>Become a Provider</Link>
+              </div>
+            </nav>
+          </div>
+        </div>
+      </header>
+    );
+  }
 
   if (customer) {
     const primary = [
@@ -152,7 +197,6 @@ export default function Header() {
         {/* ============================================================== */}
         {/* DESKTOP NAVIGATION                                            */}
         {/* ============================================================== */}
-        {isAuthenticated ? (
           <div className="hidden phone:flex items-center gap-2">
             
             <nav className="mr-2 flex min-w-0 flex-wrap items-center gap-1">
@@ -285,37 +329,6 @@ export default function Header() {
             </div>
 
           </div>
-        ) : (
-          /* ============================================================== */
-          /* PUBLIC / LOGGED-OUT NAVIGATION (Matches Prototype)             */
-          /* ============================================================== */
-          <nav className="hidden phone:flex items-center gap-2">
-            <Link
-              to={ROUTES.how}
-              className="rounded-lg px-3.5 py-2 text-base text-muted hover:text-navy hover:bg-navy-light/60 transition-colors"
-            >
-              How Fixly Works
-            </Link>
-            <Link
-              to={ROUTES.login}
-              className="rounded-lg px-3.5 py-2 text-base font-medium text-navy hover:bg-navy-light transition-colors"
-            >
-              Sign In
-            </Link>
-            <Link
-              to={ROUTES.signup}
-              className="rounded-lg bg-brand px-4 py-2 text-base font-semibold text-white hover:bg-[#1648a0] transition-colors"
-            >
-              Join as a Customer
-            </Link>
-            <Link
-              to={ROUTES.providerSignup}
-              className="rounded-lg border border-line px-3.5 py-2 text-base font-medium text-navy hover:bg-navy-light transition-colors"
-            >
-              Join as a Provider
-            </Link>
-          </nav>
-        )}
 
       </div>
 
@@ -327,8 +340,7 @@ export default function Header() {
           {isAuthenticated && (<CustomerAlerts key={user?.id} userId={user?.id} role={isProvider ? 'provider' : 'customer'} />)}
           {isAuthenticated && <Link to={isProvider ? ROUTES.providerCases : ROUTES.customerCases} onClick={() => setMobileMenuOpen(false)} className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light">Complaints &amp; Disputes</Link>}
           {isAuthenticated && <Link to={isProvider ? ROUTES.providerComplaintSubmission : ROUTES.customerComplaintSubmission} onClick={() => setMobileMenuOpen(false)} className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light">Submit complaint</Link>}
-          {isAuthenticated ? (
-            isProvider && (
+          {isProvider && (
               /* Mobile Menu for Provider */
               <>
                 <Link
@@ -393,39 +405,6 @@ export default function Header() {
                   Log Out
                 </button>
               </>
-            )
-          ) : (
-            /* Mobile Menu for Logged-Out Users */
-            <>
-              <Link
-                to={ROUTES.how}
-                onClick={() => setMobileMenuOpen(false)}
-                className="rounded-md px-3 py-2 text-base text-muted hover:bg-navy-light"
-              >
-                How Fixly Works
-              </Link>
-              <Link
-                to={ROUTES.login}
-                onClick={() => setMobileMenuOpen(false)}
-                className="rounded-md px-3 py-2 text-base font-semibold text-navy hover:bg-navy-light"
-              >
-                Sign In
-              </Link>
-              <Link
-                to={ROUTES.signup}
-                onClick={() => setMobileMenuOpen(false)}
-                className="rounded-md bg-brand px-3 py-2 text-base font-semibold text-white text-center"
-              >
-                Join as a Customer
-              </Link>
-              <Link
-                to={ROUTES.providerSignup}
-                onClick={() => setMobileMenuOpen(false)}
-                className="rounded-md border border-line px-3 py-2 text-base font-semibold text-navy text-center"
-              >
-                Join as a Provider
-              </Link>
-            </>
           )}
         </div>
       )}

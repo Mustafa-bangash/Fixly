@@ -1,10 +1,23 @@
 import technicianDoorImage from '../assets/images/Friendly Fixly Technician at the Door.png';
+import arrival from '../assets/images/Friendly Fixly Technician at the Door.webp';
 import { Link } from 'react-router-dom';
 import { ROUTES } from '../utils/routes.js';
 
 // AuthLayout provides the split-screen design matching the Fixly prototype:
 // Visual card on the left and form panel on the right
-export default function AuthLayout({ children }) {
+export default function AuthLayout({ children, plain = false, portrait = false }) {
+  if (plain) {
+    return (
+      <div className="mx-auto grid max-w-[1060px] items-center gap-12 text-base md:py-6 tablet:grid-cols-[1fr_minmax(0,440px)] lg:gap-20 lg:py-8">
+        <img src={arrival} alt="" width="960" height="640" loading="lazy"
+          className={`hidden w-full rounded-2xl object-cover tablet:block ${portrait
+            ? 'self-start aspect-[2/3] min-h-[48rem] object-[56%_center]'
+            : 'aspect-square object-[55%_center]'}`} />
+        <div className={`mx-auto w-full max-w-[440px] ${portrait ? 'self-start' : ''}`}>{children}</div>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto my-8 max-w-[1100px] px-4">
       <div className="grid min-h-[580px] items-center gap-8 tablet:grid-cols-2 tablet:gap-12">

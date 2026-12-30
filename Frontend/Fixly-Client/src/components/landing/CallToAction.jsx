@@ -1,15 +1,12 @@
-import Button from '../common/Button.jsx';
-import { CTA_TITLE } from './landingContent.js';
+import { Link } from 'react-router-dom';
 import { ROUTES } from '../../utils/routes.js';
-// blue banner near the bottom that asks the visitor to get started
+
 export default function CallToAction() {
   return (
-    <section className="mt-10 grid items-center gap-9 rounded-[14px] bg-navy p-11 text-white tablet:grid-cols-[1.2fr_1fr]">
-      <div>
-        <h2 className="m-0 text-[20px] font-bold text-white">{CTA_TITLE}</h2>
-      </div>
-      <div>
-        <Button href={ROUTES.signup} className="me-[10px] max-w-[300px] px-7">Get Started</Button>
+    <section className="bg-white text-navy">
+      <div className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-5 px-4 py-10 sm:px-5 lg:py-12">
+        <h2 className="text-2xl font-semibold tracking-tight lg:text-3xl">Ready to get it fixed?</h2>
+        <Link to={ROUTES.createRepairRequest} className="rounded-lg bg-brand px-6 py-3 text-base font-semibold text-white hover:bg-navy">Get a service</Link>
       </div>
     </section>
   );

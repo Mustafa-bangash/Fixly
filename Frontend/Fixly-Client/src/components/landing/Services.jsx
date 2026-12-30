@@ -10,52 +10,51 @@ import { ROUTES } from '../../utils/routes.js';
 export default function Services() {
   const navigate = useNavigate();
 
-  const [categories, setCategories] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [attempt, setAttempt] = useState(0);
+  const [categories, setCategories] = useState(null);
   useEffect(() => {
     let active = true;
     getServiceCategories().then(result => {
-      if (!Array.isArray(result.categories)) throw new Error('Invalid categories');
       if (active) setCategories(approvedServiceCategories(result.categories));
-    }).catch(() => { if (active) setError('Unable to load services. Please try again.'); })
-      .finally(() => { if (active) setLoading(false); });
+    }).catch(() => {
+      // Request creation can resolve an approved service name if the catalog is offline.
+      if (active) setCategories(null);
+    });
     return () => { active = false; };
-  }, [attempt]);
-  const availableServices = SERVICES.flatMap(service => {
-    const category = categories.find(item => item.name === service.code);
-    return category ? [{ ...service, categoryId: category.id }] : [];
+  }, []);
+
+  const services = SERVICES.flatMap(service => {
+    const category = categories?.find(item => item.name === service.code);
+    if (categories && !category) return [];
+    return [{ ...service, query: category ? { categoryId: category.id } : { service: service.code } }];
   });
-  const startService = categoryId => {
-    navigate(`${ROUTES.createRepairRequest}?categoryId=${encodeURIComponent(categoryId)}`);
-  };
 
   return (
-    <section>
-      <h2
-        id="services"
-        className="mt-7 mb-4 scroll-mt-20 text-[20px] font-bold text-navy"
-      >
-        Services
-      </h2>
-      {loading && <p role="status" className="mb-4 text-sm text-muted">Loading services...</p>}
-      {error && <div role="alert" className="mb-4 text-sm text-danger">{error} <button type="button" className="font-semibold text-brand hover:underline" onClick={() => { setError(''); setLoading(true); setAttempt(value => value + 1); }}>Try again</button></div>}
-      {!loading && !error && !availableServices.length && <p className="mb-4 text-sm text-muted">No service categories are currently available.</p>}
-      <div className="grid grid-cols-2 gap-5 tablet:grid-cols-4">
-        {availableServices.map((service) => (
-          <button
-            key={service.code}
-            type="button"
-            onClick={() => startService(service.categoryId)}
-            className="cursor-pointer text-left transition-transform hover:-translate-y-1 focus-visible:outline-2 focus-visible:outline-navy"
-          >
-            <ServicePhoto name={service.code} size="tile" />
-            <b className="mt-2 block text-[17px] text-navy font-semibold">
-              {service.label}
-            </b>
-          </button>
-        ))}
+    <section id="services" className="bg-page">
+      <div className="mx-auto max-w-[1240px] px-4 py-9 sm:px-5 lg:py-12">
+        <h2 className="text-2xl font-semibold tracking-tight text-navy lg:text-3xl">What can we help you with?</h2>
+        <p className="mt-2 mb-6 text-base text-muted">
+          {services.length ? 'Choose the service you need to get started.' : 'No service categories are currently available.'}
+        </p>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-5 sm:gap-6 md:grid-cols-4">
+          {services.map(service => (
+            <button key={service.code} type="button"
+              onClick={() => navigate(`${ROUTES.createRepairRequest}?${new URLSearchParams(service.query)}`)}
+              className="group flex cursor-pointer flex-col rounded-xl text-left text-base leading-snug font-semibold text-navy hover:text-brand focus-visible:text-brand focus-visible:outline-offset-4 lg:text-lg [&_img]:aspect-[5/3]">
+              {service.code === 'Water Tank Cleaning' ? (
+                <img src="/services/rooftop-tank.webp" alt="Stainless steel water storage tank on a rooftop"
+                  loading="lazy" decoding="async" width="600" height="400" className="block w-full rounded-xl object-cover" />
+              ) : (
+                <ServicePhoto name={service.code} size="tile" />
+              )}
+              <span className="mt-3 flex w-full items-start justify-between gap-1 group-hover:underline underline-offset-4">
+                {service.label}
+                <svg aria-hidden="true" className="shrink-0 lg:mt-0.5" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M4 12h16m-7-7 7 7-7 7" />
+                </svg>
+              </span>
+            </button>
+          ))}
+        </div>
       </div>
     </section>
   );

@@ -67,7 +67,7 @@ test('missing email and missing identity never produce a fabricated email addres
 });
 test('desktop logout still uses the existing action and returns home only on success', async () => {
   const h = harness(); await h.click('Account and navigation'); await h.click('Log Out');
-  assert.deepEqual(h.actions, [{ type: 'auth/logoutSession' }]); assert.deepEqual(h.navigation, [['/']]); assert.equal(h.ui.state.auth.isAuthenticated, false); assert.match(text(h.tree), /Sign In/);
+  assert.deepEqual(h.actions, [{ type: 'auth/logoutSession' }]); assert.deepEqual(h.navigation, [['/']]); assert.equal(h.ui.state.auth.isAuthenticated, false); assert.match(text(h.tree), /Sign in/);
 });
 test('failed logout preserves identity, remains on the page and shows the shared error', async () => {
   const h = harness({ logoutFails: true }); await h.click('Account and navigation'); await h.click('Log Out');
@@ -79,12 +79,17 @@ test('mobile navigation and logout destinations remain unchanged', async () => {
   const mobileRequests = all(h.tree, node => node.type === 'a' && node.props.to === '/requests' && node.props.onClick)[0]; mobileRequests.props.onClick(); h.render(); assert.equal(h.button('Log Out'), undefined);
   await h.click('Account and navigation'); await h.click('Log Out'); assert.deepEqual(h.navigation, [['/']]);
 });
-test('public navigation and header layout retain existing classes and controls', async () => {
-  const h = harness({ authenticated: false, user: null }); assert.equal(h.button('Alerts'), undefined);
-  for (const target of ['/', '/how-it-works', '/login', '/signup', '/provider/signup']) assert.ok(all(h.tree, node => node.type === 'a' && node.props.to === target).length, target);
-  const classes = ['sticky top-0 z-20 border-b border-line bg-white shadow-xs', 'mx-auto flex max-w-[1240px] items-center justify-between gap-3 px-5 py-3', 'hidden phone:flex items-center gap-2', 'phone:hidden rounded-md border border-line px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light'];
-  for (const value of classes) assert.ok(source.includes(`className="${value}"`), value);
-  await h.click('☰ Menu'); assert.ok(all(h.tree, node => node.props?.className?.includes('phone:hidden flex flex-col')).length);
+test('visitor menu separates customer and provider journeys', async () => {
+  const h = harness({ authenticated: false, user: null });
+  const menu = () => all(h.tree, node => node.props?.id === 'visitor-links')[0];
+  assert.equal(menu().props.hidden, true);
+  await h.click('Sign in Menu');
+  assert.equal(menu().props.hidden, false);
+  for (const target of ['/', '/how-it-works', '/login', '/signup', '/provider/login', '/provider/signup', '/repair-requests/new']) {
+    assert.ok(all(h.tree, node => node.type === 'a' && node.props.to === target).length, target);
+  }
+  await h.click('Sign in Menu');
+  assert.equal(menu().props.hidden, true);
 });
 
 test('customer disclosure exposes its state and keeps one Alerts instance', async () => {

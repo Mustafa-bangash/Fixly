@@ -50,6 +50,8 @@ async function load(relative) {
     '../../schemas/authSchemas.js': import.meta.resolve('../src/schemas/authSchemas.js'),
     '../../utils/routes.js': import.meta.resolve('../src/utils/routes.js'),
     '../../utils/authNavigation.js': import.meta.resolve('../src/utils/authNavigation.js'),
+    '../../components/legal/RegistrationPolicy.jsx': moduleUrl("export default function RegistrationPolicy(){return null;}"),
+    '../../components/auth/AuthControls.jsx': moduleUrl("export const inputStyle='', secondaryLink='', submitStyle='', PasswordToggle='button';"),
     '../../layouts/AuthLayout.jsx': layout,
     '../../hooks/usePendingProviderRegistration.js': pendingHookUrl,
     '../../utils/pendingRegistration.js': import.meta.resolve('../src/utils/pendingRegistration.js'),
@@ -522,4 +524,37 @@ test('installed Axios fetch transport sends legacy verification/resend with cred
     assert.deepEqual(await requests[0].json(), { email: 'legacy@example.com', otp: '123456' });
     assert.equal(api.defaults.withCredentials, true);
   } finally { api.defaults.adapter = originalAdapter; api.defaults.env = originalEnv; api.defaults.baseURL = originalBase; }
+});
+
+test('customer registration requires consent and matching passwords before submission', async () => {
+  for (const invalid of [{ agreeToTerms: false }, { confirmPassword: 'different' }, { phone: '123' }, { email: 'invalid' }]) {
+    const h = harness(SignUp, { role: 'customer' });
+    await h.submit({ ...signupInput, ...invalid });
+    assert.equal(h.calls.length, 0);
+    assert.equal(h.navigation.length, 0);
+  }
+});
+
+test('customer signup accepts supported mobile formats and only sends registration fields', async () => {
+  for (const phone of ['03001234567', '+923001234567', '00923001234567', '3001234567']) {
+    const h = harness(SignUp, { role: 'customer' });
+    await h.submit({ ...signupInput, phone, email: ' Customer@example.test ' });
+    const data = JSON.parse(h.calls[0].data);
+    assert.deepEqual(Object.keys(data).sort(), ['email', 'fullName', 'password', 'phone']);
+    assert.equal(data.phone, phone);
+    assert.equal(data.email, 'customer@example.test');
+    assert.equal(h.navigation[0][0], ROUTES.verifyEmail);
+  }
+});
+
+test('customer signup failures keep the form open and hide internal messages', async () => {
+  for (const status of [400, 409, 429, 500, 503]) {
+    const h = harness(SignUp, { role: 'customer' });
+    h.respond(async () => reject(status, 'internal detail'));
+    await h.submit(signupInput);
+    assert.equal(h.navigation.length, 0);
+    assert.equal(h.actions.length, 0);
+    assert.doesNotMatch(text(h.tree), /internal detail/);
+    assert.ok(all(h.tree, node => node.props?.role === 'alert').length);
+  }
 });

@@ -20,6 +20,7 @@ async function loadPage(name){
  for(const [specifier,url] of Object.entries({
   react:hooks,'react-hook-form':forms,'react-router-dom':router,'react-redux':redux,
   '@hookform/resolvers/zod':import.meta.resolve('@hookform/resolvers/zod'),
+  '../../components/auth/AuthControls.jsx':moduleUrl("export const inputStyle='',secondaryLink='',submitStyle='';"),
   '../../api/authApi.js':authApiUrl,'../../store/authSlice.js':auth,
   '../../schemas/authSchemas.js':import.meta.resolve('../src/schemas/authSchemas.js'),
   '../../utils/authNavigation.js':import.meta.resolve('../src/utils/authNavigation.js'),

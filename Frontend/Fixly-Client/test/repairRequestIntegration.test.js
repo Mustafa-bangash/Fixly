@@ -53,7 +53,8 @@ const Login=await compile('../src/pages/auth/SignInPage.jsx',{
  '../../schemas/authSchemas.js':import.meta.resolve('../src/schemas/authSchemas.js'),
  '../../store/authSlice.js':url(`export const setUser=user=>({type:'auth/setUser',payload:user});export const setPendingAuth=()=>({});`),
  '../../api/authApi.js':url(`export const loginUser=async()=>({user:{id:'customer-1',role:'CUSTOMER'}});`),
- '../../layouts/AuthLayout.jsx':url(`export default function Layout({children}){return children;}`),
+ '../../components/auth/AuthControls.jsx': url("export const inputStyle='', secondaryLink='', submitStyle='', PasswordToggle='button';"),
+    '../../layouts/AuthLayout.jsx':url(`export default function Layout({children}){return children;}`),
 });
 const categories=[{id:'plumbing-id',name:'Plumbing',description:'Pipes and leaks'},{id:'electric-id',name:'Electrician',description:'Wiring'}];
 const fields={categoryId:'plumbing-id',description:'Leaking kitchen pipe',serviceArea:'Islamabad',detailedAddress:'House 10',isComplexJob:false,isEmergency:false,emergencyType:null};
