@@ -4,11 +4,11 @@ import { restoreSession, selectCurrentUser } from '../store/authSlice.js';
 import { getCompletedRepair } from '../api/repairRequestApi.js';
 import { loadCompletedHistory, historyError, validCompletedRepair } from '../utils/completedHistory.js';
 
-export default function useCompletedHistory() {
+export default function useCompletedHistory(repairId) {
   const user = useSelector(selectCurrentUser), dispatch = useDispatch();
   const [attempt, setAttempt] = useState(0);
   const [list, setList] = useState({ ownerId: null, attempt: -1, records: [], error: '' });
-  const [selection, setSelection] = useState(null);
+  const [selection, setSelection] = useState(repairId ? { ownerId: user?.id, id: repairId } : null);
   const [detailAttempt, setDetailAttempt] = useState(0);
   const [ratingRefresh, setRatingRefresh] = useState(0);
   const [detail, setDetail] = useState({ ownerId: null, id: null, attempt: -1, record: null, error: '' });

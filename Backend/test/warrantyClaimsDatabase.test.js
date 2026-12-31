@@ -78,7 +78,9 @@ test('warranty claims on real disposable PostgreSQL', { skip: !url, timeout: 600
     assert.equal((await http(outsider, `/customer/warranties/${a.bookingId}/claims`)).status, 404);
     assert.equal((await http(provider, '/customer/warranties')).status, 403);
     assert.equal((await http(null, '/customer/warranties')).status, 401);
-    assert.equal((await http(customer, '/customer/warranties?page=1')).status, 200);
+    const listing = await http(customer, '/customer/warranties?page=1');
+    assert.equal(listing.status, 200);
+    assert.equal(listing.body.warranties.find(row => row.bookingId === a.bookingId)?.serviceName, category.name);
   });
   await t.test('concurrent submissions, replay, reject, acknowledge, subsequent claim and withdraw', async () => {
     const a = claimArgs(await activated());

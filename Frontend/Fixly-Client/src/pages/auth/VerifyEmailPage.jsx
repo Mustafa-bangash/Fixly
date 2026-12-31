@@ -1,3 +1,4 @@
+import CustomerBack from '../../components/common/CustomerBack.jsx';
 import { useState, useEffect, useRef } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -152,6 +153,7 @@ export default function VerifyEmailPage() {
 
   return (
     <AuthLayout>
+      {!isProvider && <CustomerBack to={ROUTES.signup} className="mb-4">Back to sign up</CustomerBack>}
       <div className="mb-6">
         {isProvider && (
           <span className="inline-block rounded-full bg-brand-light px-3 py-1 text-xs font-bold text-brand uppercase tracking-wider mb-2">
@@ -281,12 +283,7 @@ export default function VerifyEmailPage() {
       </div>
 
       <div className="mt-6 border-t border-line pt-4 text-center text-sm text-muted">
-        <Link
-          to={isProvider ? ROUTES.providerSignup : ROUTES.signup}
-          className="text-brand hover:underline"
-        >
-          ← Back to {isProvider ? 'Provider Sign Up' : 'Sign Up'}
-        </Link>
+        {isProvider && <Link to={ROUTES.providerSignup} className="text-brand hover:underline">← Back to Provider Sign Up</Link>}
         {isProvider && <button type="button" disabled={isSubmitting || isResending} onClick={() => setLegacyRequested(value => !value)} className="block w-full font-semibold text-brand hover:underline">{legacyRequested ? 'Continue pending registration' : 'Verify an existing provider account'}</button>}
         {isProvider && <Link to={ROUTES.providerRegistrationRecovery} className="block font-semibold text-brand hover:underline">Recover an interrupted registration</Link>}
       </div>

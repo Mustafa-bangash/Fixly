@@ -3,9 +3,9 @@ import { locateDevice } from '../../utils/serviceLocation.js';
 import ServiceMap from './ServiceMap.jsx';
 
 const input = 'scroll-mt-24 mt-2 w-full rounded-xl border border-line bg-white px-3.5 py-3 text-base font-normal text-ink focus:border-brand focus:ring-2 focus:ring-brand/30 aria-invalid:border-danger';
-const control = 'min-h-11 rounded-xl focus-visible:ring-2 focus-visible:ring-brand border border-line bg-white px-3 py-2 text-sm font-semibold text-brand hover:bg-brand-light hover:border-brand disabled:opacity-50';
+const control = 'min-h-11 rounded-xl focus-visible:ring-2 focus-visible:ring-brand border border-line bg-white px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light hover:border-navy disabled:opacity-50';
 
-export default function ServiceLocationFields({ serviceArea, address, changeAddress, landmark, setLandmark,
+export default function ServiceLocationFields({ children, serviceArea, address, changeAddress, landmark, setLandmark,
   point, setPoint, disabled, savedAddress, addressError, addressValidation, pinValidation, invalid }) {
   const [showMap, setShowMap] = useState(Boolean(point));
   const [device, setDevice] = useState(null);
@@ -34,8 +34,9 @@ export default function ServiceLocationFields({ serviceArea, address, changeAddr
     <section className="min-w-0 space-y-4 border-t border-line pt-5" aria-labelledby="service-location-heading">
       <div>
         <h3 id="service-location-heading" className="text-xl font-bold text-navy">Service location</h3>
-        <p className="mt-2 leading-relaxed text-muted">Enter the address where the work is needed. A map pin is optional. To use your current location, allow location access when prompted.</p>
+        <p className="mt-2 leading-relaxed text-muted">A map pin is optional. Without one, we’ll use your address.</p>
       </div>
+      {children}
       <div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label htmlFor="detailedAddress" className="text-base font-semibold text-navy">Service address <span className="text-danger" aria-hidden="true">*</span></label>
@@ -52,7 +53,7 @@ export default function ServiceLocationFields({ serviceArea, address, changeAddr
       </label>
       <div className="flex flex-wrap gap-2">
         {!showMap && <button type="button" className={control} disabled={disabled} onClick={() => setShowMap(true)}>Choose on map</button>}
-        <button type="button" className={control} disabled={disabled || locating} onClick={requestGps}>{locating ? 'Finding your location…' : 'Find my device location'}</button>
+        <button type="button" className={control} disabled={disabled || locating} onClick={requestGps}>{locating ? 'Finding your location…' : 'Use my location'}</button>
         {point && <button type="button" className={control} disabled={disabled} onClick={() => setPoint(null)}>Use address only</button>}
       </div>
       {gpsError && <p role="status" className="text-sm text-muted">{gpsError}</p>}
@@ -64,8 +65,8 @@ export default function ServiceLocationFields({ serviceArea, address, changeAddr
         })}>Place service pin at device location</button>
       </div>}
       {showMap && <ServiceMap serviceArea={serviceArea} point={point} device={device} onPick={pick} disabled={disabled} />}
-      <div id="pin-choice" tabIndex={-1} aria-describedby={pinValidation ? "request-error" : undefined} className="flex scroll-mt-24 flex-wrap items-center gap-2 text-sm text-muted" aria-live="polite">
-        {point?.confirmed ? 'Service pin confirmed.' : point ? 'Blue marker: review your service pin.' : 'Without a pin, we’ll use your written address.'}
+      <div id="pin-choice" tabIndex={-1} aria-describedby={pinValidation ? "request-error" : undefined} className="flex empty:hidden scroll-mt-24 flex-wrap items-center gap-2 text-sm text-muted" aria-live="polite">
+        {point?.confirmed ? 'Service pin confirmed.' : point ? 'Blue marker: review your service pin.' : null}
         {point && !point.confirmed && <button type="button" className={control} disabled={disabled || !address.trim() || !serviceArea}
           onClick={() => setPoint({ ...point, confirmed: true })}>Confirm service pin</button>}
       </div>

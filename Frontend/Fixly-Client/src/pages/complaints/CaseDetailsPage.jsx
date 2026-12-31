@@ -1,13 +1,15 @@
+import CustomerBack from '../../components/common/CustomerBack.jsx';
 import { useCaseUpdates } from '../../hooks/useCaseUpdates.js';
 import { useEffect, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { selectCurrentUser } from '../../store/authSlice.js';
 import { getCase, withdrawCaseComplaint } from '../../api/caseDashboardApi.js';
 import { caseBase, caseDate, caseEventLabels, caseSourceLabels, caseStatusLabels, caseTitle } from '../../utils/caseDashboard.js';
 import { ROUTES } from '../../utils/routes.js';
 const button = 'min-h-11 rounded-lg border border-line px-4 py-2 text-sm font-semibold text-brand disabled:opacity-50';
 export function CaseDetails({ role, source, id, userId }) {
+  const { state } = useLocation();
   const [result, setResult] = useState(null), [attempt, setAttempt] = useState(0);
   const [confirm, setConfirm] = useState(false), [busy, setBusy] = useState(false), [notice, setNotice] = useState('');
   const [expired, setExpired] = useState(false);
@@ -42,7 +44,10 @@ export function CaseDetails({ role, source, id, userId }) {
   const canWithdraw = item?.source === 'COMPLAINT' && item.canWithdraw === true && item.status === 'SUBMITTED' && !item.reviewStartedAt;
   const photos = item?.evidence?.photos?.filter(photo => typeof photo.url === 'string' && photo.url.startsWith('https://')) ?? [];
   return <div className="mx-auto max-w-3xl space-y-5">
-    <Link to={caseBase(role)} className="text-sm font-semibold text-brand underline">Back to Complaints &amp; Disputes</Link>
+    {role === 'provider' ? <Link to={caseBase(role)} className="text-sm font-semibold text-brand underline">Back to Complaints &amp; Disputes</Link>
+      : state?.caseNotifications
+        ? <CustomerBack to={ROUTES.customerNotifications} state={state}>Back to case notifications</CustomerBack>
+        : <CustomerBack to={{ pathname: caseBase(role), search: state?.caseSearch }}>Back to Complaints &amp; Disputes</CustomerBack>}
     {notice && <p role="status" className="rounded-lg bg-page p-3 text-sm">{notice}</p>}
     {!current ? <p role="status">Loading case…</p> : current.error ? <div role="alert"><h1 className="text-xl font-bold">{current.missing ? 'Case unavailable' : 'Unable to load case'}</h1><p>This case may be unavailable or you may not have access.</p><button type="button" className={button} onClick={() => setAttempt(v => v + 1)}>Retry loading case</button></div> : <>
       <header className="space-y-2"><p className="text-sm font-bold text-brand">{caseSourceLabels[item.source]}</p><h1 className="text-2xl font-bold text-navy">{caseTitle(item)}</h1>

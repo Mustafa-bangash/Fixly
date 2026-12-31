@@ -1,3 +1,5 @@
+import { setImmediate } from 'node:timers';
+import { backModule } from './helpers/customerBack.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -11,9 +13,9 @@ export const writeWarrantyRepair = (...a) => globalThis.warrantyUI.write(...a);
 export const uploadWarrantyEvidence = (...a) => globalThis.warrantyUI.upload(...a);
 export const warrantyLocationTransport = {kind: 'warranty', channel: 'warranty-location'};`);
 let source = await readFile(new URL('../src/pages/bookings/WarrantyRepairTrackingPage.jsx', import.meta.url), 'utf8');
-const replacements = {
+const replacements = {'../../components/common/CustomerBack.jsx': backModule, 
   '../../components/warranties/WarrantyDisputes.jsx': url('export default function Disputes(props) { return {type: "warranty-disputes", props}; }'),
-  react: hooks, 'react-router-dom': url('export const useParams = () => ({bookingId: "booking", claimId: "claim"}); export const Link = "a";'),
+  react: hooks, 'react-router-dom': url('export const useParams = () => ({bookingId: "booking", claimId: "claim"}); export const Link = "a"; export const useLocation=()=>({});'),
   'react-redux': url('export const useSelector = () => ({id: "customer"});'),
   '../../store/authSlice.js': url('export const selectCurrentUser = x => x;'),
   '../../hooks/useBookingJourneyUpdates.js': url('export const useBookingJourneyUpdates = (...a) => globalThis.warrantyUI.subscriptions.push(a);'),

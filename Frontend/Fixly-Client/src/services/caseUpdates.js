@@ -1,17 +1,25 @@
 import { io } from 'socket.io-client';
 import api from '../api/axiosInstance.js';
 let current = null;
-export function subscribeCaseUpdates(userId, callback) {
+export function subscribeCaseUpdates(userId, callback, channel = 'alerts') {
   if (!userId) return () => {};
   if (current?.userId !== userId) {
     current?.stop();
-    const callbacks = new Set();
+    const callbacks = new Map();
+    const pending = new Set();
     const origin = new URL(api.defaults.baseURL, window.location.origin).origin;
     const socket = io(`${origin}/case-updates`, { withCredentials: true, autoConnect: false, forceNew: true });
     let stopped = false, scheduled;
-    const refresh = () => {
+    const refresh = topic => {
+      pending.add(topic);
       if (stopped || scheduled) return;
-      scheduled = setTimeout(() => { scheduled = null; if (!stopped) callbacks.forEach(fn => fn()); }, 80);
+      scheduled = setTimeout(() => {
+        scheduled = null;
+        if (!stopped) callbacks.forEach((topic, fn) => {
+          if (pending.has(undefined) || pending.has(topic)) fn();
+        });
+        pending.clear();
+      }, 80);
     };
     const foreground = () => { if (document.visibilityState === 'visible') { if (!socket.connected) socket.connect(); refresh(); } };
     const pageshow = event => { if (event.persisted) foreground(); };
@@ -25,9 +33,12 @@ export function subscribeCaseUpdates(userId, callback) {
       socket.removeAllListeners(); socket.disconnect(); if (current === entry) current = null;
     } };
     current = entry;
-    socket.on('cases:ready', refresh).on('cases:changed', refresh).on('emergencies:changed', refresh).connect();
+    socket.on('cases:ready', () => refresh())
+      .on('cases:changed', () => refresh('alerts'))
+      .on('emergencies:changed', () => refresh('alerts'))
+      .on('messages:changed', () => refresh('messages')).connect();
   }
   const entry = current;
-  entry.callbacks.add(callback);
+  entry.callbacks.set(callback, channel);
   return () => { entry.callbacks.delete(callback); if (!entry.callbacks.size) entry.stop(); };
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 
+import { formatMediaSize } from '../../utils/repairRequest.js';
 import ProgressSteps from '../ProgressSteps.jsx';
 
 export function RepairSteps({ current }) {
@@ -14,20 +15,21 @@ export function RepairSteps({ current }) {
   );
 }
 
-export function RepairSummary({ request, categoryName, photo, submitted = false }) {
+export function RepairSummary({ request, categoryName, photo, submitted = false, compact = false }) {
   return (
     <section aria-label="Repair summary" className="min-w-0 text-ink">
-      <div className="flex flex-wrap items-center gap-3 border-b border-line pb-5">
+      <div className={`flex flex-wrap items-center gap-3 ${compact ? '' : 'border-b border-line pb-5'}`}>
         {photo}
         <div className="min-w-0 flex-1">
           <h2 className="text-xl font-bold tracking-tight text-navy">{categoryName}</h2>
           {request.subcategory?.name && <p className="text-muted">{request.subcategory.name}</p>}
-          <span className={`mt-1 inline-block rounded-full px-2.5 py-1 text-sm font-semibold ${submitted ? 'bg-green-50 text-green-800' : 'bg-brand-light text-brand'}`}>
+          {compact && request.isEmergency && <p className="mt-1 text-sm font-semibold text-danger">Emergency request</p>}
+          {!compact && <span className={`mt-1 inline-block rounded-full px-2.5 py-1 text-sm font-semibold ${submitted ? 'bg-green-50 text-green-800' : 'bg-brand-light text-brand'}`}>
             {submitted ? 'Submitted' : 'Details saved'}
-          </span>
+          </span>}
         </div>
       </div>
-      <dl className={`grid gap-5 pt-5 leading-relaxed ${submitted ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-1'}`}>
+      <dl className={`grid ${compact ? 'gap-4 pt-4' : 'gap-5 pt-5'} leading-relaxed ${submitted ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-1'}`}>
         {request.description && <div className="min-w-0">
           <dt className="mb-1 font-semibold text-navy">Problem</dt>
           <dd className="max-h-52 overflow-auto whitespace-pre-wrap">{request.description}</dd>
@@ -37,11 +39,11 @@ export function RepairSummary({ request, categoryName, photo, submitted = false 
           <dd className="whitespace-pre-wrap">{request.detailedAddress}, {request.serviceArea}</dd>
           {request.landmark && <dd className="mt-1 text-muted">Near {request.landmark}</dd>}
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-sm sm:col-span-full">
+        {!compact && <div className="flex flex-wrap items-center gap-2 text-sm sm:col-span-full">
           <dt className="font-semibold text-navy">Priority</dt>
           <dd className={request.isEmergency ? 'font-semibold text-danger' : 'text-muted'}>{request.isEmergency ? 'Urgent help requested' : 'Standard'}</dd>
           {request.isComplexJob && <dd className="rounded-lg bg-page px-2 py-1 font-medium">Complex repair</dd>}
-        </div>
+        </div>}
       </dl>
     </section>
   );
@@ -65,12 +67,12 @@ export function MediaPreview({ item, isVideo, onRemove, disabled }) {
   return (
     <div className="min-w-0 overflow-hidden rounded-xl border border-line bg-white">
       {isVideo
-        ? <video ref={mediaRef} controls preload="metadata" aria-label={`Preview of ${item.file.name}`} className="h-36 w-full bg-page object-contain" />
-        : <img ref={mediaRef} alt={item.file.name} className="aspect-[3/2] w-full bg-page object-cover" />}
-      <div className="px-3 pt-3 pb-1">
-        <p className="truncate text-sm font-semibold text-navy" title={item.file.name}>{item.file.name}</p>
+        ? <video ref={mediaRef} controls preload="metadata" aria-label={`Preview of ${item.file.name}`} className="h-32 w-full bg-page object-contain" />
+        : <img ref={mediaRef} alt={item.file.name} className="h-32 w-full bg-page object-contain" />}
+      <div className="px-3 pt-2">
+        <p className="line-clamp-2 h-10 text-sm font-medium text-navy [overflow-wrap:anywhere]" title={item.file.name}>{item.file.name}</p>
         <div className="flex items-center justify-between gap-2">
-          <p className="text-sm text-muted">{(item.file.size / (1024 * 1024)).toFixed(2)} MB</p>
+          <p className="text-xs text-muted" title={item.file.size.toLocaleString() + ' bytes'}>{formatMediaSize(item.file.size)}</p>
           <button type="button" onClick={() => onRemove(item.id)} disabled={disabled} aria-label={`Remove ${item.file.name}`} className="min-h-11 rounded-lg px-2 py-2 text-sm font-semibold text-danger hover:underline outline-none hover:bg-red-50 focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50">Remove</button>
         </div>
       </div>

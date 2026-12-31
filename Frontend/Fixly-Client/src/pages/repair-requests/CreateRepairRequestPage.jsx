@@ -1,3 +1,4 @@
+import CustomerBack from '../../components/common/CustomerBack.jsx';
 import ServicePhoto from '../../components/common/ServicePhoto.jsx';
 
 import { useEffect, useRef, useState } from 'react';
@@ -22,10 +23,12 @@ import { savedServicePoint, serviceLocationPayload } from '../../utils/serviceLo
 import { isProviderRequestId } from '../../api/providerRequestApi.js';
 import { getMyProfile } from '../../api/profileApi.js';
 import {
-  MAX_IMAGES, MAX_FILE_SIZE, MAX_VIDEO_DURATION, EMERGENCY_TYPES,
+  MAX_IMAGES, MAX_FILE_SIZE, MAX_VIDEO_DURATION, EMERGENCY_TYPES, formatMediaSize,
   categoryFromContext, emergencyFromContext, validateDraft, validateMedia,
   confirmedMedia, confirmedSubmission, readDraftMarker, writeDraftMarker,
 } from '../../utils/repairRequest.js';
+
+const fileLimit = formatMediaSize(MAX_FILE_SIZE);
 
 function getFileExtension(fileName) {
   return fileName.split('.').pop()?.toLowerCase() || '';
@@ -111,7 +114,6 @@ function RepairRequestForm({ userId, resumeId }) {
   const [categoryId, setCategoryId] = useState('');
   const [subcategoryId, setSubcategoryId] = useState('');
   const [description, setDescription] = useState('');
-  const [isComplexJob, setIsComplexJob] = useState(false);
 
   const [serviceArea, setServiceArea] = useState('');
   const [detailedAddress, setDetailedAddress] = useState('');
@@ -124,8 +126,10 @@ function RepairRequestForm({ userId, resumeId }) {
   const locationWrite = useRef(false);
   const [resumeResult, setResumeResult] = useState(null);
   const [resumeAttempt, setResumeAttempt] = useState(0);
-  const [isEmergency, setIsEmergency] = useState(() => !!emergencyFromContext(location.search));
-  const [emergencyType, setEmergencyType] = useState(() => emergencyFromContext(location.search));
+  // The form is keyed by the route search. Clearing the type must never downgrade an emergency.
+  const initialEmergency = emergencyFromContext(location.search);
+  const isEmergency = Boolean(initialEmergency);
+  const [emergencyType, setEmergencyType] = useState(initialEmergency);
 
   const [loadingCategories, setLoadingCategories] = useState(true);
   const [savingDraft, setSavingDraft] = useState(false);
@@ -261,7 +265,7 @@ function RepairRequestForm({ userId, resumeId }) {
 
       if (!file.size) { setMediaError('This photo is empty. Please choose another file.'); return; }
       if (file.size > MAX_FILE_SIZE) {
-        setMediaError(`${file.name} exceeds the 100 MB file-size limit.`);
+        setMediaError(`${file.name} exceeds the ${fileLimit} file-size limit.`);
         return;
       }
     }
@@ -293,7 +297,7 @@ function RepairRequestForm({ userId, resumeId }) {
     }
 
     if (file.size > MAX_FILE_SIZE) {
-      setMediaError('The video exceeds the 100 MB file-size limit.');
+      setMediaError(`The video exceeds the ${fileLimit} file-size limit.`);
       return;
     }
 
@@ -416,7 +420,6 @@ function RepairRequestForm({ userId, resumeId }) {
         categoryId,
         subcategoryId: subcategoryId || null,
         description: description.trim(),
-        isComplexJob,
         isEmergency,
         emergencyType: isEmergency ? emergencyType : null,
         ...serviceLocationPayload({ serviceArea, detailedAddress, landmark, point }),
@@ -552,15 +555,13 @@ function RepairRequestForm({ userId, resumeId }) {
     setCategoryId('');
     setSubcategoryId('');
     setDescription('');
-    setIsComplexJob(false);
     setServiceArea('');
     setDetailedAddress('');
     setLandmark('');
     setPoint(null);
     setEditingLocation(false);
     if (resumeId) navigate(ROUTES.createRepairRequest, { replace: true });
-    setIsEmergency(false);
-    setEmergencyType('');
+    setEmergencyType(initialEmergency);
 
     setSavedDraft(null);
     setSubmissionResult(null);
@@ -582,9 +583,11 @@ function RepairRequestForm({ userId, resumeId }) {
   const primary = `${focus} min-h-13 w-full rounded-xl bg-brand px-5 py-3 text-base font-semibold text-white shadow-sm enabled:hover:bg-navy disabled:cursor-not-allowed disabled:bg-navy-light disabled:text-muted disabled:shadow-none`;
   const secondary = `${focus} inline-flex min-h-11 items-center justify-center rounded-xl border border-line bg-white px-4 py-2 text-sm font-semibold text-brand hover:border-brand hover:bg-brand-light disabled:opacity-50`;
   const textAction = `${focus} inline-flex min-h-11 items-center rounded-md font-semibold text-brand underline underline-offset-4 hover:text-navy disabled:opacity-50`;
-  const picker = 'group flex min-w-0 cursor-pointer flex-col items-center gap-3 rounded-2xl border border-dashed border-brand/50 bg-page px-3 py-5 text-center hover:border-brand hover:bg-brand-light focus-within:ring-2 focus-within:ring-brand focus-within:ring-offset-2 has-disabled:cursor-not-allowed has-disabled:opacity-60';
-  const pickerButton = 'inline-flex min-h-11 items-center justify-center rounded-xl border border-brand/40 bg-white px-4 py-2 font-semibold text-brand group-hover:border-brand';
+  const mediaAction = `${focus} inline-flex min-h-11 items-center justify-center rounded-lg border border-line bg-white px-3 py-2 text-sm font-semibold text-navy hover:border-navy hover:bg-navy-light disabled:opacity-50`;
+  const picker = 'group flex min-w-0 cursor-pointer flex-col items-center gap-2 rounded-xl border border-line bg-page p-4 text-center hover:border-navy/50 focus-within:ring-2 focus-within:ring-brand focus-within:ring-offset-2 has-disabled:cursor-not-allowed has-disabled:opacity-60';
+  const pickerButton = `${mediaAction} gap-2 px-4 group-hover:border-navy`;
   const input = 'mt-2 block min-h-12 w-full min-w-0 max-w-full scroll-mt-24 rounded-xl border border-line bg-white px-3.5 py-3 text-base font-normal text-ink outline-none motion-safe:transition-colors focus:border-brand focus:ring-2 focus:ring-brand/30 aria-invalid:border-danger disabled:bg-page disabled:opacity-60';
+  const videoLabel = videoFile ? 'Video added' : 'Add video';
   const mediaLocked = uploadingMedia || mediaUploaded || checkingVideo || submittingRequest || mediaUncertain || expired;
   const selectedCategory = categories.find(item => item.id === (submissionResult?.request.categoryId || savedDraft?.categoryId || categoryId))?.name || savedDraft?.category?.name || 'Selected service';
   const currentStep = submissionResult ? 4 : editing ? 1 : mediaUploaded && !reviewingFiles ? 3 : savedDraft ? 2 : 1;
@@ -616,6 +619,10 @@ function RepairRequestForm({ userId, resumeId }) {
     : {};
   const validation = field => invalidField === field &&
     <p role="alert" id="request-error" className="mt-2 text-sm font-medium text-danger">{error}</p>;
+  const services = categories.find(category => category.id === categoryId)?.subcategories || [];
+  const linkedService = new URLSearchParams(location.search).get('subcategoryId');
+  // Keep catalog choices available for reminder links and the existing draft editor.
+  const showSpecificService = editingService || services.some(service => service.id === linkedService);
   const serviceFields = (<>
     <fieldset className="min-w-0" disabled={savingDraft}>
       <legend className="text-xl font-bold tracking-tight text-navy">Choose a service *</legend>
@@ -625,7 +632,6 @@ function RepairRequestForm({ userId, resumeId }) {
             <span aria-hidden="true" className="w-1/3 shrink-0 md:w-full"><ServicePhoto name={category.name} size="tile" /></span>
             <span className="min-w-0 flex-1 text-base font-bold text-navy md:p-1">
               {category.name}
-              <span className="mt-1 block text-sm font-normal leading-relaxed text-muted">{category.description || category.subcategories?.slice(0, 2).map(item => item.name).join(', ')}</span>
             </span>
             <input id={index ? `category-${index}` : 'categoryId'} name="categoryId" type="radio" required
               {...errorProps('categoryId')} value={category.id} checked={categoryId === category.id}
@@ -636,35 +642,62 @@ function RepairRequestForm({ userId, resumeId }) {
       </div>
       {validation('categoryId')}
     </fieldset>
-    <div>
+    {showSpecificService && <div>
       <label htmlFor="subcategoryId" className="block min-w-0 text-base font-semibold text-navy">Specific service (optional)
         <select id="subcategoryId" className={input} value={subcategoryId} disabled={savingDraft} onChange={e => setSubcategoryId(e.target.value)}>
           <option value="">General request</option>
-          {categories.find(c => c.id === categoryId)?.subcategories?.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+          {services.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
       </label>
-    </div>
+    </div>}
   </>);
   const locationFields = <ServiceLocationFields serviceArea={serviceArea} address={detailedAddress}
     changeAddress={changeAddress} landmark={landmark} setLandmark={setLandmark} point={point} setPoint={setPoint}
-    disabled={savingDraft || locationSaving} savedAddress={savedAddress} addressError={addressError} addressValidation={validation('detailedAddress')} pinValidation={validation('pin-choice')} invalid={invalidField === 'detailedAddress'} />;
+    disabled={savingDraft || locationSaving} savedAddress={savedAddress} addressError={addressError} addressValidation={validation('detailedAddress')} pinValidation={validation('pin-choice')} invalid={invalidField === 'detailedAddress'}>
+    <div>
+      <label htmlFor="serviceArea" className="text-base font-semibold text-navy">Service area <span className="text-danger" aria-hidden="true">*</span></label>
+      <select id="serviceArea" {...errorProps('serviceArea')} required disabled={savingDraft || locationSaving}
+        value={serviceArea} onChange={event => changeArea(event.target.value)} className={input}>
+        <option value="">Select your area</option>
+        <option value="Islamabad">Islamabad</option>
+        <option value="Rawalpindi">Rawalpindi</option>
+      </select>
+      {validation('serviceArea')}
+    </div>
+  </ServiceLocationFields>;
 
+
+  const fromHistory = location.state?.fromHistory;
+  const fromRequests = resumeId || savedDraft || location.state?.requests;
+  const parent = initialEmergency ? ROUTES.emergency : fromHistory ? ROUTES.history : fromRequests ? ROUTES.requests : ROUTES.dashboard;
+  const parentLabel = initialEmergency ? 'emergency assistance' : fromHistory ? (location.state.repairId ? 'repair details' : 'repair history') : fromRequests ? 'My Requests' : 'home';
+  function checkExit(event) {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const unsaved = draftUncertain || mediaUncertain || (!savedDraft && (description || detailedAddress || landmark || point || categoryId || serviceArea))
+      || (!mediaUploaded && (imageFiles.length || videoFile));
+    if (savingDraft || uploadingMedia || submittingRequest || checkingVideo ||
+        (unsaved && !window.confirm('Leave this request? Unsaved changes will be lost.'))) event.preventDefault();
+  }
 
   return (
-    <section className="mx-auto min-w-0 max-w-[1080px] space-y-6 text-ink [overflow-wrap:anywhere]" aria-labelledby="repair-title">
+    <section className={`mx-auto min-w-0 max-w-[1080px] text-ink [overflow-wrap:anywhere] ${submissionResult ? 'space-y-4' : 'space-y-6'}`} aria-labelledby="repair-title">
+      {submissionResult ? <CustomerBack to={ROUTES.dashboard}>Back to home</CustomerBack>
+        : !editing && (mediaUploaded && !reviewingFiles && !expired
+          ? <CustomerBack disabled={submittingRequest} onClick={() => setReviewingFiles(true)}>Back to saved files</CustomerBack>
+          : <CustomerBack to={parent} state={initialEmergency ? { emergencyType: initialEmergency } : location.state}
+            onClick={checkExit}>Back to {parentLabel}</CustomerBack>)}
       <header className={submissionResult ? 'text-center' : ''}>
         {submissionResult && <span className="mb-3 inline-flex size-16 items-center justify-center rounded-full bg-brand shadow-sm ring-4 ring-brand-light">
           <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12 4 4 10-10" /></svg>
         </span>}
-        <p className="mb-2 text-sm font-semibold uppercase tracking-wider text-brand">Request a service · {submissionResult ? 'Complete' : `Step ${currentStep} of 3`}</p>
         <h1 ref={headingRef} tabIndex={-1} id="repair-title" className="scroll-mt-24 outline-none text-2xl font-bold tracking-tight text-navy sm:text-3xl lg:text-4xl">
-          {submissionResult ? 'Your repair request has been submitted!' : editingService ? 'Change your service' : editingLocation ? 'Update your service location' : reviewingFiles ? 'Saved photos and video' : mediaUploaded ? 'Review your request' : savedDraft ? 'Add photos or a video' : 'Tell us what needs repairing'}
+          {submissionResult ? 'Request submitted successfully!' : editingService ? 'Change your service' : editingLocation ? 'Update your service location' : reviewingFiles ? 'Saved photos and video' : mediaUploaded ? 'Review your request' : savedDraft ? 'Add photos or a video' : 'Request a service'}
         </h1>
         <p className="mt-2 text-base leading-relaxed text-muted">
-          {submissionResult ? 'Your request is now ready for service providers to review.' : editing ? 'Save your changes to return to your draft.' : reviewingFiles ? 'Uploaded files can no longer be changed.' : mediaUploaded ? 'Check the service and address before sending.' : savedDraft ? 'Your repair details are saved. Add at least one photo or video before review.' : 'Choose a service and tell us where you need help. Fields marked * are required.'}
+          {submissionResult ? 'Eligible providers can now review your request and send offers.' : editing ? 'Save your changes to return to your draft.' : reviewingFiles ? 'Uploaded files can no longer be changed.' : mediaUploaded ? 'Check your details before submitting.' : savedDraft ? 'Add at least one photo or video of the problem.' : 'Choose a service and tell us where you need help. Fields marked * are required.'}
         </p>
       </header>
-      <RepairSteps current={currentStep} />
+      {!submissionResult && <RepairSteps current={currentStep} />}
 
       {resumeMessage ? (
         <div className="space-y-3 rounded-xl border border-line bg-white p-5">
@@ -675,23 +708,19 @@ function RepairRequestForm({ userId, resumeId }) {
       ) : submissionResult ? (
         <div className={`${panel} mx-auto max-w-4xl`}>
           <p role="status" className="sr-only">Submitted successfully</p>
-          <RepairSummary photo={<ServicePhoto name={selectedCategory} />} request={{ ...savedDraft, ...submissionResult.request }} categoryName={selectedCategory} submitted />
-          <div className="mt-6 grid gap-3 border-t border-line pt-6 sm:grid-cols-2">
-            <button type="button" className={primary} onClick={() => navigate(`${ROUTES.requests}?request=${encodeURIComponent(submissionResult.request.id)}`)}>View Request</button>
-            <button type="button" className={secondary} onClick={() => navigate(ROUTES.dashboard)}>Go to Dashboard</button>
+          <RepairSummary photo={<ServicePhoto name={selectedCategory} />} request={{ ...savedDraft, ...submissionResult.request }} categoryName={selectedCategory} submitted compact />
+          <div className="mt-5 grid gap-3 sm:grid-cols-2">
+            <button type="button" className={primary} onClick={() => navigate(`${ROUTES.requests}?request=${encodeURIComponent(submissionResult.request.id)}`)}>View request</button>
           </div>
         </div>
       ) : savedDraft ? (
         <div className={editing ? 'space-y-5' : 'grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:gap-6'}>
           <div className={panel}>
-            <RepairSummary photo={<ServicePhoto name={selectedCategory} />} request={savedDraft} categoryName={selectedCategory} />
-            {!editing && !expired && <>
-              <div className="mt-5 flex flex-wrap gap-2 border-t border-line pt-5 [&>button]:grow">
-                {categories.length > 0 && <button type="button" disabled={uploadingMedia || submittingRequest || checkingVideo} className={secondary} onClick={openServiceEditor}>Edit service</button>}
-                <button type="button" disabled={uploadingMedia || submittingRequest || checkingVideo} className={secondary} onClick={openLocationEditor}>Edit service location</button>
-              </div>
-              <p className="mt-3 text-sm leading-relaxed text-muted">You can reopen this draft while it is active.</p>
-            </>}
+            <RepairSummary photo={<ServicePhoto name={selectedCategory} />} request={savedDraft} categoryName={selectedCategory} compact />
+            {!editing && !expired && <div className="mt-4 flex flex-wrap gap-2 [&>button]:grow">
+              {categories.length > 0 && <button type="button" disabled={uploadingMedia || submittingRequest || checkingVideo} className={mediaAction} onClick={openServiceEditor}>Edit service</button>}
+              <button type="button" disabled={uploadingMedia || submittingRequest || checkingVideo} className={mediaAction} onClick={openLocationEditor}>Edit location</button>
+            </div>}
           </div>
           <div className={`${panel} space-y-5`} aria-busy={uploadingMedia || submittingRequest}>
             {editingService && <form className="space-y-4" onSubmit={saveService}>
@@ -700,12 +729,6 @@ function RepairRequestForm({ userId, resumeId }) {
               <button type="button" className={secondary} disabled={savingDraft} onClick={() => { setEditingService(false); setError(''); }}>Cancel service edit</button>
             </form>}
             {editingLocation && <form className="space-y-4" onSubmit={saveDraftLocation} onChange={() => { if (invalidField) setError(''); }}>
-              <label className="block text-base font-semibold text-navy">Service area
-                <select id="serviceArea" {...errorProps('serviceArea')} required className={input} disabled={locationSaving} value={serviceArea} onChange={event => changeArea(event.target.value)}>
-                  <option value="">Select your area</option><option value="Islamabad">Islamabad</option><option value="Rawalpindi">Rawalpindi</option>
-                </select>
-              </label>
-              {validation('serviceArea')}
               {locationFields}
               <div className="flex flex-wrap gap-2">
                 <button type="submit" disabled={locationSaving || expired} className={secondary}>{locationSaving ? 'Saving location…' : 'Save service location'}</button>
@@ -717,32 +740,33 @@ function RepairRequestForm({ userId, resumeId }) {
             {!editing && mediaUncertain && !expired && <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-relaxed text-amber-900">We couldn’t confirm that your photos or video were saved. Some files may already be stored. Reopen the draft to check which files were saved before trying again. <Link className={textAction} to={`${ROUTES.createRepairRequest}?draft=${encodeURIComponent(savedDraft.id)}`} reloadDocument={!!resumeId}>Check saved draft</Link></p>}
 
             {!editing && (!mediaUploaded ? (
-              <section aria-labelledby="media-title" className="space-y-5">
-                <div>
-                  <h2 id="media-title" className="text-xl font-bold tracking-tight text-navy">Show us the problem</h2>
-                  <p className="mt-2 leading-relaxed text-muted">Show the whole area and a close-up of the problem. Check your files before uploading because they can’t be changed later.</p>
-                </div>
-                <div className="grid gap-4 sm:grid-cols-2">
+              <section aria-label="Repair attachments" className="space-y-4">
+                <div className="grid auto-rows-fr gap-3 sm:grid-cols-2">
                   <label className={picker} htmlFor="repairImages">
-                    <span className="rounded-xl bg-brand-light p-3 text-brand"><UploadIcon /></span>
-                    <span className="text-lg font-bold text-navy">Photos</span>
-                    <span id="photos-help" className="flex-1 text-sm leading-relaxed text-muted">Up to 10 JPG, JPEG or PNG files<br />100 MB each</span>
-                    <span className={pickerButton}>Add photos</span>
-                    <input id="repairImages" aria-label="Add photos" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" multiple disabled={mediaLocked} onChange={handleImageSelection} aria-describedby={mediaError ? 'photos-help request-error' : 'photos-help'} className="sr-only" />
+                    <span className={pickerButton}><UploadIcon />Add photos</span>
+                    <span id="photos-help" className="text-sm text-muted">Up to {MAX_IMAGES} photos · JPG, JPEG or PNG</span>
+                    <input id="repairImages" aria-label="Add photos" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" multiple disabled={mediaLocked} onChange={handleImageSelection}
+                      aria-describedby={mediaError ? 'photos-help file-limit request-error' : 'photos-help file-limit'} className="sr-only" />
                   </label>
-                  <label className={picker} htmlFor="repairVideo">
-                    <span className="rounded-xl bg-brand-light p-3 text-brand"><UploadIcon video /></span>
-                    <span className="text-lg font-bold text-navy">Video</span>
-                    <span id="video-help" className="flex-1 text-sm leading-relaxed text-muted">One MP4 up to 5 minutes<br />100 MB maximum</span>
-                    <span className={pickerButton}>Add a video</span>
-                    <input id="repairVideo" aria-label="Add a video" type="file" accept=".mp4,video/mp4" disabled={mediaLocked || !!videoFile} onChange={handleVideoSelection} aria-describedby={mediaError ? 'video-help request-error' : 'video-help'} className="sr-only" />
+                  <label className={videoFile ? `${picker} has-disabled:opacity-100!` : picker} htmlFor="repairVideo">
+                    <span className={pickerButton} role="status">
+                      {videoFile ? <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m4 12 5 5L20 6" /></svg> : <UploadIcon video />}
+                      {videoLabel}
+                    </span>
+                    <span id="video-help" className="text-sm text-muted">1 MP4 video · Up to {MAX_VIDEO_DURATION / 60} minutes</span>
+                    <input id="repairVideo" aria-label={videoLabel} type="file" accept=".mp4,video/mp4" disabled={mediaLocked || !!videoFile} onChange={handleVideoSelection}
+                      aria-describedby={mediaError ? 'video-help file-limit request-error' : 'video-help file-limit'} className="sr-only" />
                   </label>
+                </div>
+                <div className="space-y-1 text-sm leading-relaxed text-muted">
+                  <p id="file-limit">Maximum {fileLimit} per file. Show the area and a close-up of the problem.</p>
+                  <p className="font-medium text-ink">You can’t replace files after uploading.</p>
                 </div>
                 {checkingVideo && <p role="status" className="rounded-xl bg-brand-light p-4 font-medium text-brand">Checking your video…</p>}
                 {!!(imageFiles.length || videoFile) && (
                   <div className="space-y-3">
                     <h3 className="text-base font-semibold text-navy">Selected files <span className="font-normal text-muted">({attachmentCount(imageFiles.length, videoFile)})</span></h3>
-                    <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-2">
+                    <div className="grid max-h-[30rem] grid-cols-1 gap-3 overflow-y-auto p-1 min-[480px]:grid-cols-2">
                       {imageFiles.map(item => <MediaPreview key={item.id} item={item} onRemove={removeImage} disabled={mediaLocked} />)}
                       {videoFile && <MediaPreview item={videoFile} isVideo onRemove={removeVideo} disabled={mediaLocked} />}
                     </div>
@@ -758,32 +782,33 @@ function RepairRequestForm({ userId, resumeId }) {
                     <p className="text-xs">{uploadProgress === null ? 'Please keep this page open.' : `${uploadProgress}% transferred`}</p>
                   </div>
                 )}
-                {mediaError && !mediaUncertain && <p className="text-sm text-muted">Check your selection and try again. Your draft is saved.</p>}
 
-                <button type="button" className={primary} disabled={editingLocation || mediaLocked || (!imageFiles.length && !videoFile)} onClick={handleMediaUpload}>{uploadingMedia ? 'Uploading...' : 'Upload & Continue'}</button>
+                <button type="button" className={primary} disabled={editingLocation || mediaLocked || (!imageFiles.length && !videoFile)} onClick={handleMediaUpload}>{uploadingMedia ? 'Uploading...' : 'Upload & continue'}</button>
               </section>
             ) : (
               <section aria-label="Saved attachments and submission" className="space-y-4">
-                <h2 className="text-xl font-bold tracking-tight text-navy">Attached files</h2>
-                <div role="status" className="font-medium text-muted">Your files are saved: {attachmentCount(savedPhotos, uploadedMediaResult?.video)}.</div>
-                <div className="grid gap-3 min-[480px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-2">
+                <h2 className="flex flex-wrap items-baseline gap-x-2 text-xl font-bold tracking-tight text-navy">
+                  Attached files
+                  <span className="text-sm font-medium tracking-normal text-muted">({attachmentCount(savedPhotos, uploadedMediaResult.video)})</span>
+                </h2>
+                <div className={`grid gap-3 min-[480px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-2 ${reviewingFiles ? '' : 'max-h-96 overflow-y-auto'}`}>
                   {[...uploadedMediaResult.images, uploadedMediaResult.video].filter(Boolean).map((item, index) => {
                     const url = item.fileUrl || item.mediaUrl;
                     const video = index === savedPhotos;
                     const label = video ? 'Repair video' : `Repair photo ${index + 1}`;
                     if (!/^https:\/\//i.test(url)) return <p key={index}>{label} preview unavailable</p>;
                     return video
-                      ? <video key={index} controls preload="metadata" aria-label={label} src={url} className="h-44 w-full rounded-xl bg-page" />
-                      : <a key={index} href={url} target="_blank" rel="noopener noreferrer" className="rounded-xl bg-page focus-visible:ring-2 focus-visible:ring-brand">
-                        <img src={url} alt={label} className={reviewingFiles ? 'w-full rounded-xl' : 'aspect-[3/2] w-full rounded-xl object-cover hover:opacity-90'} />
+                      ? <video key={index} controls preload="metadata" aria-label={label} src={url} className="h-44 w-full min-w-0 rounded-xl bg-page object-contain" />
+                      : <a key={index} href={url} target="_blank" rel="noopener noreferrer" className="min-w-0 rounded-xl bg-page focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand">
+                        <img src={url} alt={label} className="h-44 w-full rounded-xl object-contain" />
                       </a>;
                   })}
                 </div>
                 {reviewingFiles ? <button type="button" className={primary} onClick={() => setReviewingFiles(false)}>Continue to review</button> : <>
-                <button type="button" className={textAction} disabled={submittingRequest} onClick={() => setReviewingFiles(true)}>Back to saved files</button>
-                <h2 id="submit-title" className="border-t border-line pt-5 text-xl font-bold tracking-tight text-navy">Ready to send your request?</h2>
-                <p className="leading-relaxed text-muted">Providers can review your request once you submit it.</p>
-                <button type="button" onClick={handleFinalSubmission} disabled={editingLocation || submittingRequest || expired} className={primary}>{submittingRequest ? 'Submitting...' : 'Submit Request'}</button>
+                  <p className="text-sm leading-relaxed text-muted">Once submitted, eligible providers can review your request and send offers.</p>
+                  <button type="button" onClick={handleFinalSubmission} disabled={editingLocation || submittingRequest || expired} className={primary}>
+                    {submittingRequest ? 'Submitting...' : 'Submit request'}
+                  </button>
                 </>}
               </section>
             ))}
@@ -807,29 +832,22 @@ function RepairRequestForm({ userId, resumeId }) {
               {serviceFields}
               <div>
                 <label htmlFor="description" className="text-base font-semibold text-navy">Describe the problem <span className="text-danger" aria-hidden="true">*</span></label>
-                <textarea id="description" required disabled={savingDraft} rows={5} maxLength={5000} value={description} onChange={event => setDescription(event.target.value)} placeholder="For example, the pipe under my kitchen sink leaks when I turn on the tap." aria-invalid={invalidField === 'description'} aria-describedby={invalidField === 'description' ? 'description-count request-error' : 'description-count'} className={input} />
+                <textarea id="description" required disabled={savingDraft} rows={4} maxLength={5000} value={description} onChange={event => setDescription(event.target.value)} placeholder="For example, the pipe under my kitchen sink leaks when I turn on the tap." aria-invalid={invalidField === 'description'} aria-describedby={invalidField === 'description' ? 'description-count request-error' : 'description-count'} className={input} />
                 <p id="description-count" className="mt-1 flex flex-wrap justify-between gap-2 text-sm text-muted">Include what’s wrong, when it started and what you’ve tried. <span>{description.length}/5000</span></p>
                 {validation('description')}
               </div>
-              <div className="grid gap-5 border-t border-line pt-5 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="serviceArea" className="text-base font-semibold text-navy">Service area <span className="text-danger" aria-hidden="true">*</span></label>
-                  <select id="serviceArea" {...errorProps('serviceArea')} required disabled={savingDraft} value={serviceArea} onChange={event => changeArea(event.target.value)} className={input}><option value="">Select your area</option><option value="Islamabad">Islamabad</option><option value="Rawalpindi">Rawalpindi</option></select>
-                  {validation('serviceArea')}
-                </div>
-                <fieldset className="min-w-0">
-                  <legend className="px-1 text-base font-semibold text-navy">Is this urgent?</legend>
-                  <div className="mt-2 grid grid-cols-2 gap-2 text-base font-semibold text-ink">
-                    <label className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border border-line hover:border-brand focus-within:ring-2 focus-within:ring-brand has-checked:border-brand has-checked:bg-brand-light has-checked:text-brand"><input type="radio" name="isEmergency" checked={!isEmergency} disabled={savingDraft} onChange={() => {setIsEmergency(false);setEmergencyType('');}} className="size-4 accent-brand" />No</label>
-                    <label className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border border-line hover:border-brand focus-within:ring-2 focus-within:ring-brand has-checked:border-brand has-checked:bg-brand-light has-checked:text-brand"><input type="radio" name="isEmergency" checked={isEmergency} disabled={savingDraft} onChange={() => setIsEmergency(true)} className="size-4 accent-brand" />Yes</label>
-                  </div>
-                </fieldset>
-              </div>
-              {isEmergency && <div><label htmlFor="emergencyType" className="text-base font-semibold text-navy">Emergency type <span aria-hidden="true" className="text-danger">*</span></label><select id="emergencyType" {...errorProps('emergencyType')} required disabled={savingDraft} value={emergencyType} onChange={event => setEmergencyType(event.target.value)} className={input}><option value="">Select an emergency type</option>{EMERGENCY_TYPES.map(type => <option key={type.value} value={type.value}>{type.label}</option>)}</select>{validation('emergencyType')}</div>}
+              {isEmergency && <div>
+                <label htmlFor="emergencyType" className="text-base font-semibold text-navy">Emergency type <span aria-hidden="true" className="text-danger">*</span></label>
+                <select id="emergencyType" {...errorProps('emergencyType')} required disabled={savingDraft}
+                  value={emergencyType} onChange={event => setEmergencyType(event.target.value)} className={input}>
+                  <option value="">Select an emergency type</option>
+                  {EMERGENCY_TYPES.map(type => <option key={type.value} value={type.value}>{type.label}</option>)}
+                </select>
+                {validation('emergencyType')}
+              </div>}
               {locationFields}
-              <label className="flex items-start gap-3 rounded-xl bg-page p-4"><input type="checkbox" checked={isComplexJob} disabled={savingDraft} onChange={event => setIsComplexJob(event.target.checked)} className="mt-1 size-5 shrink-0 accent-brand" /><span><span className="block text-base font-semibold text-navy">This may be a complex repair</span><span className="mt-1 block text-sm text-muted">It may need several steps or specialist work.</span></span></label>
               <div className="grid items-center gap-4 border-t border-line pt-6 md:grid-cols-[1fr_16rem]">
-                <p className="text-sm leading-relaxed text-muted">Check your description and urgency before saving. Only the service and location can be edited later. Next, add a photo or video.</p>
+                <p className="text-sm leading-relaxed text-muted">You can’t edit the description{isEmergency && ' or emergency type'} after saving.</p>
                 <button type="submit" disabled={savingDraft || loadingCategories || draftUncertain} className={primary}>{savingDraft ? 'Saving your details...' : 'Save & Continue'}</button>
               </div>
             </form>

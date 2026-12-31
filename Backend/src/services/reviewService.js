@@ -86,18 +86,23 @@ async function validateReview(input, files, multipart) {
     throw new AppError("Choose an integer rating from 1 to 5 stars.", 400);
   }
   const text = input.writtenReview;
-  if (text !== undefined && (typeof text !== "string" || [...text].length > 1000 || text.includes("\0") ||
-      /[\uD800-\uDFFF]/u.test(text))) {
+  if (typeof text !== "string" || [...text.trim()].length < 10) {
+    throw new AppError("Enter at least 10 characters of feedback, excluding surrounding spaces.", 400);
+  }
+  if ([...text].length > 1000 || text.includes("\0") || /[\uD800-\uDFFF]/u.test(text)) {
     throw new AppError("Written feedback can contain up to 1,000 characters.", 400);
   }
-  const writtenReview = text?.trim() || null;
+  const writtenReview = text.trim();
   let tags = input.tags === undefined ? [] : input.tags;
   if (multipart && typeof tags === "string") {
     try { tags = JSON.parse(tags); } catch { throw new AppError("Invalid feedback tags.", 400); }
   } else if (multipart && input.tags !== undefined) {
     throw new AppError("Invalid feedback tags.", 400);
   }
-  if (!Array.isArray(tags) || tags.length > allowedTags.size ||
+  if (!Array.isArray(tags) || !tags.length) {
+    throw new AppError("Select at least one feedback tag.", 400);
+  }
+  if (tags.length > allowedTags.size ||
       tags.some(tag => !allowedTags.has(tag)) || new Set(tags).size !== tags.length) {
     throw new AppError("Choose feedback tags from the available options.", 400);
   }

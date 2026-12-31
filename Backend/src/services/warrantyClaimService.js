@@ -38,10 +38,12 @@ export async function listWarranties(a) {
     const where = { ...owner(a), ...(a.role === 'PROVIDER' && { warranty: { is: { claims: { some: {} } } } }), OR: [{ warrantyDays: { gt: 0 } }, { warranty: { isNot: null } }] };
     const total = await tx.job.count({ where });
     const jobs = await tx.job.findMany({ where, orderBy: [{ confirmedAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * limit, take: limit,
-      include: { request: true, acceptedBid: true, warranty: { include: { claims: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1, include: { evidence: true } } } } } });
+      include: { request: a.role === 'CUSTOMER' ? { select: { customerId: true, categoryNameSnapshot: true, category: { select: { name: true } } } } : true,
+        acceptedBid: true, warranty: { include: { claims: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1, include: { evidence: true } } } } } });
     const now = await instant(tx);
     if (!jobs.every(hasAlignedRelations)) fail('Inconsistent booking relations', 409);
     return { warranties: jobs.map(j => ({ bookingId: j.id, warrantyId: j.warranty?.id ?? null,
+      ...(a.role === 'CUSTOMER' && { serviceName: j.request.categoryNameSnapshot ?? j.request.category?.name }),
       warranty: warrantySnapshot(j, now), legacy: !j.warrantyActivatedAt && Boolean(j.warranty),
       legacyWarranty: !j.warrantyActivatedAt && j.warranty ? { issuedAt: j.warranty.issuedAt, expiresAt: j.warranty.expiresAt, status: j.warranty.status } : null,
       claims: (j.warranty?.claims ?? []).filter(c => c.customerId === j.customerId).map(c => claimView(c, now)) })),

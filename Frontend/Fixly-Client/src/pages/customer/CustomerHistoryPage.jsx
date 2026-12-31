@@ -1,23 +1,30 @@
+import CustomerBack from '../../components/common/CustomerBack.jsx';
 import ServicePhoto from '../../components/common/ServicePhoto.jsx';
 import { useState } from 'react';
 import BookingReviewActions from '../../components/reviews/BookingReviewActions.jsx';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import useCompletedHistory from '../../hooks/useCompletedHistory.js';
 import { completedRepairPresentation } from '../../utils/completedHistory.js';
 import { ROUTES } from '../../utils/routes.js';
 
 export default function CustomerHistoryPage() {
   const navigate = useNavigate();
-  const { userId, records, loading, error, showDetails, detailRecord, detailLoading, detailError, openDetails, closeDetails, refreshReviews } = useCompletedHistory();
+  const { state } = useLocation();
+  const { userId, records, loading, error, showDetails, detailRecord, detailLoading, detailError, openDetails, closeDetails, refreshReviews } = useCompletedHistory(state?.repairId);
   const selectedJob = detailRecord ? completedRepairPresentation(detailRecord) : null;
   const pastRepairs = records.map(record => completedRepairPresentation(record));
   const [claimSelection, setClaimSelection] = useState(null);
-  const [claimReason, setClaimReason] = useState('');
+  const [claimDraft, setClaimDraft] = useState(null);
+  const claimReason = claimDraft?.ownerId === userId && claimDraft?.id === claimSelection?.record.id ? claimDraft?.text ?? '' : '';
   const warrantyClaimModal = claimSelection?.ownerId === userId ? completedRepairPresentation(claimSelection.record) : null;
   const setWarrantyClaimModal = job => setClaimSelection(job && detailRecord ? { ownerId: userId, record: detailRecord } : null);
+  function returnToRepair() {
+    openDetails(claimSelection.record.id);
+    setWarrantyClaimModal(null);
+  }
   const handleClaimWarranty = event => event.preventDefault(); // Submission is not implemented.
   const handleBookAgain = job => navigate(job?.categoryId
-    ? `${ROUTES.createRepairRequest}?categoryId=${encodeURIComponent(job.categoryId)}` : ROUTES.createRepairRequest);
+    ? `${ROUTES.createRepairRequest}?categoryId=${encodeURIComponent(job.categoryId)}` : ROUTES.createRepairRequest, { state: { fromHistory: true, repairId: job.id } });
 
   return (
     <div className="mx-auto max-w-[960px] space-y-6">
@@ -29,7 +36,7 @@ export default function CustomerHistoryPage() {
           <p className="mt-1 text-sm text-muted">View records of your completed jobs, receipts, and warranty coverages.</p>
         </div>
         <Link
-          to={ROUTES.createRepairRequest}
+          state={{ fromHistory: true }} to={ROUTES.createRepairRequest}
           className="inline-block rounded-xl bg-brand px-5 py-2.5 text-center text-sm font-semibold text-white hover:bg-[#1648a0] transition-colors shadow-2xs"
         >
           Book Another Service
@@ -109,19 +116,13 @@ export default function CustomerHistoryPage() {
       {showDetails && (
         <dialog ref={openDialog} aria-labelledby="repair-details" onCancel={event => { event.preventDefault(); closeDetails(); }}
           className="m-auto max-h-[90dvh] w-[calc(100%-2rem)] [&_button]:min-h-11 max-w-[650px] space-y-5 overflow-y-auto rounded-2xl bg-white p-4 text-ink shadow-xl [overflow-wrap:anywhere] backdrop:bg-black/50 sm:p-6 print:max-h-none print:overflow-visible">
+            <CustomerBack onClick={closeDetails}>Back to repair history</CustomerBack>
             <div className="flex items-center justify-between border-b border-line pb-3">
               <div>
                 <ServicePhoto name={selectedJob?.service} />
                 <h2 id="repair-details" className="text-lg font-bold text-navy">Repair Details</h2>
                 <p className="text-xs text-muted" role={detailError ? 'alert' : 'status'}>{detailLoading ? 'Loading repair details...' : detailError || selectedJob?.service || 'Unavailable'}</p>
               </div>
-              <button
-                type="button"
-                onClick={closeDetails}
-                aria-label="Close" className="size-11 shrink-0 text-muted hover:text-navy font-bold text-lg cursor-pointer p-1"
-              >
-                ✕
-              </button>
             </div>
 
             {/* Provider Info Card */}
@@ -184,7 +185,6 @@ export default function CustomerHistoryPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      setClaimReason('');
                       setWarrantyClaimModal(selectedJob);
                       closeDetails();
                     }}
@@ -214,13 +214,6 @@ export default function CustomerHistoryPage() {
                 >
                   Print Receipt
                 </button>
-                <button
-                  type="button"
-                  onClick={closeDetails}
-                  className="rounded-lg bg-navy px-4 py-2 text-xs font-bold text-white hover:bg-[#16406b]"
-                >
-                  Close
-                </button>
               </div>
             </div>
         </dialog>
@@ -228,17 +221,11 @@ export default function CustomerHistoryPage() {
 
       {/* Modal for Warranty Claim */}
       {warrantyClaimModal && (
-        <dialog ref={openDialog} aria-labelledby="warranty-claim" onCancel={event => { event.preventDefault(); setWarrantyClaimModal(null); }}
+        <dialog ref={openDialog} aria-labelledby="warranty-claim" onCancel={event => { event.preventDefault(); returnToRepair(); }}
           className="m-auto max-h-[90dvh] w-[calc(100%-2rem)] [&_button]:min-h-11 max-w-[500px] space-y-5 overflow-y-auto rounded-2xl bg-white p-4 text-ink shadow-xl [overflow-wrap:anywhere] backdrop:bg-black/50 sm:p-6 print:max-h-none print:overflow-visible">
+            <CustomerBack onClick={returnToRepair}>Back to repair details</CustomerBack>
             <div className="flex items-center justify-between border-b border-line pb-3">
               <h2 id="warranty-claim" className="text-lg font-bold text-navy">Submit Warranty Claim</h2>
-              <button
-                type="button"
-                onClick={() => setWarrantyClaimModal(null)}
-                aria-label="Close" className="size-11 shrink-0 text-muted hover:text-navy font-bold text-lg cursor-pointer"
-              >
-                ✕
-              </button>
             </div>
 
             <p className="text-xs text-muted">
@@ -255,7 +242,7 @@ export default function CustomerHistoryPage() {
                 <textarea
                   rows={3}
                   id="claim-reason" value={claimReason}
-                  onChange={(e) => setClaimReason(e.target.value)}
+                  onChange={(e) => setClaimDraft({ ownerId: userId, id: claimSelection.record.id, text: e.target.value })}
                   placeholder="Describe what went wrong with the repair..."
                   className="w-full rounded-xl border border-line p-3 text-xs text-ink outline-none focus:border-brand"
                   required
@@ -266,7 +253,7 @@ export default function CustomerHistoryPage() {
               <div className="flex gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setWarrantyClaimModal(null)}
+                  onClick={() => { setClaimDraft(null); setWarrantyClaimModal(null); }}
                   className="flex-1 rounded-xl border border-line py-2.5 text-xs font-semibold text-muted hover:bg-slate-50 cursor-pointer"
                 >
                   Cancel

@@ -1,3 +1,4 @@
+import { backModule, renderBack } from './helpers/customerBack.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -18,7 +19,7 @@ const layout=moduleUrl(`export default function Layout({children}){return childr
 async function loadPage(name){
  let code=await readFile(new URL(`../src/pages/auth/${name}.jsx`,import.meta.url),'utf8');
  for(const [specifier,url] of Object.entries({
-  react:hooks,'react-hook-form':forms,'react-router-dom':router,'react-redux':redux,
+  '../../components/common/CustomerBack.jsx':backModule,react:hooks,'react-hook-form':forms,'react-router-dom':router,'react-redux':redux,
   '@hookform/resolvers/zod':import.meta.resolve('@hookform/resolvers/zod'),
   '../../components/auth/AuthControls.jsx':moduleUrl("export const inputStyle='',secondaryLink='',submitStyle='';"),
   '../../api/authApi.js':authApiUrl,'../../store/authSlice.js':auth,
@@ -50,7 +51,7 @@ function harness(Page,{email='',user=null}={}){
    control:{},register:()=>({}),handleSubmit:callback=>callback,watch:()=>email,reset:()=>resetCount++,formState:{errors:{},isSubmitting:working>0},
   };},
  };
- function render(){cursor=0;globalThis.recoveryUI=ui;tree=Page();return tree;}
+ function render(){cursor=0;globalThis.recoveryUI=ui;tree=renderBack(Page());return tree;}
  render();
  return {
   render,calls,navigation,actions,

@@ -7,7 +7,7 @@ export async function getBookingReview(bookingId, signal) {
   return data;
 }
 
-export async function submitBookingReview(bookingId, { stars, writtenReview, tags, photos }, key, signal) {
+export async function submitBookingReview(bookingId, { stars, writtenReview, tags, photos }, key, signal, onUploadProgress) {
   const headers = { 'Idempotency-Key': key };
   let body = { stars, writtenReview, tags };
   if (photos.length) {
@@ -18,7 +18,7 @@ export async function submitBookingReview(bookingId, { stars, writtenReview, tag
     photos.forEach(photo => body.append('photos', photo));
     headers['Content-Type'] = undefined;
   }
-  const { data } = await api.post(bookingReviewPath(bookingId), body, { headers, signal });
+  const { data } = await api.post(bookingReviewPath(bookingId), body, { headers, signal, onUploadProgress: photos.length ? onUploadProgress : undefined });
   return data;
 }
 

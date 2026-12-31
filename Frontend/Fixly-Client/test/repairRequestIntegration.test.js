@@ -1,8 +1,9 @@
+import { backModule, renderBack } from './helpers/customerBack.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { transformWithOxc } from 'vite';
-import { categoryFromContext, emergencyFromContext, validateDraft, validateMedia, confirmedSubmission } from '../src/utils/repairRequest.js';
+import { categoryFromContext, emergencyFromContext, validateDraft, validateMedia, formatMediaSize, MAX_FILE_SIZE, confirmedSubmission } from '../src/utils/repairRequest.js';
 
 const url=code=>`data:text/javascript,${encodeURIComponent(code)}`;
 const source=path=>readFile(new URL(path,import.meta.url),'utf8');
@@ -12,34 +13,35 @@ const repairApiUrl=url((await source('../src/api/repairRequestApi.js')).replace(
 const customerRequestsUrl=url((await source('../src/utils/customerRequests.js')).replace("'../api/repairRequestApi.js'",JSON.stringify(repairApiUrl)));
 const profileApiUrl=url((await source('../src/api/profileApi.js')).replace("'./axiosInstance.js'",JSON.stringify(apiUrl)));
 const hooks=url(`export const useState=v=>globalThis.repairUI.useState(v);export const useRef=v=>globalThis.repairUI.useRef(v);export const useEffect=(fn,deps)=>globalThis.repairUI.useEffect(fn,deps);`);
-const router=url(`export const useLocation=()=>globalThis.repairUI.location;export const useNavigate=()=>globalThis.repairUI.navigate;export const Link='a';`);
+const router=url(`export { generatePath } from '${import.meta.resolve('react-router-dom')}';export const useLocation=()=>globalThis.repairUI.location;export const useNavigate=()=>globalThis.repairUI.navigate;export const Link='a';`);
 const redux=url(`const dispatch=()=>{};export const useDispatch=()=>dispatch;export const useSelector=fn=>fn({auth:{user:{id:'customer-1',role:'CUSTOMER',fullName:'Customer'}}});`);
 const auth=url(`export const selectCurrentUser=s=>s.auth.user;export const restoreSession=()=>({type:'restoreSession'});`);
 const progressTransformed=await transformWithOxc(await source('../src/components/ProgressSteps.jsx'),'ProgressSteps.jsx',{jsx:{runtime:'automatic'}});
 const progressUrl=url(progressTransformed.code.replace(/from (["'])react\/jsx-runtime\1/g,`from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`));
-const uiSource=(await source('../src/components/repair-requests/RepairRequestUI.jsx')).replace("'react'",JSON.stringify(import.meta.resolve('react'))).replace("'../ProgressSteps.jsx'",JSON.stringify(progressUrl));
+const uiSource=(await source('../src/components/repair-requests/RepairRequestUI.jsx'))
+ .replace("'../../utils/repairRequest.js'", JSON.stringify(import.meta.resolve('../src/utils/repairRequest.js'))).replace("'react'",JSON.stringify(import.meta.resolve('react'))).replace("'../ProgressSteps.jsx'",JSON.stringify(progressUrl));
 const uiTransformed=await transformWithOxc(uiSource,'RepairRequestUI.jsx',{jsx:{runtime:'automatic'}});
 const uiUrl=url(uiTransformed.code.replace(/from (["'])react\/jsx-runtime\1/g,`from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`));
 const presentation=await import(uiUrl);
 
 const providerApiUrl=url((await source('../src/api/providerRequestApi.js')).replace("'./axiosInstance.js'",JSON.stringify(apiUrl)));
-const locationFields=url(`export default function ServiceLocationFields({address,changeAddress,disabled,savedAddress,addressValidation,pinValidation}){
+const locationFields=url(`export default function ServiceLocationFields({children,address,changeAddress,disabled,savedAddress,addressValidation,pinValidation}){
  const el=(type,props)=>({type,props});
- return el('section',{children:[addressValidation,pinValidation,
+ return el('section',{children:[children,addressValidation,pinValidation,
   el('textarea',{id:'detailedAddress',value:address,disabled,onChange:event=>changeAddress(event.target.value)}),
   savedAddress && el('button',{children:'Use my saved address',onClick:()=>changeAddress(savedAddress)})
  ]});
 }`);
 async function compile(path,extra={}){
  let code=await source(path);
- const mapping={ '../../components/common/ServicePhoto.jsx': url('export default function ServicePhoto(){return null;}'), '../../components/location/ServiceLocationFields.jsx':locationFields,'../../utils/serviceLocation.js':import.meta.resolve('../src/utils/serviceLocation.js'),'../../api/providerRequestApi.js':providerApiUrl,'../../utils/customerRequests.js':customerRequestsUrl,'../../components/repair-requests/RepairRequestUI.jsx':uiUrl,react:hooks,'react-router-dom':router,'react-redux':redux,'../../api/repairRequestApi.js':repairApiUrl,'../../api/profileApi.js':profileApiUrl,'../../store/authSlice.js':auth,'../../utils/routes.js':import.meta.resolve('../src/utils/routes.js'),'../../utils/serviceCategories.js':import.meta.resolve('../src/utils/serviceCategories.js'),'../../utils/repairRequest.js':import.meta.resolve('../src/utils/repairRequest.js'),...extra};
+ const mapping={ '../../components/common/CustomerBack.jsx': backModule, '../../components/common/ServicePhoto.jsx': url('export default function ServicePhoto(){return null;}'), '../../components/location/ServiceLocationFields.jsx':locationFields,'../../utils/serviceLocation.js':import.meta.resolve('../src/utils/serviceLocation.js'),'../../api/providerRequestApi.js':providerApiUrl,'../../utils/customerRequests.js':customerRequestsUrl,'../../components/repair-requests/RepairRequestUI.jsx':uiUrl,react:hooks,'react-router-dom':router,'react-redux':redux,'../../api/repairRequestApi.js':repairApiUrl,'../../api/profileApi.js':profileApiUrl,'../../store/authSlice.js':auth,'../../utils/routes.js':import.meta.resolve('../src/utils/routes.js'),'../../utils/serviceCategories.js':import.meta.resolve('../src/utils/serviceCategories.js'),'../../utils/repairRequest.js':import.meta.resolve('../src/utils/repairRequest.js'),...extra};
  for(const [specifier,target]of Object.entries(mapping))code=code.replace(`'${specifier}'`,JSON.stringify(target));
  const result=await transformWithOxc(code,path,{jsx:{runtime:'automatic'}});
  return (await import(url(result.code.replace(/from (["'])react\/jsx-runtime\1/g,`from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)))).default;
 }
 const Page=await compile('../src/pages/repair-requests/CreateRepairRequestPage.jsx');
 const Emergency=await compile('../src/pages/customer/EmergencyPage.jsx');
-const Dashboard=await compile('../src/pages/customer/CustomerDashboardPage.jsx');
+const Dashboard=await compile('../src/pages/customer/CustomerDashboardPage.jsx', { '../../api/bookingApi.js': url('export const listBookings=async()=>({bookings:[]});') });
 const Marketing=await compile('../src/components/landing/Services.jsx',{
  '../utils/routes.js':import.meta.resolve('../src/utils/routes.js'),
  '../common/ServicePhoto.jsx':url(`export default function Image(){return null;}`),
@@ -84,7 +86,7 @@ function harness(Component=Page,{search='',keepMarker=false,initialResponse,from
   useRef(initial){const index=cursor++;return slots[index]||=( {current:initial});},
   useEffect(callback,deps){const index=cursor++;const old=slots[index];if(!old||deps.some((value,i)=>value!==old.deps[i])){old?.cleanup?.();slots[index]={deps};queue.push(()=>{slots[index].cleanup=callback();});}},
  };
- function render(){cursor=0;queue=[];globalThis.repairUI=ui;tree=Component({});if(Component===Page&&tree)tree=tree.type(tree.props);queue.forEach(run=>run());return tree;}
+ function render(){cursor=0;queue=[];globalThis.repairUI=ui;tree=Component({});if(Component===Page&&tree)tree=renderBack(tree.type(tree.props));queue.forEach(run=>run());return tree;}
  render();
  return {calls,navigation,render,get tree(){return tree;},respond:fn=>{respond=fn;},
   async settle(){await new Promise(resolve=>setTimeout(resolve,0));render();},
@@ -93,8 +95,8 @@ function harness(Component=Page,{search='',keepMarker=false,initialResponse,from
   async fill(){for(const [id,value]of Object.entries(fields))if(['categoryId','description','serviceArea','detailedAddress'].includes(id))this.input(id,value);},
   async save(){const promise=all(tree,node=>node.type==='form')[0].props.onSubmit({preventDefault(){}});render();await promise;render();},
   async selectImage(){const image=new File(['photo'],'test.jpg',{type:'image/jpeg'});await all(tree,node=>node.props?.id==='repairImages')[0].props.onChange({target:{files:[image],value:'x'}});render();},
-  async upload(){const promise=this.button('Upload & Continue').props.onClick();render();await promise;render();},
-  async submit(){const promise=this.button('Submit Request').props.onClick();render();await promise;render();},
+  async upload(){const promise=this.button('Upload & continue').props.onClick();render();await promise;render();},
+  async submit(){const promise=this.button('Submit request').props.onClick();render();await promise;render();},
  };
 }
 
@@ -119,7 +121,7 @@ test('draft creation uses exact payload and blocks repeated clicks',async()=>{
  const handler=all(h.tree,node=>node.type==='form')[0].props.onSubmit;
  const first=handler({preventDefault(){}});await Promise.resolve();await handler({preventDefault(){}});
  assert.equal(h.calls.filter(call=>call.url==='/repair-requests/drafts').length,1);
- assert.deepEqual(JSON.parse(h.calls.at(-1).data),{...fields,landmark:null,latitude:null,longitude:null,locationSource:'MANUAL'});finish({draft});await first;h.render();assert.match(text(h.tree),/Your repair details are saved/);
+ assert.deepEqual(JSON.parse(h.calls.at(-1).data),{...fields,landmark:null,latitude:null,longitude:null,locationSource:'MANUAL'});finish({draft});await first;h.render();assert.match(text(h.tree),/Add at least one photo or video of the problem/);
 });
 test('recoverable draft errors preserve input; uncertain creation blocks blind retry',async()=>{
  const h=harness();await h.settle();await h.fill();h.respond(async()=>{throw {response:{status:400,data:{message:'Invalid address'}}};});await h.save();
@@ -134,28 +136,28 @@ test('media validation matches file type, size, count and nonempty rules',()=>{
 test('uploads multipart images once, reports progress and submits the confirmed request',async()=>{
  const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();
  let finish;h.respond(config=>{config.onUploadProgress?.({loaded:1,total:2});return new Promise(resolve=>{finish=resolve;});});
- const handler=h.button('Upload & Continue').props.onClick;const pending=handler();await Promise.resolve();await handler();h.render();
+ const handler=h.button('Upload & continue').props.onClick;const pending=handler();await Promise.resolve();await handler();h.render();
  assert.equal(h.calls.filter(call=>call.url==='/upload/draft-1/media').length,1);assert.equal(all(h.tree,node=>node.props?.role==='progressbar')[0].props['aria-valuenow'],50);
  const upload=h.calls.at(-1);assert.ok(upload.data instanceof FormData);assert.deepEqual([...upload.data.keys()],['images']);assert.notEqual(upload.headers.get('Content-Type'),'application/json');
  finish({success:true,data:{requestId:'draft-1',images:[{mediaUrl:'https://example.com/photo.jpg'}],video:null}});await pending;h.render();
- let submitFinish;h.respond(()=>new Promise(resolve=>{submitFinish=resolve;}));const submit=h.button('Submit Request').props.onClick;
+ let submitFinish;h.respond(()=>new Promise(resolve=>{submitFinish=resolve;}));const submit=h.button('Submit request').props.onClick;
  const submission=submit();await Promise.resolve();await submit();assert.equal(h.calls.filter(call=>call.url==='/repair-requests/draft-1/submit').length,1);
- submitFinish({request:submitted});await submission;h.render();assert.match(text(h.tree),/repair request has been submitted/);assert.doesNotMatch(text(h.tree),/provider assigned|booking confirmed/i);
+ submitFinish({request:submitted});await submission;h.render();assert.match(text(h.tree),/Request submitted successfully/);assert.doesNotMatch(text(h.tree),/provider assigned|booking confirmed/i);
  assert.equal(storage.has('fixly_repair_customer-1'),false);
 });
 test('unconfirmed media upload cannot be repeated or submitted on the same draft',async()=>{
  const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();h.respond(async()=>{throw new Error('response lost');});await h.upload();
- assert.match(text(h.tree),/Some files may already be stored/);assert.equal(h.button('Upload & Continue').props.disabled,true);assert.equal(h.button('Submit Request'),undefined);
- const count=h.calls.length;await h.button('Upload & Continue').props.onClick();assert.equal(h.calls.length,count);
+ assert.match(text(h.tree),/Some files may already be stored/);assert.equal(h.button('Upload & continue').props.disabled,true);assert.equal(h.button('Submit request'),undefined);
+ const count=h.calls.length;await h.button('Upload & continue').props.onClick();assert.equal(h.calls.length,count);
 });
 test('expired submission disables further submission and retains draft context',async()=>{
  const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();await h.upload();h.respond(async()=>{throw {response:{status:410,data:{message:'Draft expired'}}};});await h.submit();
- assert.match(text(h.tree),/Draft expired|draft has expired/);assert.equal(h.button('Submit Request').props.disabled,true);assert.doesNotMatch(text(h.tree),/draft-1/);
+ assert.match(text(h.tree),/Draft expired|draft has expired/);assert.equal(h.button('Submit request').props.disabled,true);assert.doesNotMatch(text(h.tree),/draft-1/);
 });
 test('unexpected media/submission responses never claim success',async()=>{
  assert.equal(confirmedSubmission({request:{...submitted,id:'another-draft'}},'draft-1'),false);
  assert.equal(confirmedSubmission({request:{...submitted,biddingDeadline:'invalid'}},'draft-1'),false);
- const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();h.respond(async()=>({success:true,data:{requestId:'other',images:[],video:null}}));await h.upload();assert.doesNotMatch(text(h.tree),/Your files are saved/);
+ const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();h.respond(async()=>({success:true,data:{requestId:'other',images:[],video:null}}));await h.upload();assert.doesNotMatch(text(h.tree),/Attached files/);
 });
 test('refresh marker explains interruption without attempting draft retrieval or resumption',async()=>{
  const first=harness();await first.settle();await first.fill();await first.save();
@@ -192,7 +194,7 @@ test('video duration is checked and a valid video uses the exact multipart field
 test('unconfirmed final submission can safely retry using the same request ID',async()=>{
  const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();await h.upload();
  h.respond(async()=>{throw new Error('network');});await h.submit();assert.match(text(h.tree),/may already be available/);
- h.respond(async()=>({request:submitted,alreadySubmitted:true}));await h.submit();assert.match(text(h.tree),/repair request has been submitted/);
+ h.respond(async()=>({request:submitted,alreadySubmitted:true}));await h.submit();assert.match(text(h.tree),/Request submitted successfully/);
  const submissions=h.calls.filter(call=>call.url.endsWith('/submit'));assert.equal(submissions.length,2);assert.equal(submissions[0].url,submissions[1].url);
 });
 
@@ -229,25 +231,38 @@ test('landing definitions contain exactly the eight approved customer-facing lab
 
 test('saved details show a compact read-only summary without exposing a reference and no restart action',async()=>{
  const h=harness();await h.settle();await h.fill();await h.save();
- assert.match(text(h.tree),/Your repair details are saved/);assert.match(text(h.tree),/House 10/);assert.match(text(h.tree),/Plumbing/);
+ assert.match(text(h.tree),/Add at least one photo or video of the problem/);assert.match(text(h.tree),/House 10/);assert.match(text(h.tree),/Plumbing/);
  assert.doesNotMatch(text(h.tree),/draft-1|Request reference/);
  assert.equal(all(h.tree,node=>node.type==='h1'&&text(node).includes('draft-1')).length,0);
  assert.equal(h.button('Start another draft'),undefined);assert.equal(h.button('Start a new request'),undefined);
- assert.equal(all(h.tree,node=>node.type==='form').length,0);assert.equal(h.button('Submit Request'),undefined);
- assert.match(text(h.tree),/reopen this draft while it is active/);
- assert.ok(h.button('Edit service location'));
+ assert.equal(all(h.tree,node=>node.type==='form').length,0);assert.equal(h.button('Submit request'),undefined);
+ assert.doesNotMatch(text(h.tree),/reopen this draft|Step 2 of 3|Details saved|Standard|Show us the problem/);
+ assert.ok(h.button('Edit service'));
+ assert.ok(h.button('Upload & continue').props.disabled);
+ assert.equal(all(h.tree, n => n.props?.id === 'repairVideo')[0].props['aria-label'], 'Add video');
+ assert.ok(h.button('Edit location'));
 });
 
 test('selected photos can be removed before upload and cannot be removed while upload is pending',async()=>{
  const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();
  let preview=all(h.tree,node=>node.type?.name==='MediaPreview')[0];assert.ok(preview);preview.props.onRemove(preview.props.item.id);h.render();
- assert.equal(all(h.tree,node=>node.type?.name==='MediaPreview').length,0);assert.equal(h.button('Upload & Continue').props.disabled,true);
+ assert.equal(all(h.tree,node=>node.type?.name==='MediaPreview').length,0);assert.equal(h.button('Upload & continue').props.disabled,true);
  await h.selectImage();preview=all(h.tree,node=>node.type?.name==='MediaPreview')[0];
- let finish;h.respond(()=>new Promise(resolve=>{finish=resolve;}));const pending=h.button('Upload & Continue').props.onClick();await Promise.resolve();
+ let finish;h.respond(()=>new Promise(resolve=>{finish=resolve;}));const pending=h.button('Upload & continue').props.onClick();await Promise.resolve();
  preview.props.onRemove(preview.props.item.id);h.render();assert.equal(all(h.tree,node=>node.type?.name==='MediaPreview').length,1);
  assert.equal(all(h.tree,node=>node.type?.name==='MediaPreview')[0].props.disabled,true);
  finish({success:true,data:{requestId:'draft-1',images:[{mediaUrl:'https://example.com/photo.jpg'}],video:null}});await pending;h.render();
  assert.equal(h.calls.some(call=>call.method==='delete'),false);
+});
+
+test('friendly media sizes preserve the exact upload boundary', () => {
+ assert.equal(formatMediaSize(1), '1 byte');
+ assert.equal(formatMediaSize(1536), '1.5 KB');
+ assert.equal(formatMediaSize(1572864), '1.5 MB');
+ assert.equal(formatMediaSize(MAX_FILE_SIZE), '100 MB');
+ const photo = {name:'a.jpg', type:'image/jpeg', size:104857600};
+ validateMedia([photo], null);
+ assert.throws(() => validateMedia([{...photo, size:photo.size + 1}], null), /100 MB/);
 });
 
 test('photo picker rejects unsupported, empty, oversized and excessive selections',async()=>{
@@ -265,14 +280,17 @@ test('combined photos and video are confirmed together before final submission',
   const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();
   await all(h.tree,node=>node.props?.id==='repairVideo')[0].props.onChange({target:{files:[new File(['clip'],'repair.mp4',{type:'video/mp4'})],value:'x'}});h.render();
   const video=all(h.tree,node=>node.type?.name==='MediaPreview'&&node.props.isVideo)[0];assert.ok(video);
+  const picker = all(h.tree, node => node.props?.id === 'repairVideo')[0];
+  assert.equal(picker.props['aria-label'], 'Video added');
+  assert.equal(picker.props.disabled, true);
   h.respond(async()=>({success:true,data:{requestId:'draft-1',images:[{mediaUrl:'https://example.com/image.jpg'}],video:{mediaUrl:'https://example.com/video.mp4'}}}));
   await h.upload();assert.deepEqual([...h.calls.at(-1).data.keys()],['images','video']);
-  assert.match(text(h.tree),/Your files are saved/);assert.match(text(h.tree),/1 video/);assert.ok(h.button('Submit Request'));
+  assert.match(text(h.tree),/1 photo and 1 video/);assert.ok(h.button('Submit request'));
  }finally{if(original===undefined)delete globalThis.document;else globalThis.document=original;}
 });
 
 test('completed upload handlers cannot repeat a previously confirmed upload',async()=>{
- const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();const handler=h.button('Upload & Continue').props.onClick;
+ const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();const handler=h.button('Upload & continue').props.onClick;
  await handler();const count=h.calls.length;await handler();assert.equal(h.calls.length,count);
 });
 
@@ -280,30 +298,32 @@ test('authorization/validation submission failures never advance to success',asy
  for(const status of [400,401,403,404]){
   const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();await h.upload();
   h.respond(async()=>{throw {response:{status,data:{message:'Unable to submit this request'}}};});await h.submit();
-  assert.match(text(h.tree),/Unable to submit this request/);assert.equal(h.button('Go to Dashboard'),undefined);assert.ok(h.button('Submit Request'));
+  assert.match(text(h.tree),/Unable to submit this request/);assert.equal(h.button('Back to home'),undefined);assert.ok(h.button('Submit request'));
  }
 });
 
-test('success shows submitted summary, completed steps and request and dashboard navigation',async()=>{
+test('success shows compact summary without steps and request and dashboard navigation',async()=>{
  const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();await h.upload();await h.submit();
  assert.doesNotMatch(text(h.tree),/draft-1|Request reference/);
- assert.match(text(h.tree),/Your repair request has been submitted!/);assert.match(text(h.tree),/Submitted successfully/);
+ assert.match(text(h.tree),/Request submitted successfully!/);assert.match(text(h.tree),/Submitted successfully/);
  assert.equal(all(h.tree,node=>node.props?.['aria-current']==='step').length,0);
- assert.equal(all(h.tree,node=>node.type==='li'&&text(node).includes('completed')).length,3);
- h.button('Go to Dashboard').props.onClick();assert.equal(h.navigation[0][0],'/dashboard');
- h.button('View Request').props.onClick();assert.equal(h.navigation[1][0],'/requests?request=draft-1');
+ assert.equal(all(h.tree,node=>node.type==='li'&&text(node).includes('completed')).length,0);
+ assert.doesNotMatch(text(h.tree),/Standard|Priority|Request a service · Complete/);
+ assert.match(text(h.tree),/Eligible providers can now review your request and send offers/);
+ assert.equal(all(h.tree,n=>n.type==='a' && text(n).trim()==='Back to home')[0].props.to,'/dashboard');
+ h.button('View request').props.onClick();assert.equal(h.navigation[0][0],'/requests?request=draft-1');
  assert.equal(h.button('View My Requests'),undefined);assert.doesNotMatch(text(h.tree),/provider assigned|offer received|bidding activity/i);
 });
 
 test('unknown transfer totals are indeterminate and 100 percent is not upload confirmation',async()=>{
  const h=harness();await h.settle();await h.fill();await h.save();await h.selectImage();let finish;
  h.respond(config=>{config.onUploadProgress({loaded:1});return new Promise(resolve=>{finish=resolve;});});
- const pending=h.button('Upload & Continue').props.onClick();await Promise.resolve();h.render();
+ const pending=h.button('Upload & continue').props.onClick();await Promise.resolve();h.render();
  assert.equal(all(h.tree,node=>node.props?.role==='progressbar')[0].props['aria-valuenow'],undefined);
- assert.doesNotMatch(text(h.tree),/0% transferred|Your files are saved/);
+ assert.doesNotMatch(text(h.tree),/0% transferred|Attached files/);
  h.calls.at(-1).onUploadProgress({loaded:200,total:100});h.render();
- assert.equal(all(h.tree,node=>node.props?.role==='progressbar')[0].props['aria-valuenow'],100);assert.match(text(h.tree),/Finishing up/);assert.equal(h.button('Submit Request'),undefined);
- finish({success:true,data:{requestId:'draft-1',images:[{mediaUrl:'https://example.com/image.jpg'}],video:null}});await pending;h.render();assert.ok(h.button('Submit Request'));
+ assert.equal(all(h.tree,node=>node.props?.role==='progressbar')[0].props['aria-valuenow'],100);assert.match(text(h.tree),/Finishing up/);assert.equal(h.button('Submit request'),undefined);
+ finish({success:true,data:{requestId:'draft-1',images:[{mediaUrl:'https://example.com/image.jpg'}],video:null}});await pending;h.render();assert.ok(h.button('Submit request'));
 });
 
 test('progress and media controls provide accessible states and responsive layout',()=>{
@@ -322,7 +342,7 @@ test('reopens the saved location and replacing the address clears the old coordi
   throw new Error('Unexpected request');
  }});
  await h.settle();
- h.button('Edit service location').props.onClick();
+ h.button('Edit location').props.onClick();
  h.render();
  const locationEditor=()=>all(h.tree,node=>node.type?.name==='ServiceLocationFields')[0];
  assert.equal(locationEditor().props.address,'Stored location');
@@ -354,6 +374,47 @@ test('does not save an unconfirmed pin and sends a confirmed pin with the draft'
  assert.equal(saved.longitude,73.03);
 });
 
+test('standard Step 1 keeps optional catalog detail in Edit service and sends ordinary defaults', async () => {
+ const catalog = categories.map(c => ({ ...c, subcategories: [{ id: 'pipe-service', name: 'Pipe repair' }] }));
+ const h = harness(Page, {initialResponse: async config => {
+  if (config.url.endsWith('/categories')) return {categories: catalog};
+  if (config.url.endsWith('/drafts')) return {draft};
+  return {profile: {customerProfile: {}}};
+ }});
+ await h.settle();
+ await h.fill();
+ assert.equal(text(all(h.tree, node => node.type === 'h1')[0]).trim(), 'Request a service');
+ assert.equal(all(h.tree, node => node.props?.id === 'description')[0].props.rows, 4);
+ assert.doesNotMatch(text(h.tree), /Pipes and leaks|Request a service · Step 1/);
+ assert.doesNotMatch(text(h.tree), /Specific service|Is this urgent|complex repair|emergency type|urgency/i);
+ await h.save();
+ const body = JSON.parse(h.calls.find(c => c.method === 'post').data);
+ assert.equal(body.isEmergency, false);
+ assert.equal(body.emergencyType, null);
+ assert.equal(body.isComplexJob, false);
+ assert.equal(body.subcategoryId, undefined);
+ h.button('Edit service').props.onClick();
+ h.render();
+ assert.match(text(h.tree), /Pipe repair/);
+});
+
+test('dedicated emergency routes retain the emergency flag for all three types', async () => {
+ for (const type of ['GAS_LEAK', 'ELECTRICAL_SPARK', 'FLOODING']) {
+  const h = harness(Page, {search: '?emergencyType=' + type});
+  await h.settle();
+  await h.fill();
+  h.input('emergencyType', '');
+  await h.save();
+  assert.equal(h.calls.some(c => c.method === 'post'), false);
+  h.input('emergencyType', type);
+  await h.save();
+  const body = JSON.parse(h.calls.find(c => c.method === 'post').data);
+  assert.equal(body.isEmergency, true);
+  assert.equal(body.emergencyType, type);
+  assert.match(text(h.tree), /Emergency request/);
+ }
+});
+
 test('maintenance navigation selects an available service and never creates a draft automatically', async () => {
  const catalog = categories.map(c => ({ ...c, subcategories: c.id === 'plumbing-id' ? [{ id: 'pipe-service', name: 'Pipe repair' }] : [] }));
  const h = harness(Page, { search: '?categoryId=plumbing-id&subcategoryId=pipe-service', initialResponse: async config => {
@@ -372,9 +433,13 @@ test('maintenance navigation selects an available service and never creates a dr
 test('maintenance links suppress unavailable services and changing category clears selected service', async () => {
  const h = harness(Page, { search: '?categoryId=plumbing-id&subcategoryId=unavailable' });
  await h.settle();
- assert.equal(all(h.tree, n => n.props?.id === 'subcategoryId')[0].props.value, '');
- h.input('categoryId', 'electrical-id');
- assert.equal(all(h.tree, n => n.props?.id === 'subcategoryId')[0].props.value, '');
+ assert.equal(all(h.tree, n => n.props?.id === 'subcategoryId').length, 0);
+ await h.fill();
+ h.input('category-1', 'electric-id');
+ await h.save();
+ const body = JSON.parse(h.calls.find(c => c.url === '/repair-requests/drafts').data);
+ assert.equal(body.categoryId, 'electric-id');
+ assert.equal(body.subcategoryId, undefined);
 });
 
 const maintenanceApiUrl = url((await source('../src/api/maintenanceApi.js')).replace("'./axiosInstance.js'", JSON.stringify(apiUrl)));
@@ -424,13 +489,18 @@ test('customer preferences require a separate consent choice before enabling ema
  const preferences = {DIRECT:{inApp:true,email:false},RELATED:{inApp:false,email:false},SEASONAL:{inApp:false,email:false}};
  const h = harness(Preferences, {initialResponse:async()=>({preferences})});
  assert.match(text(h.tree), /Loading preferences/); await h.settle();
- assert.match(text(h.tree), /Email reminders are sent when delivery is enabled and capacity is available/);
- assert.match(text(h.tree), /unsubscribe from each email type/);
- const boxes = () => all(h.tree,n=>n.type==='input' && n.props.type==='checkbox');
- assert.equal(boxes()[2].props.disabled,true);
- boxes()[1].props.onChange({target:{checked:true}}); h.render();
- assert.equal(boxes()[2].props.disabled,false);
- await boxes()[2].props.onChange({target:{checked:true}}); h.render();
+ assert.match(text(h.tree), /Email depends on delivery availability and capacity/);
+ assert.match(text(h.tree), /Unsubscribe by turning off email here or using the link in each email/);
+ const consent = () => all(h.tree, n => n.type === 'input' && n.props.type === 'checkbox')[0];
+ const email = () => {
+   const channel = all(h.tree, n => n.props?.label === 'Email notifications')[0];
+   return channel.type(channel.props);
+ };
+ assert.equal(email().props.role, 'switch');
+ assert.equal(email().props.disabled, true);
+ consent().props.onChange({target:{checked:true}}); h.render();
+ assert.equal(email().props.disabled, false);
+ email().props.onClick(); await h.settle();
  const patch = h.calls.find(c=>c.method==='patch');
  assert.deepEqual(JSON.parse(patch.data),{preferences:{DIRECT:{email:true,emailConsent:true}}});
 });
@@ -494,13 +564,13 @@ test('a rejected upload keeps the files and retries against the saved draft', as
   h.respond(async () => { throw { response: { status: 400, data: { message: 'Invalid photo' } } }; });
   await h.upload();
   assert.match(text(h.tree), /Invalid photo/);
-  assert.equal(h.button('Upload & Continue').props.disabled, false);
+  assert.equal(h.button('Upload & continue').props.disabled, false);
   assert.equal(all(h.tree, n => n.type?.name === 'MediaPreview').length, 1);
   h.respond(async () => ({ success: true, data: {
     requestId: draft.id, images: [{ mediaUrl: 'https://example.com/saved.jpg' }], video: null,
   } }));
   await h.upload();
-  assert.ok(h.button('Submit Request'));
+  assert.ok(h.button('Submit request'));
   assert.equal(h.calls.filter(c => c.url === '/upload/draft-1/media').length, 2);
 });
 
@@ -511,9 +581,14 @@ test('review allows service correction and saved file navigation without another
   await h.save();
   await h.selectImage();
   await h.upload();
+  assert.match(text(h.tree), /Check your details before submitting/);
+  assert.match(text(h.tree), /Attached files.*1 photo/);
+  assert.doesNotMatch(text(h.tree), /Step 3 of 3|Details saved|Standard|Your files are saved|Ready to send|reopen this draft/);
+  assert.ok(h.button('Edit location'));
+  assert.ok(all(h.tree, n => n.type === 'img' && n.props.alt === 'Repair photo 1')[0].props.className.includes('object-contain'));
   h.button('Back to saved files').props.onClick();
   h.render();
-  assert.equal(h.button('Submit Request'), undefined);
+  assert.equal(h.button('Submit request'), undefined);
   assert.ok(all(h.tree, n => n.props?.src === 'https://example.com/photo.jpg').length);
   h.button('Continue to review').props.onClick();
   h.render();
@@ -523,7 +598,7 @@ test('review allows service correction and saved file navigation without another
   h.respond(async () => ({ draft: { ...draft, id: 'other' } }));
   await h.save();
   assert.match(text(h.tree), /couldn’t confirm the new service/);
-  assert.equal(h.button('Submit Request'), undefined);
+  assert.equal(h.button('Submit request'), undefined);
   h.respond(async config => ({ draft: { id: draft.id, status: 'DRAFT', ...JSON.parse(config.data) } }));
   await h.save();
   const patch = h.calls.at(-1);
@@ -532,6 +607,6 @@ test('review allows service correction and saved file navigation without another
   assert.deepEqual(JSON.parse(patch.data), { categoryId: 'electric-id', subcategoryId: null });
   assert.match(text(h.tree), /Electrician/);
   assert.match(text(h.tree), /Leaking kitchen pipe/);
-  assert.ok(h.button('Submit Request'));
+  assert.ok(h.button('Submit request'));
   assert.equal(h.calls.filter(c => c.url.endsWith('/media')).length, 1);
 });

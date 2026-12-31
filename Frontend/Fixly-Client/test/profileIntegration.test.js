@@ -216,9 +216,13 @@ test('loaded page renders clean address, read-only email, accessible avatar and 
   let html=renderPage(store);
   assert.match(html,/Actual Customer/);assert.match(html,/customer@example.com/);
   assert.match(html,/<input[^>]*id="email"[^>]*readOnly/i);
-  assert.match(html,/Saved Address/);assert.match(html,/Enter your address/);
-  assert.match(html,/aria-label="Manage profile photo"/);assert.match(html,/aria-expanded="false"/);
-  assert.match(html,/Save Changes/);
+  assert.match(html,/Saved address/);assert.match(html,/Enter your address/);
+  assert.match(html,/Change photo/);assert.match(html,/aria-expanded="false"/);
+  assert.match(html,/Save changes/);
+  assert.match(html,/My Profile/);
+  assert.match(html,/role="tab"[^>]+aria-selected="true"[^>]*>Personal information/);
+  assert.match(html,/type="submit" disabled/);
+  assert.doesNotMatch(html,/Log Out/);
   assert.doesNotMatch(html,/Saved GPS|24\.8|Clear Saved Location|coordinates|5 MiB|Replace Profile Photo|Remove Photo/);
   assert.doesNotMatch(html,/Business \/ Office Name|Contact Person|Residential \(Home|Repair Status Notifications|Add new address/);
   await store.dispatch(profileModule.saveProfile({fullName:'Updated'}));

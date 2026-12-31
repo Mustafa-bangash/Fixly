@@ -1,184 +1,148 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { ROUTES } from '../../utils/routes.js';
 
-// Emergency categories data matching the Fixly Prototype
-const EMERGENCY_GUIDES = {
-  elec: {
-    id: 'elec',
+const guides = [
+  {
+    type: 'ELECTRICAL_SPARK',
     title: 'Electrical sparks or burning smell',
+    icon: 'M14 2 4 14h7l-1 8 10-12h-7z',
     service: 'Electrician',
-    dos: [
-      'Move everyone safely away from the sparking area or smell.',
-      'Switch off the main electricity breaker only if it is completely dry and safe.',
-      'Keep children and pets away from the room.',
-      'If you see flames or smoke, evacuate the premises immediately and call 1122.',
+    action: 'Request Urgent Electrician',
+    steps: [
+      'Move everyone away from the sparks or burning smell. Keep children and pets away.',
+      'If you see smoke or flames, get out, stay out and call 1122 from safety.',
+      'Leave the power shutoff to responders if the main switch is wet, damaged or near the hazard.',
     ],
-    donts: [
-      'Do NOT touch exposed wires, burning sockets, or wet surfaces.',
-      'Do NOT throw water on an electrical fire under any circumstances.',
+    warnings: [
+      'Never use water on an electrical fire.',
+      'Do not touch exposed wires, hot sockets or nearby wet surfaces.',
+      'Do not use the faulty equipment again until an electrician has checked it.',
     ],
   },
-  gas: {
-    id: 'gas',
+  {
+    type: 'GAS_LEAK',
     title: 'Gas smell or leak',
-    service: 'Appliance / Gas Technician',
-    dos: [
-      'Open all doors and windows immediately to ventilate the area.',
-      'Turn off the main gas valve at the meter or cylinder if safe.',
-      'Evacuate everyone outside into fresh air.',
-      'Do not attempt to fix a leaking gas pipe or cylinder yourself.',
+    icon: 'M12 2c1 6-8 8-8 13a8 8 0 0 0 16 0c0-3-1-6-4-8 0 2-1 3-2 4 1-4 0-7-2-9Z M12 14c0 2-3 3-3 5a3 3 0 0 0 6 0c0-2-2-3-3-5Z',
+    action: 'Request Urgent Repair',
+    steps: [
+      'Get everyone outside into fresh air immediately. Move well away from the building.',
+      'From a safe distance, call 1122 and notify your gas supplier.',
+      'Stay outside until emergency responders say it is safe to return.',
     ],
-    donts: [
-      'Do NOT turn any electrical light switches or appliances ON or OFF (sparks can ignite gas).',
-      'Do NOT use matchsticks, lighters, or use mobile phones near the smell.',
+    warnings: [
+      'Do not use a phone, smoke or light matches or lighters near the leak.',
+      'Do not switch lights or appliances on or off. A spark can ignite gas.',
+      'Do not delay leaving to open windows or reach a valve. Never try to repair a pipe or cylinder yourself.',
     ],
   },
-  water: {
-    id: 'water',
-    title: 'Flooding or water near electric wiring',
+  {
+    type: 'FLOODING',
+    title: 'Flooding or water near wiring',
+    icon: 'M12 2c-2 3-5 6-5 9a5 5 0 0 0 10 0c0-3-3-6-5-9Z M2 20q2-2 5 0t5 0 5 0 5 0',
     service: 'Plumber',
-    dos: [
-      'Turn off the main water supply valve immediately.',
-      'Turn off the main power switch ONLY if you can reach the switchboard without stepping in water.',
-      'Move electronics and valuables to higher ground.',
+    action: 'Request Urgent Plumbing Help',
+    steps: [
+      'Move people and pets to higher, dry ground without crossing floodwater.',
+      'For a burst pipe, shut off the water only if you can do so safely from a dry place.',
+      'Ask a qualified electrician to isolate the power and check the wiring before power is restored.',
     ],
-    donts: [
-      'Do NOT touch power plugs or electrical switches with wet hands.',
-      'Do NOT walk through standing water if electric wires or cords are submerged.',
+    warnings: [
+      'Stay out of standing water. Submerged wires or cords can make it live.',
+      'Do not touch plugs, switches or appliances with wet hands or while standing in water.',
+      'Do not go back for electronics or valuables. Move belongings higher only if safe before water reaches them.',
     ],
   },
-};
+];
+
+function icon(path, style = '') {
+  return <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={'shrink-0 ' + style}>
+    <path d={path} />
+  </svg>;
+}
+
+function Instructions({ title, items, warning = false }) {
+  return <div>
+    <h3 className="text-lg font-semibold text-navy">{title}</h3>
+    <ul className="mt-3 space-y-3">
+      {items.map(item => <li key={item} className="flex items-start gap-2.5">
+        {warning ? icon('m6 6 12 12M6 18 18 6', 'mt-0.5 size-5 text-danger')
+          : icon('m4 12 5 5L20 6', 'mt-0.5 size-5 text-green-700')}
+        <span>{item}</span>
+      </li>)}
+    </ul>
+  </div>;
+}
 
 export default function EmergencyPage() {
   const navigate = useNavigate();
-  // Selected emergency type (defaults to electrical)
-  const [selectedKey, setSelectedKey] = useState('elec');
-  const activeGuide = EMERGENCY_GUIDES[selectedKey];
+  // Wait for an explicit choice so an unrelated hazard never gets a default repair.
+  const { state } = useLocation();
+  const [selected, setSelected] = useState(guides.find(guide => guide.type === state?.emergencyType) ?? null);
+
+  function requestRepair() {
+    const params = new URLSearchParams({ emergencyType: selected.type });
+    if (selected.service) params.set('service', selected.service);
+    navigate(ROUTES.createRepairRequest + '?' + params);
+  }
 
   return (
-    <div className="mx-auto max-w-[800px] space-y-6">
-      
-      {/* Back button */}
-      <div>
-        <button
-          type="button"
-          onClick={() => navigate(ROUTES.dashboard)}
-          className="text-sm font-semibold text-muted hover:text-navy cursor-pointer"
-        >
-          ← Back to Dashboard
-        </button>
-      </div>
+    <div className="mx-auto max-w-[900px] space-y-5 text-base leading-6 text-ink sm:space-y-6">
+      <h1 className="text-2xl font-semibold tracking-tight text-navy sm:text-4xl">Emergency assistance</h1>
 
-      {/* Main Header */}
-      <div>
-        <span className="inline-block rounded-full bg-red-100 px-3 py-1 text-xs font-bold text-danger uppercase tracking-wider mb-2">
-          Emergency Safety Protocol
-        </span>
-        <h1 className="text-2xl sm:text-3xl font-bold text-navy">
-          Immediate Emergency Guidance
-        </h1>
-        <p className="mt-1 text-sm text-muted">
-          Follow these critical safety steps before a technician arrives.
-        </p>
-      </div>
-
-      {/* Red Alert Banner */}
-      <div className="rounded-xl border-l-4 border-danger bg-red-50 p-4 sm:p-5">
-        <h2 className="text-base font-bold text-danger flex items-center gap-2">
-          <span>⚠️</span> Life Safety First
-        </h2>
-        <p className="mt-1 text-xs sm:text-sm text-red-900 leading-relaxed">
-          If there is active fire, heavy smoke, strong gas accumulation, or structural danger, 
-          <strong> evacuate the building immediately</strong> and call emergency services (Rescue 1122).
-        </p>
-      </div>
-
-      {/* Emergency Type Selector Tabs */}
-      <div>
-        <h3 className="text-sm font-bold text-navy mb-2">Select your emergency:</h3>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          {Object.values(EMERGENCY_GUIDES).map((guide) => (
-            <button
-              key={guide.id}
-              type="button"
-              onClick={() => setSelectedKey(guide.id)}
-              className={`rounded-xl border p-3.5 text-left text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
-                selectedKey === guide.id
-                  ? 'border-danger bg-red-50 text-danger shadow-xs'
-                  : 'border-line bg-white text-ink hover:border-slate-400'
-              }`}
-            >
-              {guide.title}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Checklist Card: Do's and Don'ts */}
-      <div className="rounded-xl border border-line bg-white p-6 shadow-2xs space-y-6">
+      <section aria-labelledby="safety-title" className="grid items-center gap-x-6 gap-y-3 rounded-2xl border border-red-200 bg-red-50 p-4 sm:p-6 md:grid-cols-[1fr_auto]">
         <div>
-          <h2 className="text-lg font-bold text-navy">
-            {activeGuide.title}
+          <h2 id="safety-title" className="flex items-center gap-2 text-lg font-bold text-danger">
+            {icon('M10.3 4a2 2 0 0 1 3.4 0l8 14A2 2 0 0 1 20 21H4a2 2 0 0 1-1.7-3zM12 9v5m0 3v.2')}
+            Your safety comes first
           </h2>
-          <p className="text-xs text-muted">Recommended technician: {activeGuide.service}</p>
+          <p className="mt-2">If there’s fire, smoke, a gas leak or danger of collapse, leave immediately if you can do so safely.
+            {' '}<strong>Call 1122 from a safe place.</strong> Never use a phone near a gas leak.</p>
         </div>
+        <a href="tel:1122" className="inline-flex min-h-12 items-center justify-center gap-2 rounded-lg bg-danger px-6 font-bold text-white hover:bg-red-900 focus-visible:outline-offset-4">
+          {icon('M6 3H4a2 2 0 0 0-2 2c1 9 8 16 17 17a2 2 0 0 0 2-2v-3l-5-2-2 2a16 16 0 0 1-7-7l2-2-2-5Z')}
+          Call 1122
+        </a>
+        <p className="text-sm leading-5 md:col-span-2">Fixly arranges repairs. A repair request does not contact or replace emergency services.</p>
+      </section>
 
-        {/* Immediate DO'S */}
-        <div>
-          <h3 className="text-sm font-bold text-green-700 flex items-center gap-1.5 mb-2.5">
-            <span>✓</span> DO THIS NOW (Immediately)
-          </h3>
-          <ul className="space-y-2 text-xs sm:text-sm text-ink font-medium">
-            {activeGuide.dos.map((item, index) => (
-              <li key={index} className="flex items-start gap-2.5 bg-green-50/60 p-2.5 rounded-lg border border-green-200">
-                <span className="text-green-600 font-bold">✓</span>
-                <span>{item}</span>
-              </li>
-            ))}
-          </ul>
+      <section aria-labelledby="hazard-title">
+        <h2 id="hazard-title" className="mb-3 text-lg font-semibold text-navy">What’s happening?</h2>
+        <div role="group" aria-labelledby="hazard-title" className="grid auto-rows-fr gap-3 sm:grid-cols-3">
+          {guides.map(guide => {
+            const active = selected === guide;
+            return <button key={guide.type} type="button" aria-pressed={active} aria-controls="safety-guide"
+              onClick={() => setSelected(guide)}
+              className="flex min-h-16 items-center gap-3 rounded-xl border border-line bg-white p-3 text-left font-semibold leading-snug text-navy hover:border-navy/50 focus-visible:outline-offset-4 aria-pressed:border-navy aria-pressed:bg-navy-light aria-pressed:ring-1 aria-pressed:ring-navy sm:flex-wrap sm:justify-between sm:p-4 lg:flex-nowrap">
+              {icon(guide.icon)}
+              <span className="flex-1 sm:order-last sm:basis-full lg:order-none lg:basis-0">{guide.title}</span>
+              <span aria-hidden="true" className={'grid size-5 shrink-0 place-items-center rounded-full ' + (active ? 'bg-navy text-white' : 'border border-slate-400')}>
+                {active && icon('m4 12 5 5L20 6', 'size-4')}
+              </span>
+            </button>;
+          })}
         </div>
+      </section>
 
-        {/* Critical DONT'S */}
-        <div>
-          <h3 className="text-sm font-bold text-danger flex items-center gap-1.5 mb-2.5">
-            <span>✕</span> DO NOT DO THIS (Strictly avoid)
-          </h3>
-          <ul className="space-y-2 text-xs sm:text-sm text-ink font-medium">
-            {activeGuide.donts.map((item, index) => (
-              <li key={index} className="flex items-start gap-2.5 bg-red-50/60 p-2.5 rounded-lg border border-red-200">
-                <span className="text-danger font-bold">✕</span>
-                <span>{item}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        {/* Action Button */}
-        <div className="pt-4 border-t border-line flex flex-col sm:flex-row gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              const emergencyType = { elec: 'ELECTRICAL_SPARK', gas: 'GAS_LEAK', water: 'FLOODING' }[selectedKey];
-              // Gas emergencies do not imply a particular service category.
-              const service = { elec: 'Electrician', water: 'Plumber' }[selectedKey];
-              const params = new URLSearchParams({ emergencyType });
-              if (service) params.set('service', service);
-              navigate(`${ROUTES.createRepairRequest}?${params}`);
-            }}
-            className="flex-1 rounded-xl bg-danger py-3 text-center text-sm sm:text-base font-bold text-white hover:bg-red-700 transition-colors shadow-xs cursor-pointer"
-          >
-            Request Urgent {activeGuide.service} Help
-          </button>
-          <a
-            href="tel:1122"
-            className="rounded-xl border-2 border-slate-300 px-6 py-3 text-center text-sm font-bold text-navy hover:bg-navy-light transition-colors"
-          >
-            Call Rescue 1122
-          </a>
-        </div>
+      <div id="safety-guide">
+        <p className="sr-only" role="status">{selected && 'Safety guidance for ' + selected.title + ' is shown below.'}</p>
+        {selected && <>
+          <section aria-label={selected.title} className="grid gap-5 rounded-2xl border border-line bg-white p-4 sm:p-6 md:grid-cols-2 md:gap-8">
+            <Instructions title="What to do" items={selected.steps} />
+            <Instructions title="What to avoid" items={selected.warnings} warning />
+          </section>
+          <section className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-line pt-5">
+            <div>
+              <h2 className="text-lg font-semibold text-navy">Need professional repair assistance?</h2>
+              <p className="mt-1 text-muted">Request an urgent repair once the situation is safe.</p>
+            </div>
+            <button type="button" onClick={requestRepair} className="min-h-12 rounded-lg bg-brand px-5 py-3 font-semibold text-white hover:bg-navy max-sm:w-full">
+              {selected.action}
+            </button>
+          </section>
+        </>}
       </div>
-
     </div>
   );
 }

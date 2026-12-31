@@ -44,7 +44,7 @@ export const createBookingReview = reviewHandler(async (req, res) => {
   if (multipart) await new Promise((resolve, reject) => upload(req, res, error => {
     if (!error) return resolve();
     if (error.code === "LIMIT_FILE_SIZE") return reject(new AppError("Each photo must be 5 MB or smaller.", 413));
-    return reject(new AppError("Send a rating, optional feedback and up to 5 photos.", 400));
+    return reject(new AppError("Send a rating, written feedback, at least one tag and up to 5 optional photos.", 400));
   }));
   const result = await submitBookingReview(context, req.body, req.files ?? [], multipart);
   return res.status(result.replayed ? 200 : 201).json(result);

@@ -42,7 +42,8 @@ export default function useCustomerMessages({ role = 'CUSTOMER', conversationId 
   const [historyAttempt, setHistoryAttempt] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const [list, setList] = useState({ ownerId: null, items: [], error: '', attempt: -1 });
-  const [selection, setSelection] = useState({ ownerId: null, id: null });
+  const [selection, setSelection] = useState(!provider && conversationId
+    ? { ownerId: user?.id, id: conversationId } : { ownerId: null, id: null });
   const [history, setHistory] = useState({ ownerId: null, id: null, messages: [], error: '', attempt: -1 });
   const categoryCache = useRef({ ownerId: null, categories: new Map() });
 
@@ -163,7 +164,10 @@ export default function useCustomerMessages({ role = 'CUSTOMER', conversationId 
         const permitted = conversation.status === 'OPEN' && (job === null ? requestOpen :
           job?.customerId === conversation.customerId && job?.providerId === conversation.providerId);
         reconcileMessages(result.messages);
-        setHistory(previous => ({ ownerId: user.id, id: selectedId, attempt, revision: historyAttempt, permitted, preBooking: job === null, cancelled: status === 'CANCELLED' && job === null, completeWindow: result.messages.length < 100, error: '',
+        setHistory(previous => ({ ownerId: user.id, id: selectedId, attempt, revision: historyAttempt, permitted, preBooking: job === null, cancelled: status === 'CANCELLED' && job === null, completeWindow: result.messages.length < 100 ||
+            (!provider && previous.ownerId === user.id && previous.id === selectedId && previous.attempt === attempt && previous.loadedStart),
+          loadedStart: previous.ownerId === user.id && previous.id === selectedId && previous.attempt === attempt && previous.loadedStart,
+          error: '',
           messages: mergeMessages(result.messages, previous.ownerId === user.id && previous.id === selectedId && previous.attempt === attempt ? previous.messages : []),
         }));
         const latest = result.messages.at(-1);
@@ -186,6 +190,18 @@ export default function useCustomerMessages({ role = 'CUSTOMER', conversationId 
   }, [user?.id, selectedId, requestId, attempt, historyAttempt, dispatch, reconcileMessages, receiveMessage,
     ownerField, counterpartField, counterpartId, provider]);
 
+  async function loadEarlier(signal) {
+    const before = history.messages[0].id;
+    const { messages } = await getConversationMessages(selectedId, { before, signal });
+    if (signal.aborted) return;
+    if (!messages.every(row => validMessage(row) && row.conversationId === selectedId &&
+      [user.id, counterpartId].includes(row.senderId))) throw new Error('Invalid earlier messages');
+    setHistory(previous => previous.ownerId === user.id && previous.id === selectedId &&
+      previous.attempt === attempt && previous.messages[0]?.id === before
+      ? { ...previous, loadedStart: messages.length < 100, completeWindow: messages.length < 100, messages: mergeMessages(messages, previous.messages) }
+      : previous);
+  }
+
   const awaitingFirstReply = provider && historyMatches && history.permitted && history.preBooking &&
     !history.messages.some(message => message.senderId === counterpartId);
   // A full page may omit an older customer reply. Let the server decide in that case.
@@ -198,6 +214,8 @@ export default function useCustomerMessages({ role = 'CUSTOMER', conversationId 
     listLoading: !listMatches,
     listError: listMatches ? list.error : '',
     retryList: listMatches && list.retryable ? reloadList : null,
+    reloadList, reconcileHistory,
+    loadEarlier: !provider && historyAuthorized && history.messages.length >= 100 && !history.completeWindow ? loadEarlier : null,
     historyLoading: Boolean(selectedId && !historyMatches),
     historyError: selectedId && historyMatches ? history.error : '',
     retryHistory: historyMatches && history.retryable ? reconcileHistory : null,

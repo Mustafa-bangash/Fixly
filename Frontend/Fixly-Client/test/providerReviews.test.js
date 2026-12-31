@@ -174,34 +174,40 @@ test('provider changes hide stale performance and ignore delayed old responses',
   h.unmount();
 });
 
-test('customer skips without a write, returns later, then submits only stars and opens the read-only saved review', async () => {
+test('customer skips without a write, returns later, then submits without photos and opens the read-only saved review', async () => {
   let persisted = eligible;
   let changes = 0;
   const respond = config => {
     if (config.method === 'get') return persisted;
-    assert.deepEqual(JSON.parse(config.data), { stars: 5, writtenReview: '', tags: [] });
+    assert.deepEqual(JSON.parse(config.data), { stars: 5, writtenReview: 'Great work', tags: ['ON_TIME'] });
     assert.match(config.headers.get('Idempotency-Key'), /^[a-f0-9-]{36}$/);
-    persisted = { eligible: false, review: saved };
-    return { review: saved };
+    const review = { ...saved, ...JSON.parse(config.data) };
+    persisted = { eligible: false, review };
+    return { review };
   };
   const first = harness(ReviewForm, { bookingId }, respond);
   await first.settle();
-  first.click('Skip for Now');
-  assert.doesNotMatch(first.text, /Rate & Review/);
+  first.click('Skip for now');
+  assert.doesNotMatch(first.text, /Write a review/);
   assert.deepEqual(first.calls.map(call => call.method), ['get']);
   first.unmount();
 
   const returned = harness(ReviewForm, { bookingId, onSaved: () => { changes += 1; } }, respond);
   await returned.settle();
-  returned.click('Rate & Review');
-  assert.match(returned.text, /Other customers can see/);
-  assert.ok(returned.find('button', node => text(node) === 'Submit Review').props.disabled);
+  returned.click('Write a review');
+  assert.match(returned.text, /Published reviews and photos are public/);
+  assert.ok(returned.find('button', node => text(node) === 'Submit review').props.disabled);
   const stars = nodes(returned.find('form'), node => node.type === 'input' && node.props.type === 'radio');
   stars[4].props.onChange();
+  returned.find('textarea').props.onChange({ target: { value: 'Great work' } });
+  returned.find('input', node => node.props.value === 'ON_TIME').props.onChange();
   returned.render();
   await returned.find('form').props.onSubmit({ preventDefault() {} });
   returned.render();
   assert.equal(changes, 1);
+  assert.match(returned.text, /Review submitted · 5 out of 5/);
+  returned.click('View Review');
+  await returned.settle();
   assert.match(returned.text, /★★★★★.*Verified booking/);
   assert.equal(returned.find('form'), undefined);
   returned.click('Hide Review');
@@ -211,7 +217,102 @@ test('customer skips without a write, returns later, then submits only stars and
   returned.unmount();
 });
 
-test('customer submits optional text, tags and photos together and retries the same upload key', async () => {
+test('all star values and feedback tags keep their original values without a default rating', async () => {
+  const values = ['QUALITY_WORK', 'ON_TIME', 'CLEAR_COMMUNICATION', 'PROFESSIONAL',
+    'POOR_QUALITY', 'LATE_ARRIVAL', 'POOR_COMMUNICATION', 'UNPROFESSIONAL'];
+  for (let rating = 1; rating <= 5; rating++) {
+    const h = harness(ReviewForm, { bookingId }, config => {
+      if (config.method === 'get') return eligible;
+      assert.deepEqual(JSON.parse(config.data), { stars: rating, writtenReview: '1234567890', tags: values });
+      return { review: { ...saved, stars: rating, tags: values } };
+    });
+    await h.settle();
+    h.click('Write a review');
+    const radios = nodes(h.find('form'), node => node.props?.type === 'radio');
+    assert.equal(radios.length, 5);
+    assert.ok(radios.every(node => !node.props.checked));
+    assert.match(h.text, /Select a rating/);
+    radios[rating - 1].props.onChange();
+    h.render();
+    const meaning = ['Very poor', 'Poor', 'Average', 'Good', 'Excellent'][rating - 1];
+    assert.ok(h.text.includes(`${rating} ${rating === 1 ? 'star' : 'stars'} — ${meaning}`));
+    h.find('textarea').props.onChange({ target: { value: '1234567890' } });
+    h.render();
+    for (const value of values) {
+      h.find('input', node => node.props.value === value).props.onChange();
+      h.render();
+    }
+    const submit = h.find('form').props.onSubmit;
+    await Promise.all([submit({ preventDefault() {} }), submit({ preventDefault() {} })]);
+    h.render();
+    assert.equal(h.calls.filter(call => call.method === 'post').length, 1);
+    assert.match(h.text, new RegExp('Review submitted · ' + rating + ' out of 5'));
+    h.unmount();
+  }
+});
+
+test('rating, ten trimmed characters and at least one tag are required together', async () => {
+  const h = harness(ReviewForm, { bookingId }, () => eligible);
+  await h.settle();
+  h.click('Write a review');
+  const disabled = () => h.find('button', node => text(node) === 'Submit review').props.disabled;
+  const feedback = value => {
+    h.find('textarea').props.onChange({ target: { value } });
+    h.render();
+  };
+  const toggle = () => {
+    h.find('input', node => node.props.value === 'LATE_ARRIVAL').props.onChange();
+    h.render();
+  };
+  toggle();
+  feedback('  1234567890  ');
+  assert.ok(disabled());
+  h.find('input', node => node.props.type === 'radio').props.onChange();
+  h.render();
+  assert.equal(disabled(), false);
+  for (const value of ['', '  \n\t ', '  123456789  ']) {
+    feedback(value);
+    assert.ok(disabled());
+    await h.find('form').props.onSubmit({ preventDefault() {} });
+    h.render();
+    assert.match(h.text, /Enter at least 10 characters/);
+  }
+  feedback('x'.repeat(1000));
+  assert.equal(disabled(), false);
+  toggle();
+  assert.ok(disabled());
+  assert.match(h.text, /Select at least one feedback tag/);
+  await h.find('form').props.onSubmit({ preventDefault() {} });
+  assert.equal(h.calls.length, 1);
+  h.click('Skip for now');
+  assert.equal(h.find('form'), undefined);
+  h.unmount();
+});
+
+test('photo removal releases the preview and overlong feedback cannot be sent', async () => {
+  const h = harness(ReviewForm, { bookingId }, () => eligible);
+  await h.settle();
+  h.click('Write a review');
+  h.find('input', node => node.props.type === 'radio').props.onChange();
+  h.render();
+  h.find('input', node => node.props.type === 'file').props.onChange({
+    target: { files: [new File(['fixture'], 'photo.webp', { type: 'image/webp' })] },
+  });
+  h.render();
+  const preview = h.find('img').props.src;
+  assert.equal(await (await fetch(preview)).text(), 'fixture');
+  h.click('Remove');
+  await assert.rejects(fetch(preview));
+  h.find('textarea').props.onChange({ target: { value: 'x'.repeat(1001) } });
+  h.render();
+  await h.find('form').props.onSubmit({ preventDefault() {} });
+  h.render();
+  assert.match(h.text, /1,000 characters/);
+  assert.equal(h.calls.length, 1);
+  h.unmount();
+});
+
+test('customer submits text, tags and optional photos together and retries the same upload key', async () => {
   let attempt = 0;
   const detailed = { ...saved, writtenReview: 'Really helpful', tags: ['QUALITY_WORK'],
     photos: [{ url: 'https://example.invalid/signed-review' }] };
@@ -225,7 +326,7 @@ test('customer submits optional text, tags and photos together and retries the s
     return { review: detailed };
   });
   await h.settle();
-  h.click('Rate & Review');
+  h.click('Write a review');
   const chosen = nodes(h.find('form'), node => node.type === 'input' && node.props.type === 'radio')[4];
   chosen.props.onChange();
   h.render();
@@ -236,7 +337,7 @@ test('customer submits optional text, tags and photos together and retries the s
   const select = file => h.find('input', node => node.props.type === 'file').props.onChange({ target: { files: [file] } });
   select(new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'oversized.jpg'));
   h.render();
-  assert.match(h.text, /Select up to 5 photos/);
+  assert.match(h.text, /Each photo must be 5 MB/);
   select(new File(['fixture'], 'repair.jpg', { type: 'image/jpeg' }));
   h.render();
   await h.find('form').props.onSubmit({ preventDefault() {} });
@@ -246,6 +347,8 @@ test('customer submits optional text, tags and photos together and retries the s
   h.render();
   const [, first, retry] = h.calls;
   assert.equal(first.headers.get('Idempotency-Key'), retry.headers.get('Idempotency-Key'));
+  assert.match(h.text, /Review submitted · 5 out of 5/);
+  h.click('View Review');
   assert.match(h.text, /Really helpful.*Quality work/);
   assert.equal(h.find('img').props.src, detailed.photos[0].url);
   h.unmount();
@@ -277,13 +380,28 @@ test('customer-facing provider summary updates from the refreshed rating and can
     assert.equal(config.url, `/providers/${providerId}/reviews`);
     return { rating: { average: 5, count: 1 }, pagination: { totalPages: 1 }, reviews: [saved] };
   });
+  assert.doesNotMatch(h.text, /New Provider|jobs completed|Loading provider performance/);
+  h.click('View provider details');
   assert.match(h.text, /Loading provider performance/);
   await h.settle();
   assert.match(h.text, /New Provider.*2 jobs completed/);
   h.render({ provider: { ...provider, rating: { average: 5, count: 1 } } });
   assert.match(h.text, /★ 5 · 1 review/);
-  h.click('View Customer Reviews');
+  assert.match(h.text, /Customer reviews/);
   await h.settle();
   assert.match(h.text, /★★★★★.*Verified booking/);
+  h.unmount();
+});
+
+test('offer details show the customer empty state only after a successful reviews read', async () => {
+  const { default: ProviderReviewList } = await import(list);
+  const h = harness(ProviderReviewList, { providerId, offerDetails: true }, config => {
+    assert.equal(config.url, `/providers/${providerId}/reviews`);
+    return { rating: { average: null, count: 0 }, pagination: { totalPages: 0 }, reviews: [] };
+  });
+  assert.match(h.text, /Loading reviews/);
+  await h.settle();
+  assert.match(h.text, /No reviews yet/);
+  assert.equal(h.find('svg').props['aria-hidden'], 'true');
   h.unmount();
 });

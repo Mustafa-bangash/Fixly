@@ -70,7 +70,7 @@ export default function CustomerAlerts({ userId, role = 'customer' }) {
   const unread = result ? result.unreadCount + result.caseUnreadCount + result.emergencies.unreadCount : 0;
   return <div ref={root} className="relative">
     <button ref={trigger} type="button" aria-expanded={open} onClick={() => { setOpen(!open); if (!open) refresh(1); }} className="min-h-10 rounded-lg border border-line px-3 py-2 text-sm">
-      Alerts {result && !error && <span aria-label={unread + ' unread notifications'}>({unread})</span>}
+      Alerts {result && !error && (role !== 'customer' || unread > 0) && <span aria-label={unread + ' unread notifications'}>({unread})</span>}
     </button>
     {open && <div role="region" aria-label={role === 'provider' ? 'Provider notifications' : 'Customer notifications'} className="absolute right-0 z-30 mt-2 max-h-[75vh] w-[min(22rem,calc(100vw-2rem))] space-y-3 overflow-y-auto rounded-xl border border-line bg-white p-4 shadow-lg">
       <div className="flex justify-between"><strong>Notifications</strong><button type="button" onClick={() => { setOpen(false); trigger.current?.focus(); }} aria-label="Close notifications">✕</button></div>

@@ -1,3 +1,4 @@
+import { backModule, renderBack } from './helpers/customerBack.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -44,7 +45,7 @@ async function load(relative) {
   let code = await readFile(new URL(`../src/${relative}.jsx`, import.meta.url), 'utf8');
   code = code.replaceAll('setInterval(', 'globalThis.providerUI.setInterval(').replaceAll('clearInterval(', 'globalThis.providerUI.clearInterval(');
   for (const [specifier, url] of Object.entries({
-    react: hooks, 'react-hook-form': forms, 'react-router-dom': router, 'react-redux': redux,
+    react: hooks,'../../components/common/CustomerBack.jsx': backModule,  'react-hook-form': forms, 'react-router-dom': router, 'react-redux': redux,
     '@hookform/resolvers/zod': import.meta.resolve('@hookform/resolvers/zod'),
     '../../api/authApi.js': authApiUrl, '../../store/authSlice.js': auth,
     '../../schemas/authSchemas.js': import.meta.resolve('../src/schemas/authSchemas.js'),
@@ -122,7 +123,7 @@ function harness(Page, { role = 'provider', location = {}, authState = {}, pendi
   };
   function render() {
     cursor = 0; globalThis.providerUI = ui; ui.email = values.email || '';
-    tree = Page({ role });
+    tree = renderBack(Page({ role }));
     while (effects.length) effects.shift()();
     return tree;
   }
@@ -435,11 +436,11 @@ test('recovery email request preserves generic privacy response and allows immed
   const h = harness(Recover); h.respond(async () => ({ message: genericRecovery })); await h.submit({ email: ' PROVIDER@example.com ' });
   assert.equal(h.calls[0].url, '/auth/provider/recover-registration'); assert.deepEqual(JSON.parse(h.calls[0].data), { email: 'provider@example.com' });
   assert.match(text(h.tree), /If an eligible pending registration exists/); assert.doesNotMatch(text(h.tree), /We sent|account exists|email has been sent/);
-  await h.click('I already have a recovery secret'); assert.match(text(h.tree), /Recovery secret/);
+  await h.click('I already have recovery instructions'); assert.match(text(h.tree), /Recovery secret/);
   h.respond(async () => pendingResponse()); await h.submit(recoveryInput); assert.equal(h.calls[1].url, '/auth/provider/recover-registration/confirm');
 });
 test('cross-device recovery confirmation sends only secret/new password and rotates into OTP without authentication', async () => {
-  const h = harness(Recover); await h.click('I already have a recovery secret'); await h.submit(recoveryInput);
+  const h = harness(Recover); await h.click('I already have recovery instructions'); await h.submit(recoveryInput);
   assert.deepEqual(JSON.parse(h.calls[0].data), { recoveryToken: recoveryInput.recoveryToken, newPassword: recoveryInput.newPassword }); assert.equal(h.calls[0].withCredentials, true);
   assert.equal(h.navigation[0][0], '/verify-email?role=provider'); assert.equal(h.navigation[0][1].state.pendingRegistration, true);
   assert.deepEqual(h.actions[0].payload, { email: '', role: 'provider' }); assert.equal(didAuthenticate(h), false);
@@ -448,11 +449,11 @@ test('cross-device recovery confirmation sends only secret/new password and rota
   assert.equal(verify.navigation[0][0], ROUTES.providerLogin); assert.equal(didAuthenticate(verify), false);
 });
 for (const label of ['Invalid recovery secret', 'Recovery secret expired']) test(`${label} leaves recovery retryable without success`, async () => {
-  const h = harness(Recover); await h.click('I already have a recovery secret'); h.respond(async () => reject(400, label)); await h.submit(recoveryInput);
-  assert.match(text(h.tree), new RegExp(label)); assert.equal(h.navigation.length, 0); assert.equal(h.actions.length, 0); assert.ok(all(h.tree, node => node.type === 'input' && node.props.id === 'recoveryToken').length);
+  const h = harness(Recover); await h.click('I already have recovery instructions'); h.respond(async () => reject(400, label)); await h.submit(recoveryInput);
+  assert.match(text(h.tree), /Invalid or expired recovery secret\. Check your email or request new instructions\./); assert.equal(h.navigation.length, 0); assert.equal(h.actions.length, 0); assert.ok(all(h.tree, node => node.type === 'input' && node.props.id === 'recoveryToken').length);
 });
 test('malformed recovery secrets/URLs and invalid new passwords never reach the API', async () => {
-  const h = harness(Recover); await h.click('I already have a recovery secret');
+  const h = harness(Recover); await h.click('I already have recovery instructions');
   for (const recoveryToken of ['', 'bad', 'https://example.invalid/recover?token=' + 'a'.repeat(64), 'A'.repeat(64)]) await h.submit({ ...recoveryInput, recoveryToken });
   await h.submit({ ...recoveryInput, newPassword: 'é'.repeat(37), confirmPassword: 'é'.repeat(37) });
   await h.submit({ ...recoveryInput, confirmPassword: 'DifferentPassword!' }); assert.equal(h.calls.length, 0);
@@ -461,11 +462,11 @@ test('recovery uses the exact UTF-8 password policy and preserves entered passwo
   for (const [newPassword, valid] of [['x'.repeat(7), false], ['x'.repeat(72), true], ['é'.repeat(36), true], ['é'.repeat(37), false]]) {
     assert.equal(providerRegistrationRecoverySchema.safeParse({ ...recoveryInput, newPassword, confirmPassword: newPassword }).success, valid);
   }
-  const h = harness(Recover); await h.click('I already have a recovery secret'); const newPassword = '  NewPassword123!  ';
+  const h = harness(Recover); await h.click('I already have recovery instructions'); const newPassword = '  NewPassword123!  ';
   await h.submit({ ...recoveryInput, newPassword, confirmPassword: newPassword }); assert.equal(JSON.parse(h.calls[0].data).newPassword, newPassword);
 });
 test('recovery network failures, malformed successes and rate limits never establish pending/auth state', async () => {
-  const h = harness(Recover); await h.click('I already have a recovery secret'); h.respond(async () => { throw new Error('Network failure'); });
+  const h = harness(Recover); await h.click('I already have recovery instructions'); h.respond(async () => { throw new Error('Network failure'); });
   await h.submit(recoveryInput); assert.equal(h.navigation.length, 0); assert.match(text(h.tree), /check your connection/);
   h.respond(async () => ({})); await h.submit(recoveryInput); assert.equal(h.actions.length, 0);
   h.respond(async () => { throw { response: { status: 429, data: { message: 'Please wait' }, headers: { 'retry-after': '120' } } }; });
@@ -473,7 +474,7 @@ test('recovery network failures, malformed successes and rate limits never estab
   h.tick(120); h.respond(async () => pendingResponse()); await h.submit(recoveryInput); assert.equal(h.navigation.length, 1);
 });
 test('recovery duplicate submissions and stale completion are ignored', async () => {
-  const h = harness(Recover); await h.click('I already have a recovery secret'); let finish;
+  const h = harness(Recover); await h.click('I already have recovery instructions'); let finish;
   h.respond(() => new Promise(resolve => { finish = resolve; })); const first = h.submit(recoveryInput); await h.flush(); const second = h.submit(recoveryInput); await h.flush();
   assert.equal(h.calls.length, 1); h.unmount(); finish(pendingResponse()); await Promise.all([first, second]); assert.equal(h.navigation.length, 0); assert.equal(h.actions.length, 0);
 });
@@ -498,7 +499,7 @@ test('recovery does not consume or echo query-string credentials or claim email 
 });
 test('switching recovery steps preserves request cooldown but never carries secrets back to the email form', async () => {
   const h = harness(Recover); h.respond(async () => ({ message: genericRecovery })); await h.submit({ email: 'provider@example.com' });
-  await h.click('I already have a recovery secret'); await h.click('Request a new recovery email');
+  await h.click('I already have recovery instructions'); await h.click('Request a new recovery email');
   const before = h.calls.length; await h.submit({ email: 'provider@example.com' }); assert.equal(h.calls.length, before);
   assert.equal(all(h.tree, node => node.type === 'input' && node.props.id === 'recoveryToken').length, 0);
   h.tick(60); await h.submit({ email: 'provider@example.com' }); assert.equal(h.calls.length, before + 1);

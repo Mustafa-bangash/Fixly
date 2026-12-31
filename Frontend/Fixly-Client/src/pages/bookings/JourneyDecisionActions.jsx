@@ -21,24 +21,27 @@ const actions = {
     submit: 'Confirm Arrival',
   },
   confirm: {
-    label: 'Confirm Provider Identity',
+    label: 'Confirm identity',
     title: 'Confirm the provider’s identity?',
     description: 'Confirm that the person who arrived is the assigned provider. This decision is final.',
     submit: 'Confirm Identity',
   },
   mismatch: {
-    label: 'Report Identity Mismatch',
+    label: 'Report mismatch',
     title: 'Report an identity mismatch?',
     description: 'This sends a report to Fixly and blocks repair start for this booking.',
     submit: 'Submit Report',
   },
 };
 
-export default function JourneyDecisionActions({ bookingId, role, button, onSuccess, onFailure, completion = false }) {
+export default function JourneyDecisionActions({ bookingId, role, button, onSuccess, onFailure, completion = false, identityReady }) {
   const dialog = useRef(null);
   const request = useRef(null);
   const [action, setAction] = useState(completion ? 'complete' : role === 'provider' ? 'arrival' : 'confirm');
   const [pending, setPending] = useState(false);
+  const identity = !completion && role === 'customer';
+  const choice = 'min-h-12 rounded-lg border px-3 py-2 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2';
+  const confirmStyle = identityReady ? 'border-brand bg-brand text-white hover:bg-navy' : 'border-navy/40 text-navy hover:bg-page';
   const copy = actions[action];
   const needsReason = action === 'mismatch' || action === 'concern';
   useEffect(() => () => request.current?.abort(), []);
@@ -82,9 +85,12 @@ export default function JourneyDecisionActions({ bookingId, role, button, onSucc
   }
 
   return (
-    <div className="flex flex-wrap gap-2">
+    <div className={identity || completion ? 'grid gap-3 sm:grid-cols-2' : 'flex flex-wrap gap-2'}>
       {(completion ? ['complete', 'concern'] : role === 'provider' ? ['arrival'] : ['confirm', 'mismatch']).map(key =>
-        <button key={key} type="button" className={button} onClick={() => open(key)}>{actions[key].label}</button>)}
+        <button key={key} type="button" className={identity
+          ? `${choice} ${key === 'mismatch' ? 'border-danger text-danger hover:bg-page' : confirmStyle}`
+          : key === 'complete' ? `${choice} border-brand bg-brand text-white hover:bg-navy`
+            : key === 'concern' ? `${choice} border-navy/40 text-navy hover:bg-page` : button} onClick={() => open(key)}>{actions[key].label}</button>)}
       <dialog ref={dialog} aria-labelledby="journey-decision-title"
         className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-line bg-white p-5 text-ink backdrop:bg-black/50"
         onCancel={event => { if (request.current) event.preventDefault(); }}>

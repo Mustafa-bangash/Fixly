@@ -1,3 +1,4 @@
+import CustomerBack from '../../components/common/CustomerBack.jsx';
 import { useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -44,6 +45,7 @@ export default function ForgotPasswordPage() {
 
   return (
     <AuthLayout plain>
+      {role === 'customer' && <CustomerBack to={loginRoute} className="mb-4">Back to sign in</CustomerBack>}
       <h1 className="text-[30px] leading-tight font-bold tracking-tight text-navy sm:text-4xl">
         Reset your password
       </h1>
@@ -86,12 +88,12 @@ export default function ForgotPasswordPage() {
           </form>
         </>
       )}
-      <Link to={loginRoute} className={`${secondaryLink} mt-4 gap-2 text-[15px]`}>
+      {role === 'provider' && <Link to={loginRoute} className={`${secondaryLink} mt-4 gap-2 text-[15px]`}>
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M20 12H4m7-7-7 7 7 7" />
         </svg>
         Back to sign in
-      </Link>
+      </Link>}
     </AuthLayout>
   );
 }

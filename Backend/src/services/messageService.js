@@ -18,6 +18,7 @@ export async function sendMessage({
   userId,
   role,
   content,
+  notifyInbox,
   tokenVersion,
   expiresAt,
 }) {
@@ -40,7 +41,7 @@ export async function sendMessage({
 
   for (let attempt = 1; ; attempt++) {
     try {
-      return await prisma.$transaction(async (tx) => {
+      const { message, customerId } = await prisma.$transaction(async (tx) => {
         const access = { conversationId, userId, role };
         const { requestId } = await getAccessibleConversation(access, tx);
         // A Job insert takes a foreign-key lock on its RepairRequest. FOR UPDATE
@@ -78,15 +79,19 @@ export async function sendMessage({
           data: { updatedAt: new Date() },
         });
 
-        return tx.message.create({
-          data: { conversationId, senderId: userId, content: cleanContent },
+        const message = await tx.message.create({
+          data: { conversationId, senderId: userId, content: cleanContent, customerUnread: role === "PROVIDER" },
+          omit: { customerUnread: true },
           include: {
             sender: {
               select: { id: true, fullName: true, profilePhotoUrl: true },
             },
           },
         });
+        return { message, customerId: conversation.customerId };
       }, { isolationLevel: "ReadCommitted" });
+      if (role === 'PROVIDER') notifyInbox?.(customerId);
+      return message;
     } catch (error) {
       if (error?.code !== "P2034") throw error;
       if (attempt === 3) throw new AppError("Unable to send the message right now. Please try again.", 503);
@@ -103,6 +108,7 @@ export async function getConversationMessages({
   userId,
   role,
   limit = DEFAULT_MESSAGE_LIMIT,
+  before,
 }) {
   if (!conversationId) {
     throw new AppError("Conversation ID is required", 400);
@@ -119,9 +125,20 @@ export async function getConversationMessages({
     ? Math.min(Math.max(Number(limit), 1), 100)
     : DEFAULT_MESSAGE_LIMIT;
 
+  let older;
+  if (before !== undefined) {
+    if (role !== 'CUSTOMER' || typeof before !== 'string' || !before) throw new AppError('Invalid history cursor');
+    const anchor = await prisma.message.findFirst({
+      where: { conversationId, id: before }, select: { sentAt: true },
+    });
+    if (!anchor) throw new AppError('Message unavailable', 404);
+    older = [{ sentAt: { lt: anchor.sentAt } }, { sentAt: anchor.sentAt, id: { lt: before } }];
+  }
   const messages = await prisma.message.findMany({
+    omit: { customerUnread: role !== 'CUSTOMER' },
     where: {
       conversationId: conversation.id,
+      ...(older && { OR: older }),
     },
     orderBy: [
       { sentAt: "desc" },

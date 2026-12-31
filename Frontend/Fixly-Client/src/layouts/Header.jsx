@@ -1,3 +1,5 @@
+import CustomerNotifications from '../components/notifications/CustomerNotifications.jsx';
+import { useMessageUnread } from '../hooks/useMessageUnread.js';
 import CustomerAlerts from '../components/notifications/CustomerAlerts.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
@@ -14,6 +16,8 @@ export default function Header() {
   const user = useSelector(selectCurrentUser);
   const isAuthenticated = useSelector(selectIsAuthenticated);
   const isProvider = isAuthenticated && user?.role === 'PROVIDER';
+
+  const unread = useMessageUnread(isAuthenticated && user?.role === 'CUSTOMER' ? user.id : null);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
@@ -107,6 +111,8 @@ export default function Header() {
           onClick={() => setProfileDropdownOpen(false)}
           className={`flex min-h-11 items-center rounded-lg px-3 text-sm font-semibold ${current ? 'bg-brand-light text-brand' : 'text-ink hover:bg-page'}`}>
           {label}
+          {to === ROUTES.messages && unread?.total > 0 && <span className="ml-2 min-w-5 rounded-full bg-brand px-1.5 text-center text-xs leading-5 text-white"
+            aria-label={unread.total + ' unread messages'}>{unread.total}</span>}
         </Link>
       );
     }
@@ -119,7 +125,7 @@ export default function Header() {
           <nav aria-label="Main" className="hidden whitespace-nowrap lg:flex">{primary.map(destination)}</nav>
           <div className="flex items-center gap-1 sm:gap-3">
             <div className="[&>div>button]:min-h-11 [&>div>button]:whitespace-nowrap [&>div>button]:font-semibold [&>div>button]:text-navy max-sm:[&>div>button]:px-2 max-sm:[&_[role=region]]:fixed max-sm:[&_[role=region]]:right-4">
-              <CustomerAlerts key={user?.id} userId={user?.id} role="customer" />
+              <CustomerNotifications key={user?.id} userId={user?.id} role="customer" />
             </div>
             <Link to={ROUTES.emergency} aria-label="Emergency" className="flex size-11 items-center justify-center gap-2 rounded-lg border border-danger/40 text-sm font-semibold text-danger hover:bg-danger hover:text-white sm:w-auto sm:px-3">
               <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">

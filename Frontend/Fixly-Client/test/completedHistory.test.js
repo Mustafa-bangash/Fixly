@@ -1,3 +1,4 @@
+import { backModule, renderBack } from './helpers/customerBack.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -19,7 +20,7 @@ for (const [specifier, target] of Object.entries({ react: hooks, 'react-redux': 
 const hookUrl = url(hookSource);
 const source = await read('../src/pages/customer/CustomerHistoryPage.jsx');
 let code = source;
-for (const [specifier, target] of Object.entries({ '../../components/common/ServicePhoto.jsx': url('export default function ServicePhoto(){return null;}'),  '../../components/reviews/BookingReviewActions.jsx': url('export default function BookingReviewActions() { return null; }'), react: hooks, 'react-router-dom': url("export const Link='a';export const useNavigate=()=>globalThis.historyUI.navigate;"), '../../hooks/useCompletedHistory.js': hookUrl, '../../utils/completedHistory.js': utilsUrl, '../../utils/routes.js': import.meta.resolve('../src/utils/routes.js') })) code = code.replace(`'${specifier}'`, JSON.stringify(target));
+for (const [specifier, target] of Object.entries({ '../../components/common/CustomerBack.jsx': backModule, '../../components/common/ServicePhoto.jsx': url('export default function ServicePhoto(){return null;}'),  '../../components/reviews/BookingReviewActions.jsx': url('export default function BookingReviewActions() { return null; }'), react: hooks, 'react-router-dom': url("export const Link='a';export const useLocation=()=>({});export const useNavigate=()=>globalThis.historyUI.navigate;"), '../../hooks/useCompletedHistory.js': hookUrl, '../../utils/completedHistory.js': utilsUrl, '../../utils/routes.js': import.meta.resolve('../src/utils/routes.js') })) code = code.replace(`'${specifier}'`, JSON.stringify(target));
 const transformed = await transformWithOxc(code, 'CustomerHistoryPage.jsx', { jsx: { runtime: 'automatic' } });
 const { default: Page } = await import(url(transformed.code.replace(/from (["'])react\/jsx-runtime\1/g, `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)));
 const rawText = node => typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(rawText).join(' ') : node?.props ? rawText(node.props.children) : '';
@@ -49,7 +50,7 @@ function harness({ records = [fixture()], respond } = {}) {
     useState(initial) { const index = cursor++; if (!(index in slots)) slots[index] = initial; return [slots[index], next => { slots[index] = typeof next === 'function' ? next(slots[index]) : next; }]; },
     useEffect(callback, deps) { const index = cursor++; const old = slots[index]; if (!old || deps.some((value, i) => value !== old.deps[i])) { old?.cleanup?.(); const effect = { deps }; slots[index] = effect; effects.push(() => { effect.cleanup = callback(); }); } },
   };
-  function render() { cursor = 0; effects = []; globalThis.historyUI = ui; tree = Page(); effects.forEach(run => run()); return tree; }
+  function render() { cursor = 0; effects = []; globalThis.historyUI = ui; tree = renderBack(Page()); effects.forEach(run => run()); return tree; }
   render();
   return { calls, actions, navigation, ui, render, get tree() { return tree; }, get prints() { return prints; }, respond(fn) { response = fn; },
     async settle() { await new Promise(resolve => setTimeout(resolve, 0)); render(); },
@@ -88,7 +89,7 @@ test('non-completed requests and missing completed jobs are never displayed as c
 test('detail uses selected request UUID internally with the completed-history selector', async () => {
   const h = harness(); await h.settle(); h.click('View Details'); assert.match(text(h.tree), /Loading repair details/); assert.equal(h.button('Print Receipt').props.disabled, true); await h.settle();
   assert.equal(h.calls.at(-1).url, `/repair-requests/${uuid}`); assert.deepEqual(h.calls.at(-1).params, { history: 'completed' });
-  assert.equal(all(h.tree, node => node.type?.name === 'BookingReviewActions')[0].props.bookingId, `job-${uuid}`); assert.match(text(h.tree), /Fixture service address, Islamabad/); h.click('Close'); assert.equal(h.button('Print Receipt'), undefined); h.unmount();
+  assert.equal(all(h.tree, node => node.type?.name === 'BookingReviewActions')[0].props.bookingId, `job-${uuid}`); assert.match(text(h.tree), /Fixture service address, Islamabad/); h.click('Back to repair history'); assert.equal(h.button('Print Receipt'), undefined); h.unmount();
 });
 test('internal request and job UUIDs remain hidden in the table and both modals', async () => {
   const h = harness(); await h.settle(); assert.equal(text(h.tree).includes(uuid), false); assert.equal(text(h.tree).includes('FX-'), false);
@@ -159,15 +160,15 @@ test('late detail responses cannot overwrite a newly selected completed repair',
   let finish;
   const second = fixture(secondId); second.description = 'Second repaired door'; second.completedJob.provider.fullName = 'Second Booked Provider';
   const h = harness({ records: [fixture(), second], respond: (config, fallback) => config.url === `/repair-requests/${uuid}` ? new Promise(resolve => { finish = resolve; }) : fallback(config) });
-  await h.settle(); h.click('View Details'); await h.settle(); h.click('Close'); h.click('View Details', 1); await h.settle();
+  await h.settle(); h.click('View Details'); await h.settle(); h.click('Back to repair history'); h.click('View Details', 1); await h.settle();
   finish({ request: fixture() }); await h.settle(); assert.match(text(h.tree), /Second Booked Provider/); assert.match(text(h.tree), /Second repaired door/);
   assert.equal(h.calls.find(call => call.url.endsWith(uuid)).signal.aborted, true); h.unmount();
 });
-test('detail failures and inaccessible records keep Close usable and never expose cached paid details', async () => {
+test('detail failures and inaccessible records keep the return control usable and never expose cached paid details', async () => {
   for (const status of [401, 403, 404, 500]) {
     const h = harness({ respond: (config, fallback) => { if (config.url !== '/repair-requests') throw failure(status); return fallback(config); } }); await h.settle(); h.click('View Details'); await h.settle();
     assert.match(text(h.tree), status === 401 ? /session has expired/ : status === 500 ? /Unable to load repair details/ : /unavailable or does not belong/);
-    assert.equal(text(h.tree).includes('Amount Paid'), false); assert.equal(h.button('Print Receipt').props.disabled, true); assert.equal(h.actions.length, status === 401 ? 1 : 0); h.click('Close'); h.unmount();
+    assert.equal(text(h.tree).includes('Amount Paid'), false); assert.equal(h.button('Print Receipt').props.disabled, true); assert.equal(h.actions.length, status === 401 ? 1 : 0); h.click('Back to repair history'); h.unmount();
   }
 });
 test('list network/authentication errors show safe states and preserve session behavior', async () => {
@@ -180,11 +181,11 @@ test('switching accounts hides history, detail and warranty modal contents from 
   h.ui.user = { id: 'customer-2', role: 'CUSTOMER' }; h.respond(() => resultPage([])); h.render(); assert.equal(text(h.tree).includes('Fixture Booked Provider'), false); assert.equal(text(h.tree).includes('Submit Warranty Claim'), false); await h.settle(); h.unmount();
 });
 test('unmount cancels reads and close/reopen refetches instead of displaying previous detail data', async () => {
-  const h = harness(); await h.settle(); h.click('View Details'); await h.settle(); h.click('Close'); h.click('View Details'); assert.match(text(h.tree), /Loading repair details/); assert.equal(text(h.tree).includes('Amount Paid'), false); h.unmount(); assert.ok(h.calls.every(call => call.signal.aborted));
+  const h = harness(); await h.settle(); h.click('View Details'); await h.settle(); h.click('Back to repair history'); h.click('View Details'); assert.match(text(h.tree), /Loading repair details/); assert.equal(text(h.tree).includes('Amount Paid'), false); h.unmount(); assert.ok(h.calls.every(call => call.signal.aborted));
 });
 test('navigation uses the existing creation route and real category without creating a request', async () => {
   const h = harness(); await h.settle(); const link = all(h.tree, node => node.type === 'a' && text(node) === 'Book Another Service')[0]; assert.equal(link.props.to, '/repair-requests/new');
-  h.click('View Details'); await h.settle(); h.click('Same problem again? Book Service'); assert.deepEqual(h.navigation, [['/repair-requests/new?categoryId=category-real']]); assert.ok(h.calls.every(call => call.method === 'get')); h.unmount();
+  h.click('View Details'); await h.settle(); h.click('Same problem again? Book Service'); assert.deepEqual(h.navigation, [['/repair-requests/new?categoryId=category-real', { state: { fromHistory: true, repairId: uuid } }]]); assert.ok(h.calls.every(call => call.method === 'get')); h.unmount();
 });
 test('malformed, duplicate or changing pagination never silently returns partial history', async () => {
   for (const mode of ['missing', 'duplicate', 'changed']) {

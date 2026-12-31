@@ -10,7 +10,7 @@ const redux = url('export const useSelector=fn=>fn(globalThis.headerUI.state);ex
 const router = url("export const Link='a';export const useNavigate=()=>globalThis.headerUI.navigate;export const useLocation=()=>globalThis.headerUI.location;");
 const auth = url("export const selectCurrentUser=s=>s.auth.user;export const selectIsAuthenticated=s=>s.auth.isAuthenticated;export const selectLogoutError=s=>s.auth.logoutError;export const logoutSession=()=>({type:'auth/logoutSession'});");
 let code = source;
-for (const [specifier, target] of Object.entries({ '../components/notifications/CustomerAlerts.jsx': url('export default function NavbarAlerts(){return null;}'), react: hooks, 'react-redux': redux, 'react-router-dom': router, '../store/authSlice.js': auth, '../utils/routes.js': import.meta.resolve('../src/utils/routes.js') })) code = code.replace(`'${specifier}'`, JSON.stringify(target));
+for (const [specifier, target] of Object.entries({ '../hooks/useMessageUnread.js': url('export const useMessageUnread=id=>id && globalThis.headerUI.unread;'), '../components/notifications/CustomerNotifications.jsx': url('export default function NavbarAlerts(){return null;}'), '../components/notifications/CustomerAlerts.jsx': url('export default function NavbarAlerts(){return null;}'), react: hooks, 'react-redux': redux, 'react-router-dom': router, '../store/authSlice.js': auth, '../utils/routes.js': import.meta.resolve('../src/utils/routes.js') })) code = code.replace(`'${specifier}'`, JSON.stringify(target));
 const transformed = await transformWithOxc(code, 'Header.jsx', { jsx: { runtime: 'automatic' } });
 const { default: Header } = await import(url(transformed.code.replace(/from (["'])react\/jsx-runtime\1/g, `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)));
 const rawText = node => typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(rawText).join(' ') : node?.props && !node.props.hidden ? rawText(node.props.children) : '';
@@ -103,4 +103,15 @@ test('customer disclosure exposes its state and keeps one Alerts instance', asyn
   assert.equal(all(h.tree, node => node.type?.name === 'NavbarAlerts').length, 1);
   await h.click(label);
   assert.equal(h.button(label).props['aria-expanded'], false);
+});
+
+test('customer message links show unread messages on desktop and mobile and hide zero', async () => {
+  const h = harness();
+  h.ui.unread = { total: 7 };
+  await h.click('Account and navigation');
+  const badges = () => all(h.tree, node => node.props?.['aria-label'] === '7 unread messages');
+  assert.equal(badges().length, 2);
+  h.ui.unread = { total: 0 };
+  h.render();
+  assert.equal(badges().length, 0);
 });

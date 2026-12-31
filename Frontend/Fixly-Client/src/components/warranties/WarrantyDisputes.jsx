@@ -3,7 +3,7 @@ import api from '../../api/axiosInstance.js';
 import { claimDate } from '../../utils/warrantyClaims.js';
 import { disputeReasonLabels, disputeStatusLabel } from '../../utils/warrantyDisputes.js';
 const button = 'rounded-lg border border-line bg-white px-3 py-2 text-sm disabled:opacity-50';
-export default function WarrantyDisputes({ endpoint, bookingId, claimId, role, refresh, onChange, disabled = false }) {
+export default function WarrantyDisputes({ endpoint, bookingId, claimId, role, refresh, onChange, disabled = false, compact = false }) {
   const [data, setData] = useState(null), [page, setPage] = useState(1), [reason, setReason] = useState(''), [description, setDescription] = useState(''), [files, setFiles] = useState([]);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const key = useRef(null), photoInput = useRef(null);
@@ -42,6 +42,7 @@ export default function WarrantyDisputes({ endpoint, bookingId, claimId, role, r
   }
   const active = data?.activeDispute;
   const history = data?.disputes.filter(d => d.id !== active?.id) ?? [];
+  if (compact && data && !error && !active && !history.length && !data.eligibleReasons.length && data.pagination.totalPages <= 1) return null;
   return <section className="space-y-3 rounded-xl border border-line bg-page p-4" aria-label="Warranty dispute escalation">
     <h3 className="font-bold">Warranty dispute</h3>
     {error && <p role="alert" className="text-red-700">{error}</p>}
@@ -56,7 +57,7 @@ export default function WarrantyDisputes({ endpoint, bookingId, claimId, role, r
       {files.length > 0 && <p>{files.length} supporting photo{files.length === 1 ? '' : 's'} selected.</p>}
       <button className={button} disabled={busy || disabled || !data.eligibleReasons.includes(reason) || !description.trim()}>{busy ? 'Submitting escalation…' : 'Escalate warranty claim'}</button>
     </form>}
-    {data && !active && role === 'customer' && data.eligibleReasons.length === 0 && <p>No escalation reason is currently eligible. Eligibility follows the saved claim, appointment and repair state.</p>}
+    {!compact && data && !active && role === 'customer' && data.eligibleReasons.length === 0 && <p>No escalation reason is currently eligible. Eligibility follows the saved claim, appointment and repair state.</p>}
     {history.length > 0 && <details><summary className="cursor-pointer font-medium">Dispute history</summary><div className="mt-3 space-y-4">{history.map(d => <DisputeDetails key={d.id} dispute={d} />)}</div></details>}
     {data && data.pagination.totalPages > 1 && <nav className="flex flex-wrap items-center gap-3" aria-label="Dispute history pages"><button className={button} disabled={page <= 1 || busy} onClick={() => setPage(p => p - 1)}>Previous</button><span>Page {page} of {data.pagination.totalPages}</span><button className={button} disabled={page >= data.pagination.totalPages || busy} onClick={() => setPage(p => p + 1)}>Next</button></nav>}
   </section>;

@@ -39,12 +39,21 @@ export function validateDraft(fields, categories) {
   if (!fields.detailedAddress.trim() || fields.detailedAddress.trim().length > 500) throw new Error('Enter a detailed address using 1–500 characters.');
   if (fields.isEmergency && !EMERGENCY_TYPES.some(type => type.value === fields.emergencyType)) throw new Error('Please select a valid emergency type.');
 }
+// Use the same 1024-based scale as the upload limit.
+export function formatMediaSize(bytes) {
+  if (bytes < 1024) return bytes + (bytes === 1 ? ' byte' : ' bytes');
+  const mb = 1024 * 1024;
+  const inMB = bytes >= mb;
+  const value = bytes / (inMB ? mb : 1024);
+  return Number(value.toFixed(2)) + (inMB ? ' MB' : ' KB');
+}
+
 export function validateMedia(images, video) {
   if (!images.length && !video) throw new Error('Select at least one image or one video.');
   if (images.length > MAX_IMAGES) throw new Error('You can upload a maximum of 10 images.');
   for (const item of [...images, ...(video ? [video] : [])]) {
     const file = item.file ?? item;
-    if (!file.size || file.size > MAX_FILE_SIZE) throw new Error('Each file must be nonempty and no larger than 100 MiB.');
+    if (!file.size || file.size > MAX_FILE_SIZE) throw new Error(`Each file must be nonempty and no larger than ${formatMediaSize(MAX_FILE_SIZE)}.`);
     const extension = file.name.split('.').pop().toLowerCase();
     const isVideo = item === video;
     if (isVideo ? extension !== 'mp4' || file.type !== 'video/mp4' : !['jpg', 'jpeg', 'png'].includes(extension) || !['image/jpeg', 'image/png'].includes(file.type)) {

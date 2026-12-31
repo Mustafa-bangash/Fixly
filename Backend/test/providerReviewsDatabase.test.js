@@ -115,9 +115,10 @@ test("Provider reviews over HTTP and real PostgreSQL", {
   const jpeg = await sharp({ create: { width: 4, height: 4, channels: 3, background: "red" } })
     .withMetadata({ orientation: 6 }).jpeg().toBuffer();
   const photo = new Blob([jpeg], { type: "application/octet-stream" });
+  const valid = { stars: 3, writtenReview: "Good repair", tags: ["ON_TIME"] };
   function form(photos, fields = {}) {
     const data = new FormData();
-    Object.entries({ stars: "5", ...fields }).forEach(([key, value]) => data.append(key, value));
+    Object.entries({ stars: "5", writtenReview: "Good repair", tags: JSON.stringify(valid.tags), ...fields }).forEach(([key, value]) => data.append(key, value));
     photos.forEach(file => data.append("photos", file));
     return data;
   }
@@ -149,9 +150,9 @@ test("Provider reviews over HTTP and real PostgreSQL", {
     for (const body of [{}, { stars: 0 }, { stars: 6 }, { stars: 4.5 }, { stars: "5" },
       { stars: 5, writtenReview: "x".repeat(1001) }, { stars: 5, tags: ["OTHER"] },
       { stars: 5, tags: ["ON_TIME", "ON_TIME"] }, { stars: 5, providerId: provider.id }]) {
-      assert.equal((await api(path, owner, body)).status, 400, JSON.stringify(body).slice(0, 80));
+      assert.equal((await api(path, owner, { ...valid, ...body, stars: body.stars })).status, 400, JSON.stringify(body).slice(0, 80));
     }
-    assert.equal((await api(path, owner, { stars: 5 }, null)).status, 400);
+    assert.equal((await api(path, owner, valid, null)).status, 400);
     const photoOwner = await user("CUSTOMER");
     const photoJob = await booking({ owner: photoOwner });
     assert.equal((await api(reviewPath(photoJob), photoOwner, form([new Blob(["spoof"], { type: "image/jpeg" })]))).status, 400);
@@ -162,22 +163,37 @@ test("Provider reviews over HTTP and real PostgreSQL", {
     assert.equal(await prisma.rating.count({ where: { jobId: { in: [job.id, photoJob.id] } } }), 0);
   });
 
-  let ratingOnly;
+  await t.test("JSON and multipart reviews require feedback and at least one tag", async () => {
+    const owner = await user("CUSTOMER");
+    const job = await booking({ owner });
+    for (const body of [
+      { stars: 3, tags: valid.tags }, { ...valid, writtenReview: "" }, { ...valid, writtenReview: " \n\t " },
+      { stars: 3, writtenReview: valid.writtenReview }, { ...valid, tags: [] },
+      { ...valid, writtenReview: "  123456789  " }, form([photo], { writtenReview: "  123456789  " }),
+      form([photo], { writtenReview: "  " }), form([photo], { tags: "[]" }),
+    ]) {
+      assert.equal((await api(reviewPath(job), owner, body)).status, 400);
+    }
+    assert.equal(remote.size, 0);
+    assert.equal(await prisma.rating.count({ where: { jobId: job.id } }), 0);
+  });
+
+  let withoutPhotos;
   let withPhotos;
   await t.test("historical completion, duplicate/concurrent submissions and database constraints", async () => {
     const owner = await user("CUSTOMER");
     const job = await booking({ owner });
     const path = reviewPath(job);
     const key = randomUUID();
-    const outcomes = await Promise.all([1, 2].map(() => api(path, owner, { stars: 3 }, key)));
+    const outcomes = await Promise.all([1, 2].map(() => api(path, owner, valid, key)));
     assert.deepEqual(outcomes.map(result => result.status).sort(), [200, 201]);
     assert.equal(outcomes[0].body.review.id, outcomes[1].body.review.id);
-    ratingOnly = outcomes[0].body.review;
-    assert.equal(ratingOnly.writtenReview, null);
-    assert.deepEqual(ratingOnly.tags, []);
-    assert.deepEqual(ratingOnly.photos, []);
-    assert.equal((await api(path, owner, { stars: 4 }, key)).status, 409);
-    assert.equal((await api(path, owner, { stars: 3 })).status, 409);
+    withoutPhotos = outcomes[0].body.review;
+    assert.equal(withoutPhotos.writtenReview, valid.writtenReview);
+    assert.deepEqual(withoutPhotos.tags, valid.tags);
+    assert.deepEqual(withoutPhotos.photos, []);
+    assert.equal((await api(path, owner, { ...valid, stars: 4 }, key)).status, 409);
+    assert.equal((await api(path, owner, valid)).status, 409);
     assert.equal(await prisma.rating.count({ where: { jobId: job.id } }), 1);
     const values = { jobId: job.id, customerId: owner.id, providerId: provider.id, stars: 3 };
     await assert.rejects(prisma.rating.create({ data: values }), { code: "P2002" });
@@ -201,7 +217,7 @@ test("Provider reviews over HTTP and real PostgreSQL", {
     const job = await booking({ owner });
     const path = reviewPath(job);
     const key = randomUUID();
-    const payload = () => form([photo, photo], { writtenReview: " Well done ", tags: '["ON_TIME","CLEAR_COMMUNICATION"]' });
+    const payload = () => form([photo, photo], { writtenReview: " Very well done ", tags: '["ON_TIME","CLEAR_COMMUNICATION"]' });
     failUpload = true;
     assert.equal((await api(path, owner, payload(), key)).status, 503);
     failUpload = false;
@@ -213,7 +229,7 @@ test("Provider reviews over HTTP and real PostgreSQL", {
     const sending = api(path, owner, payload(), key);
     try {
       await gate.entered.promise;
-      assert.equal((await api(path, owner, { stars: 1 })).status, 409);
+      assert.equal((await api(path, owner, { ...valid, stars: 1 })).status, 409);
       assert.equal((await api(providerPath, customer)).body.rating.count, 1);
     } finally {
       gate.release.resolve();
@@ -221,7 +237,7 @@ test("Provider reviews over HTTP and real PostgreSQL", {
     const result = await sending;
     assert.equal(result.status, 201);
     withPhotos = result.body.review;
-    assert.equal(withPhotos.writtenReview, "Well done");
+    assert.equal(withPhotos.writtenReview, "Very well done");
     assert.deepEqual(withPhotos.tags, ["CLEAR_COMMUNICATION", "ON_TIME"]);
     assert.equal(withPhotos.photos.length, 2);
     for (const { url } of withPhotos.photos) {
@@ -251,7 +267,7 @@ test("Provider reviews over HTTP and real PostgreSQL", {
     assert.deepEqual(first.body.rating, { average: 4, count: 2 });
     assert.deepEqual(first.body.pagination, { page: 1, limit: 1, total: 2, totalPages: 2 });
     assert.equal(first.body.reviews[0].id, withPhotos.id);
-    assert.equal(second.body.reviews[0].id, ratingOnly.id);
+    assert.equal(second.body.reviews[0].id, withoutPhotos.id);
     assert.ok(first.body.reviews[0].verifiedBooking);
     assert.deepEqual(Object.keys(first.body.reviews[0]).sort(),
       ["id", "stars", "writtenReview", "tags", "photos", "createdAt", "verifiedBooking"].sort());
@@ -267,5 +283,22 @@ test("Provider reviews over HTTP and real PostgreSQL", {
     const offers = await api(`/repair-requests/${job.requestId}/offers`, customer);
     assert.equal(offers.status, 200);
     assert.deepEqual(offers.body.offers[0].provider.rating, first.body.rating);
+  });
+
+  await t.test("all five ratings can be saved without photos and earlier star-only reviews remain readable", async () => {
+    const owner = await user("CUSTOMER");
+    for (let stars = 1; stars <= 5; stars++) {
+      const job = await booking({ owner });
+      const response = await api(reviewPath(job), owner, { ...valid, stars, writtenReview: "x".repeat(stars === 5 ? 1000 : 10) });
+      assert.equal(response.status, 201);
+      assert.equal(response.body.review.stars, stars);
+      assert.deepEqual(response.body.review.photos, []);
+    }
+    const legacy = await booking({ owner });
+    await prisma.rating.create({ data: { jobId: legacy.id, customerId: owner.id, providerId: provider.id, stars: 4 } });
+    const { body } = await api(reviewPath(legacy), owner);
+    assert.equal(body.review.stars, 4);
+    assert.equal(body.review.writtenReview, null);
+    assert.deepEqual(body.review.tags, []);
   });
 });

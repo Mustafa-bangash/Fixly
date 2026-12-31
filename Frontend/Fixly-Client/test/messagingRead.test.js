@@ -1,3 +1,4 @@
+import { backModule } from './helpers/customerBack.js';
 import { complaintLinkModule } from './helpers/complaintLinkModule.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,7 +14,7 @@ const apiUrl = url((await read('../src/api/axiosInstance.js')).replace("'axios'"
 const { default: api } = await import(apiUrl);
 const messagingUrl = url((await read('../src/api/messagingApi.js')).replace("'./axiosInstance.js'", JSON.stringify(apiUrl)));
 const requestUrl = url((await read('../src/api/repairRequestApi.js')).replace('"./axiosInstance.js"', JSON.stringify(apiUrl)));
-const hooks = url('export const useCallback=(fn,deps)=>globalThis.chatUI.useCallback(fn,deps);export const useState=v=>globalThis.chatUI.useState(v);export const useRef=v=>globalThis.chatUI.useRef(v);export const useEffect=(fn,deps)=>globalThis.chatUI.useEffect(fn,deps);');
+const hooks = url('export const useLayoutEffect=(fn,deps)=>globalThis.chatUI.useEffect(fn,deps);export const useCallback=(fn,deps)=>globalThis.chatUI.useCallback(fn,deps);export const useState=v=>globalThis.chatUI.useState(v);export const useRef=v=>globalThis.chatUI.useRef(v);export const useEffect=(fn,deps)=>globalThis.chatUI.useEffect(fn,deps);');
 const redux = url('export const useSelector=fn=>fn({auth:{user:globalThis.chatUI.user,isAuthenticated:globalThis.chatUI.authenticated,authInitialized:true,sessionError:globalThis.chatUI.sessionError||""}});export const useDispatch=()=>globalThis.chatUI.dispatch;');
 const auth = url("export const selectCurrentUser=s=>s.auth.user;export const restoreSession=()=>({type:'restoreSession'});export const selectIsAuthenticated=s=>s.auth.isAuthenticated;export const selectAuthInitialized=s=>s.auth.authInitialized;export const selectSessionError=s=>s.auth.sessionError;");
 const socketUrl = url(`const socket={get connected(){return globalThis.chatUI.socket.connected;},on:(...args)=>globalThis.chatUI.socket.on(...args),off:(...args)=>globalThis.chatUI.socket.off(...args),connect:()=>globalThis.chatUI.socket.connect(),disconnect:()=>globalThis.chatUI.socket.disconnect(),emit:(...args)=>globalThis.chatUI.socket.emit(...args),volatile:{emit:(...args)=>globalThis.chatUI.socket.emit(...args)}};export default socket;`);
@@ -23,10 +24,19 @@ for (const [specifier, target] of Object.entries({ react: hooks, 'react-redux': 
 const hookUrl = url(hookSource);
 const { chatDate } = await import(hookUrl);
 const providerApiUrl = url((await read('../src/api/providerRequestApi.js')).replace("'./axiosInstance.js'", JSON.stringify(apiUrl)));
-const routerUrl = url(`export const Link = 'a';
+const routerUrl = url(`export const Link = 'a'; export const useLocation=()=>({});
   export { generatePath } from ${JSON.stringify(import.meta.resolve('react-router-dom'))};
   export const useSearchParams = () => globalThis.chatUI.useSearchParams();`);
-const source = await read('../src/pages/customer/CustomerMessagesPage.jsx');
+const inboxSource = (await read('../src/pages/customer/CustomerInbox.jsx'))
+  .replace("'../../components/common/CustomerBack.jsx'", JSON.stringify(backModule))
+  .replace("'../../hooks/useMessageUnread.js'", JSON.stringify(url('export const useMessageUnread=()=>null,useVisibleReads=()=>{};')))
+  .replace("'react'", JSON.stringify(hooks))
+  .replace("'react-router-dom'", JSON.stringify(routerUrl))
+  .replace("'../../utils/routes.js'", JSON.stringify(import.meta.resolve('../src/utils/routes.js')))
+  .replace("'../../utils/complaints.js'", JSON.stringify(import.meta.resolve('../src/utils/complaints.js')));
+const inbox = await transformWithOxc(inboxSource, 'CustomerInbox.jsx', { jsx: { runtime: 'automatic' } });
+const inboxUrl = url(inbox.code.replace(/from (["'])react\/jsx-runtime\1/g, `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`));
+const source = (await read('../src/pages/customer/CustomerMessagesPage.jsx')).replace("'./CustomerInbox.jsx'", JSON.stringify(inboxUrl));
 const pageCode = source.replace("'../../components/complaints/ComplaintLink.jsx'", JSON.stringify(await complaintLinkModule())).replace("'react'", JSON.stringify(hooks)).replace("'../../hooks/useCustomerMessages.js'", JSON.stringify(hookUrl)).replace("'react-router-dom'", JSON.stringify(routerUrl)).replace("'../../api/providerRequestApi.js'", JSON.stringify(providerApiUrl)).replace("'../../utils/routes.js'", JSON.stringify(import.meta.resolve('../src/utils/routes.js')));
 const transformed = await transformWithOxc(pageCode, 'CustomerMessagesPage.jsx', { jsx: { runtime: 'automatic' } });
 const { default: Page } = await import(url(transformed.code.replace(/from (["'])react\/jsx-runtime\1/g, `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)));
@@ -72,7 +82,7 @@ function harness({ conversations = [conversation()], respond, authenticated = fa
     useRef(initial) { const index = cursor++; return slots[index] ||= { current: initial }; },
     useEffect(callback, deps) { const index = cursor++; const old = slots[index]; if (!old || deps.some((value, i) => value !== old.deps[i])) { old?.cleanup?.(); const effect = { deps }; slots[index] = effect; effects.push(() => { effect.cleanup = callback(); }); } },
   };
-  function render() { cursor = 0; effects = []; globalThis.chatUI = ui; tree = Page({ role }); effects.forEach(run => run()); return tree; }
+  function render() { cursor = 0; effects = []; globalThis.chatUI = ui; tree = Page({ role }); if (typeof tree.type === 'function') tree = tree.type(tree.props); effects.forEach(run => run()); return tree; }
   render();
   return { socket, calls, actions, ui, listeners, navigation, render, get tree() { return tree; }, respond(fn) { response = fn; },
     async settle() { await new Promise(resolve => setTimeout(resolve, 0)); render(); }, async ready() { await this.settle(); await this.settle(); },
@@ -83,7 +93,7 @@ function harness({ conversations = [conversation()], respond, authenticated = fa
 
 test('maps real conversation, provider, preview and authorized category using only credentialed GETs', async () => {
   const h = harness(); assert.match(text(h.tree), /Loading conversations/); await h.ready();
-  for (const value of ['Fixture Technician', 'Carpenter', chatDate(message().sentAt), 'Actual saved message']) assert.ok(text(h.tree).includes(value), value);
+  for (const value of ['Fixture Technician', 'Carpenter', 'Actual saved message']) assert.ok(text(h.tree).includes(value), value);
   assert.ok(h.calls.every(call => call.method === 'get' && call.withCredentials));
   assert.deepEqual(h.calls.find(call => call.url.endsWith('/messages')).params, { limit: 100 });
   assert.ok(h.calls.some(call => call.url === `/conversations/${id1}`));
@@ -93,13 +103,13 @@ test('maps real conversation, provider, preview and authorized category using on
 test('sample identities, messages, ratings and verification are not displayed', async () => {
   const h = harness(); await h.ready();
   for (const fake of ['Usman Tariq', 'Bilal Ahmed', 'AC Repair', 'Washing Machine', 'Salam Ahmed', 'Verified', '★', '4.8', '4.6', 'Just now']) assert.equal(text(h.tree).includes(fake), false, fake);
-  const badge = all(h.tree, node => node.props?.className?.includes('text-green-700'))[0]; assert.equal(badge.props.hidden, true);
-  // Keep initials avatars rather than introducing new photo components.
-  assert.equal(all(h.tree, node => node.type === 'img').length, 0); assert.equal(all(h.tree, node => node.props?.className?.includes('h-11'))[0].props.children, 'F'); h.unmount();
+  assert.equal(all(h.tree, node => node.type === 'img' && node.props.src === 'https://example.com/provider.jpg').length, 2);
+  assert.match(text(h.tree), /FT/);
+  h.unmount();
 });
 test('empty conversation list is safe and performs no request-detail or history calls', async () => {
   const h = harness({ conversations: [] }); await h.ready(); assert.match(text(h.tree), /No conversations yet/); assert.equal(h.calls.length, 1);
-  assert.equal(all(h.tree, node => node.type === 'input')[0].props.disabled, true); h.unmount();
+  assert.equal(inputOf(h), undefined); h.unmount();
 });
 test('empty histories show a truthful empty state', async () => {
   const h = harness({ respond: (config, fallback) => config.url.endsWith('/messages') ? { messages: [] } : fallback(config) }); await h.ready(); assert.match(text(h.tree), /No messages yet/); h.unmount();
@@ -109,18 +119,21 @@ test('persisted sender IDs preserve original sent and received bubble alignment 
   const h = harness({ respond: (config, fallback) => config.url.endsWith('/messages') ? { messages: [received, sent] } : fallback(config) }); await h.ready();
   const incoming = all(h.tree, node => node.key === 'received')[0], outgoing = all(h.tree, node => node.key === 'sent')[0];
   assert.ok(incoming.props.className.includes('mr-auto items-start')); assert.ok(outgoing.props.className.includes('ml-auto items-end'));
-  assert.ok(all(outgoing, node => node.props?.className?.includes('bg-brand text-white rounded-br-xs')).length); assert.match(text(incoming), new RegExp(chatDate(received.sentAt).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))); h.unmount();
+  assert.ok(all(outgoing, node => node.props?.className?.includes('bg-brand text-white rounded-br-xs')).length); const time = all(incoming, node => node.type === 'time')[0];
+  assert.equal(time.props.title, chatDate(received.sentAt));
+  assert.match(text(time), /^\d{1,2}:\d{2} [AP]M$/);
+  h.unmount();
 });
 test('stable selection survives conversation reordering and category reads are cached per request', async () => {
   const rows = [conversation(), conversation(id2, 'Second Technician')]; const h = harness({ conversations: rows }); await h.ready(); h.choose(id2); await h.settle();
   h.respond((config, fallback) => config.url === '/conversations' ? { conversations: [...rows].reverse() } : fallback(config)); h.focus(); await h.ready();
-  const selected = all(h.tree, node => node.type === 'button' && node.props.className?.includes('border-l-4'))[0]; assert.equal(selected.key, id2);
+  const selected = all(h.tree, node => node.type === 'button' && node.props['aria-pressed'] === true)[0]; assert.equal(selected.key, id2);
   assert.equal(h.calls.filter(call => call.url.startsWith('/repair-requests/')).length, 1); h.unmount();
 });
 test('removed conversation safely falls back to an existing stable ID after refresh', async () => {
   const h = harness({ conversations: [conversation(), conversation(id2, 'Second Technician')] }); await h.ready(); h.choose(id2); await h.settle();
   h.respond((config, fallback) => config.url === '/conversations' ? { conversations: [conversation()] } : fallback(config)); h.focus(); await h.ready();
-  assert.equal(all(h.tree, node => node.type === 'button' && node.props.className?.includes('border-l-4'))[0].key, id1); h.unmount();
+  assert.equal(all(h.tree, node => node.type === 'button' && node.props['aria-pressed'] === true)[0].key, id1); h.unmount();
 });
 test('late history cannot overwrite a newly selected conversation', async () => {
   let finish;
@@ -177,7 +190,7 @@ test('latest-100 history limitation is truthful and never claims complete histor
 });
 test('disabled composer cannot append messages or send writes even if its submit handler is invoked', async () => {
   const h = harness(); await h.ready(); const before = text(h.tree), count = h.calls.length;
-  const input = all(h.tree, node => node.type === 'input')[0], send = all(h.tree, node => node.type === 'button' && text(node) === 'Send')[0];
+  const input = inputOf(h), send = all(h.tree, node => node.type === 'button' && text(node) === 'Send')[0];
   assert.equal(input.props.disabled, true); assert.equal(send.props.disabled, true); assert.equal(input.props.value, '');
   let prevented = false; all(h.tree, node => node.type === 'form')[0].props.onSubmit({ preventDefault() { prevented = true; } }); h.render();
   assert.equal(prevented, true); assert.equal(text(h.tree), before); assert.equal(h.calls.length, count); assert.ok(h.calls.every(call => call.method === 'get')); assert.equal(source.includes('socket'), false); h.unmount();
@@ -189,7 +202,7 @@ test('read API IDs are encoded, shared credentials are preserved and only suppor
   assert.deepEqual(calls.map(call => call.url), ['/conversations', '/conversations/id%2Fwith%3Fquery', '/conversations/id%2Fwith%3Fquery/messages']);
   assert.deepEqual(calls[2].params, { limit: 100 }); assert.ok(calls.every(call => call.withCredentials && call.method === 'get'));
 });
-test('original chat layout, initials, composer classes, bubble classes and navigation remain intact', async () => {
+test('provider layout is retained and customer navigation targets the selected request', async () => {
   const classes = [
     'mx-auto max-w-[1000px] space-y-5',
     'grid grid-cols-1 md:grid-cols-[320px_1fr] rounded-xl border border-line bg-white shadow-2xs overflow-hidden min-h-[520px]',
@@ -202,10 +215,10 @@ test('original chat layout, initials, composer classes, bubble classes and navig
   ];
   for (const value of classes) assert.ok(source.includes(`className="${value}"`), value);
   for (const value of ['bg-brand text-white rounded-br-xs', 'bg-white border border-line text-ink rounded-bl-xs shadow-2xs', 'ml-auto items-end', 'mr-auto items-start']) assert.ok(source.includes(value));
-  const h = harness(); await h.ready(); const link = all(h.tree, node => node.type === 'a')[0]; assert.equal(link.props.to, '/requests'); assert.deepEqual(link.props.state, { requestId }); assert.equal(text(link), 'View Request'); h.unmount();
+  const h = harness(); await h.ready(); const link = all(h.tree, node => node.type === 'a')[0]; assert.equal(link.props.to, '/requests'); assert.deepEqual(link.props.state, { requestId }); assert.equal(text(link), 'View request'); h.unmount();
 });
 
-const inputOf = h => all(h.tree, node => node.type === 'input')[0];
+const inputOf = h => all(h.tree, node => node.type === 'input' && node.props['aria-label'] === 'Message')[0];
 const submitOf = h => all(h.tree, node => node.type === 'form')[0].props.onSubmit;
 const sends = h => h.socket.emissions.filter(item => item.event === 'message:send');
 async function connectChat(h, id = id1) {
@@ -229,13 +242,13 @@ test('composer waits for actual connection, authorization and matching room conf
 });
 test('unauthorized detail cannot trigger a room join', async () => {
   const h = harness({ authenticated: true, respond: (config, fallback) => { if (config.url === `/conversations/${id1}`) throw failure(403); return fallback(config); } });
-  await h.ready(); h.socket.server('connect'); h.render(); assert.equal(h.socket.emissions.filter(item => item.event === 'conversation:join').length, 0); assert.equal(inputOf(h).props.disabled, true); h.unmount();
+  await h.ready(); h.socket.server('connect'); h.render(); assert.equal(h.socket.emissions.filter(item => item.event === 'conversation:join').length, 0); assert.equal(inputOf(h), undefined); h.unmount();
 });
 test('logout, session invalidation and unmount disconnect sockets and remove hook listeners', async () => {
   for (const mode of ['logout', 'invalid']) {
     const h = harness({ authenticated: true }); await connectChat(h);
     if (mode === 'logout') { h.ui.authenticated = false; h.ui.user = null; } else h.ui.sessionError = 'Unable to confirm session';
-    h.render(); assert.equal(h.socket.connected, false); assert.equal(inputOf(h).props.disabled, true);
+    h.render(); assert.equal(h.socket.connected, false); assert.equal(Boolean(inputOf(h) && !inputOf(h).props.disabled), false);
     for (const event of ['connect', 'disconnect', 'connect_error', 'conversation:joined', 'message:new', 'chat:error']) assert.equal(h.socket.count(event), 0, event); h.unmount();
   }
 });
@@ -310,7 +323,7 @@ test('locked, closed, cancelled, expired and other-provider booked conversations
 });
 test('cookie authentication rejection stops retries and invokes the existing session restoration', async () => {
   const h = harness({ authenticated: true }); await h.ready(); h.socket.server('connect_error', new Error('Authentication required')); h.render();
-  assert.match(text(h.tree), /authentication was rejected/); assert.equal(h.socket.connected, false); assert.equal(inputOf(h).props.disabled, true); assert.deepEqual(h.actions, [{ type: 'restoreSession' }]);
+  assert.match(text(h.tree), /authentication was rejected/); assert.equal(h.socket.connected, false); assert.equal(Boolean(inputOf(h) && !inputOf(h).props.disabled), false); assert.deepEqual(h.actions, [{ type: 'restoreSession' }]);
   h.render(); await h.settle(); assert.equal(h.socket.connects, 1); assert.ok(h.socket.disconnects > 0); h.unmount();
 });
 test('unrelated message/error events never acknowledge an outstanding send or clear its draft', async () => {
@@ -349,7 +362,7 @@ test('switching conversations during an uncertain send preserves per-conversatio
 });
 test('an empty conversation list never joins a fabricated room or permits sending', async () => {
   const h = harness({ authenticated: true, conversations: [] }); await h.ready(); h.socket.server('connect'); h.render();
-  assert.equal(h.socket.emissions.length, 0); assert.equal(inputOf(h).props.disabled, true); assert.match(text(h.tree), /No conversations yet/); h.unmount();
+  assert.equal(h.socket.emissions.length, 0); assert.equal(inputOf(h), undefined); assert.match(text(h.tree), /No conversations yet/); h.unmount();
 });
 test('socket client derives its origin from shared Axios configuration and keeps credentials with auto-connect disabled', async () => {
   const previous = api.defaults.baseURL;
@@ -622,6 +635,46 @@ test('the customer inbox sees a new provider-initiated conversation on focus and
     send(h);
     assert.equal(sends(h)[0].payload.conversationId, id1);
     assert.equal(sends(h)[0].payload.content, 'The pipe is copper.');
+  } finally {
+    h.unmount();
+  }
+});
+
+test('customer search distinguishes similar requests without changing the active conversation', async () => {
+  const second = conversation(id2);
+  second.request.description = 'Kitchen shelf repair';
+  second.provider.user.profilePhotoUrl = null;
+  const h = harness({ conversations: [conversation(), second] });
+  try {
+    await h.ready();
+    const search = all(h.tree, node => node.props?.type === 'search')[0];
+    search.props.onChange({ target: { value: ' SHELF ' } });
+    h.render();
+    const matches = all(h.tree, node => node.props?.['aria-pressed'] !== undefined);
+    assert.deepEqual(matches.map(node => node.key), [id2]);
+    assert.equal(matches[0].props['aria-pressed'], false);
+    assert.equal(all(matches[0], node => node.type === 'img').length, 0);
+    h.choose(id2);
+    await h.settle();
+    const complaint = all(h.tree, node => node.type === 'a' && text(node) === 'Submit a private complaint')[0];
+    assert.equal(complaint.props.to, '/complaints/new?type=CONVERSATION&id=' + id2);
+    search.props.onChange({ target: { value: 'not present' } });
+    h.render();
+    assert.match(text(h.tree), /No matching conversations/);
+  } finally {
+    h.unmount();
+  }
+});
+
+test('customer log groups days and keeps original message content and precise times', async () => {
+  const saved = [message('a'), message('b'), { ...message('c'), sentAt: '2026-10-30T04:20:32.112Z', content: 'Line one\nhttps://example.test/' + 'z'.repeat(250) }];
+  const h = harness({ respond: (config, fallback) => config.url.endsWith('/messages') ? { messages: saved } : fallback(config) });
+  try {
+    await h.ready();
+    const log = all(h.tree, node => node.props?.role === 'log')[0];
+    assert.equal(all(log, node => node.key?.startsWith('date-')).length, 2);
+    assert.deepEqual(all(log, node => node.type === 'time').map(node => node.props.dateTime), saved.map(row => row.sentAt));
+    assert.ok(rawText(log).includes(saved[2].content));
   } finally {
     h.unmount();
   }

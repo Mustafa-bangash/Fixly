@@ -3,6 +3,19 @@ import { getAccessibleConversation } from "./conversationService.js";
 import { sendMessage } from "./messageService.js";
 import { AppError } from "../utils/apperror.js";
 
+// Invalidate counts only. Private content stays in the authorized conversation room.
+export async function notifyCustomerInbox(io, customerId) {
+  try {
+    const sockets = await io.of('/case-updates').in('case-user:' + customerId).fetchSockets();
+    for (const socket of sockets) {
+      if (socket.data.user?.role === 'CUSTOMER' && socket.data.user.id === customerId &&
+          await canUseMarketplaceSocket(socket)) socket.emit('messages:changed', {});
+    }
+  } catch {
+    // Delivery is best effort. The counter also reconciles through REST.
+  }
+}
+
 export function registerChatSocket(io) {
   io.use(socketAuth);
 
@@ -76,6 +89,7 @@ export function registerChatSocket(io) {
           userId: user.id,
           role: user.role,
           content,
+          notifyInbox: id => notifyCustomerInbox(io, id),
           tokenVersion: socket.data.marketplaceSession?.tokenVersion,
           expiresAt: socket.data.marketplaceSession?.expiresAt,
         });

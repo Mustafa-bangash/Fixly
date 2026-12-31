@@ -7,6 +7,7 @@ import { locateDevice, savedServicePoint, serviceLocationPayload } from '../src/
 
 const url = code => `data:text/javascript,${encodeURIComponent(code)}`;
 const hooks = url(`export const useState = v => globalThis.locationUI.state(v);
+  export const useEffectEvent = fn => fn;
   export const useEffect = (fn, deps) => globalThis.locationUI.effect(fn, deps);
   export const useRef = v => globalThis.locationUI.ref(v);
   export const useCallback = fn => fn;
@@ -90,13 +91,13 @@ test('selecting a pin requires confirmation and GPS device location is separate'
   const h = harness(Fields, props);
   t.after(h.unmount);
   assert.equal(resolve, undefined);
-  h.button('Find my device location').props.onClick();
+  h.button('Use my location').props.onClick();
   h.render();
   assert.match(text(h.tree), /Finding your location/);
   reject({ code: 1 });
   h.render();
   assert.match(text(h.tree), /permission was denied/);
-  h.button('Find my device location').props.onClick();
+  h.button('Use my location').props.onClick();
   resolve({ coords: { latitude: 33.7, longitude: 73.1, accuracy: 140 } });
   h.render();
   assert.equal(props.point, null);

@@ -1,3 +1,4 @@
+import { backModule } from './helpers/customerBack.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers';
@@ -8,7 +9,7 @@ const hooks = url(['useEffect','useRef','useState'].map(n=>`export const ${n}=(.
 const api = url(['getCaseNotifications','markCaseNotificationRead'].map(n=>`export const ${n}=(...a)=>globalThis.noticeAPI.${n}(...a);`).join('\n'));
 async function load(path) {
   let source=await readFile(new URL(path,import.meta.url),'utf8');
-  const replacements={react:hooks,'react-redux':url('export const useSelector=()=>({id:"viewer"});'),'react-router-dom':url("export const Link='a';"),'../../store/authSlice.js':url('export const selectCurrentUser=()=>null;'),'../../api/caseNotificationApi.js':api,'../../hooks/useCaseUpdates.js':url('export const useCaseUpdates=(id,set)=>{globalThis.noticeUI.refresh=()=>set(v=>v+1);};'),'../../utils/caseDashboard.js':import.meta.resolve('../src/utils/caseDashboard.js'),'../../utils/caseNotifications.js':import.meta.resolve('../src/utils/caseNotifications.js')};
+  const replacements={'../../components/common/CustomerBack.jsx': backModule, react:hooks,'react-redux':url('export const useSelector=()=>({id:"viewer"});'),'react-router-dom':url("export const Link='a'; export const useLocation=()=>({});"),'../../store/authSlice.js':url('export const selectCurrentUser=()=>null;'),'../../api/caseNotificationApi.js':api,'../../hooks/useCaseUpdates.js':url('export const useCaseUpdates=(id,set)=>{globalThis.noticeUI.refresh=()=>set(v=>v+1);};'),'../../utils/caseDashboard.js':import.meta.resolve('../src/utils/caseDashboard.js'),'../../utils/caseNotifications.js':import.meta.resolve('../src/utils/caseNotifications.js')};
   for(const [a,b]of Object.entries(replacements))source=source.replace(`'${a}'`,JSON.stringify(b));
   const {code}=await transformWithOxc(source,'Notifications.jsx',{jsx:{runtime:'automatic'}});
   return import(url(code.replace(/from (["'])react\/jsx-runtime\1/g,`from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)));
@@ -68,6 +69,11 @@ test('shared socket transport scopes by session and reconciles reconnect, foregr
   window.dispatchEvent(new Event('online'));flush();assert.equal(a,4);
   for(const fn of intervals.values())fn();flush();assert.equal(a,5);
   offA();sockets[0].handlers.get('cases:changed')({});flush();assert.equal(a,5);assert.equal(b,6);
+  let inbox=0;
+  const offInbox=subscribeCaseUpdates('one',()=>inbox++,'messages');
+  sockets[0].handlers.get('messages:changed')({});sockets[0].handlers.get('messages:changed')({});flush();
+  assert.equal(inbox,1);assert.equal(b,6);
+  sockets[0].handlers.get('cases:ready')({});flush();assert.equal(inbox,2);assert.equal(b,7);offInbox();
   const offNext=subscribeCaseUpdates('two',()=>next++);assert.equal(sockets[0].connected,false);offB();assert.equal(sockets[1].connected,true);
   sockets[1].handlers.get('cases:ready')({});flush();assert.equal(next,1);offNext();assert.equal(intervals.size,0);assert.equal(sockets[1].connected,false);
  }finally{Object.assign(globalThis,saved);}

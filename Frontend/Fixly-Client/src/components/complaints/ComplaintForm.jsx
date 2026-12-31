@@ -17,7 +17,7 @@ export function PhotoPreview({ photo, index, onRemove }) {
     <button type="button" className={secondary} onClick={onRemove}>Remove photo {index + 1}</button>
   </li>;
 }
-export default function ComplaintForm({ role = 'customer', userId, initialType = 'PLATFORM', initialId = '', onNew, onView }) {
+export default function ComplaintForm({ dirtyRef, role = 'customer', userId, initialType = 'PLATFORM', initialId = '', onNew, onView }) {
   const validType = Object.hasOwn(complaintTypes, initialType) ? initialType : 'PLATFORM';
   const [type, setType] = useState(validType);
   const [lookupId, setLookupId] = useState(complaintUuid(initialId) ? initialId.toLowerCase() : '');
@@ -33,6 +33,9 @@ export default function ComplaintForm({ role = 'customer', userId, initialType =
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [saved, setSaved] = useState(null);
+  useEffect(() => {
+    if (dirtyRef) dirtyRef.current = role === 'customer' && !saved && Boolean(description || category || photos.length || busy || uncertain);
+  }, [dirtyRef, role, saved, description, category, photos, busy, uncertain]);
   const inFlight = useRef(false);
   const frozen = useRef(false);
   const lifetime = useRef(null);

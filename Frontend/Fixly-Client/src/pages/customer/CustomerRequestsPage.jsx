@@ -1,15 +1,80 @@
+import CustomerBack from '../../components/common/CustomerBack.jsx';
 import ServicePhoto from '../../components/common/ServicePhoto.jsx';
 import ComplaintLink from '../../components/complaints/ComplaintLink.jsx';
 import ProviderReviewList from '../../components/reviews/ProviderReviewList.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { restoreSession, selectCurrentUser } from '../../store/authSlice.js';
-import { acceptRepairRequestOffer, cancelRepairRequest, getMyRepairRequest } from '../../api/repairRequestApi.js';
-import { groupCustomerRequests, isUnbookedBiddingRequest, loadAllMyRepairRequestOffers, offerPresentation, offersError, loadAllMyRepairRequests, requestDate, requestError, requestPresentation, validRequest, providerScoreText, sortCustomerOffers } from '../../utils/customerRequests.js';
+import { getBooking, listBookings } from '../../api/bookingApi.js';
+import { getMyRepairRequestOffers, acceptRepairRequestOffer, cancelRepairRequest, getMyRepairRequest } from '../../api/repairRequestApi.js';
+import { formatDecimalPrice, groupCustomerRequests, isUnbookedBiddingRequest, loadAllMyRepairRequestOffers, offerPresentation, offersError, loadAllMyRepairRequests, requestError, requestPresentation, validRequest, providerScoreText, sortCustomerOffers } from '../../utils/customerRequests.js';
 import { generatePath, Link, useLocation, useNavigate } from 'react-router-dom';
 import { ROUTES } from '../../utils/routes.js';
 
 const offerStatusLabels = { PENDING: 'Pending', ACCEPTED: 'Accepted', REJECTED: 'Not selected' };
+
+function renderRequestDetails(request, booked = false) {
+  const location = [request.detailedAddress, request.serviceArea].filter(Boolean).join(', ');
+  const counts = [[request.photoCount, 'photo'], [request.videoCount, 'video']]
+    .filter(([count]) => count > 0).map(([count, type]) => `${count} ${type}${count === 1 ? '' : 's'}`).join(' · ');
+  return (
+    <aside className="min-w-0 space-y-4 rounded-xl border border-line bg-white p-4 text-sm leading-relaxed sm:p-5">
+      <h2 className="text-lg font-bold text-navy">Request details</h2>
+      <div>
+        <h3 className="mb-1 font-semibold text-navy">Problem</h3>
+        <p className="whitespace-pre-wrap">{request.problem}</p>
+      </div>
+      {(location || request.landmark) && <div>
+        <h3 className="mb-1 font-semibold text-navy">Service location</h3>
+        <p>{location}</p>
+        {request.landmark && <p className="text-muted">Near {request.landmark}</p>}
+      </div>}
+      {request.media.length > 0 && <div>
+        <h3 className="mb-2 font-semibold text-navy">{counts}</h3>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-2">
+          {request.media.map((media, index) => {
+            const video = media.mediaType === 'VIDEO';
+            const label = video ? 'Video' : 'Photo';
+            if (!/^https:\/\//i.test(media.fileUrl)) return <span key={media.id}>{label} unavailable</span>;
+            return (
+              <a key={media.id} href={media.fileUrl} target="_blank" rel="noopener noreferrer"
+                aria-label={`Open ${label.toLowerCase()} (attachment ${index + 1}, new tab)`}
+                className="relative grid aspect-video place-items-center overflow-hidden rounded-lg bg-page hover:ring-2 hover:ring-brand">
+                {video ? <>
+                  <video muted playsInline preload="metadata" aria-hidden="true" src={media.fileUrl} className="absolute size-full object-contain" />
+                  <span className="z-10 rounded-full bg-navy/90 px-3 py-1 text-xs font-semibold text-white">▶ Video</span>
+                </> : <img loading="lazy" referrerPolicy="no-referrer" src={media.fileUrl} alt="Repair photo" className="absolute size-full object-contain" />}
+              </a>
+            );
+          })}
+        </div>
+      </div>}
+      {!booked && <p className="border-t border-line pt-3 text-muted">Before booking, providers see your general area, not your exact service address.</p>}
+    </aside>
+  );
+}
+
+function renderEmptyOffers(request) {
+  const waiting = request.statusLabel === 'Open';
+  const title = waiting ? 'Waiting for offers' : ({
+    Cancelled: 'Request cancelled',
+    Completed: 'Request completed',
+    Expired: 'Request expired',
+    'Bidding Closed': 'Bidding closed',
+  })[request.statusLabel] || 'No offers';
+  return (
+    <div role="status" className="px-3 py-8 text-center sm:py-12">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"
+        className="mx-auto mb-3 size-12 rounded-full bg-navy-light p-3 text-navy">
+        <path d="M3 13 7 5h10l4 8v6H3zM3 13h5l2 3h4l2-3h5" />
+      </svg>
+      <h3 className="text-lg font-bold text-navy">{title}</h3>
+      <p className="mx-auto mt-1 max-w-sm text-sm leading-relaxed text-muted">
+        {waiting ? 'Eligible providers can review your request and send offers.' : 'No offers are available for this request.'}
+      </p>
+    </div>
+  );
+}
 
 function SelectedProviderBadge() {
   return (
@@ -18,62 +83,196 @@ function SelectedProviderBadge() {
         <circle cx="12" cy="12" r="9" />
         <path d="m8 12 2.5 2.5L16 9" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
-      Selected Provider
+      Selected provider
     </span>
   );
 }
 
-function renderOfferSummary(offer, service, { detail = false, confirmation = false, selected = false, cancelled = false } = {}) {
-  const Heading = confirmation ? 'p' : detail ? 'h1' : 'h2';
+const detailPanel = 'min-w-0 rounded-xl border border-line bg-white p-4 sm:p-5';
+
+function renderOfferTerms(offer, detail = false) {
+  return (
+    <dl className={`grid gap-4 rounded-xl bg-page p-4 text-sm text-muted [&_dd]:mt-1 [&_dd]:leading-7 [&_dd]:text-navy ${detail ? 'sm:grid-cols-3 lg:grid-cols-1' : 'sm:grid-cols-3'}`}>
+      <div>
+        <dt>Quoted price</dt>
+        <dd className={`font-bold tabular-nums ${detail ? 'text-2xl' : 'text-xl'}`}>PKR {offer.displayPrice}</dd>
+      </div>
+      <div>
+        <dt>Estimated arrival</dt>
+        <dd className="text-base font-semibold">{offer.etaLabel}
+          {offer.hasEta && <span className="block text-xs font-normal leading-5 text-muted">Provider estimate only. Arrival time may vary.</span>}
+        </dd>
+      </div>
+      <div>
+        <dt>Warranty</dt>
+        <dd className="text-base font-semibold">{offer.warrantyLabel}</dd>
+      </div>
+    </dl>
+  );
+}
+
+function renderOfferSummary(offer, service, { returnState, booked = false, detail = false, confirmation = false, selected = false, cancelled = false } = {}) {
+  const Heading = confirmation ? 'p' : detail ? 'h2' : 'h3';
+  const card = !detail && !confirmation;
+  const score = providerScoreText(offer.performance, {
+    label: 'Provider score', newProvider: 'New provider', unavailable: null,
+  });
+  const showStatus = !booked && !confirmation && !selected && (cancelled || offer.status !== 'PENDING');
   const status = cancelled && offer.status === 'PENDING' ? 'Pending at cancellation' : offerStatusLabels[offer.status];
   return (
-    <div className="min-w-0 space-y-4 [overflow-wrap:anywhere]">
+    <div className="min-w-0 space-y-3 [overflow-wrap:anywhere]">
       <div className="flex items-start gap-3">
         <div aria-hidden="true" className="relative grid size-12 shrink-0 place-items-center rounded-full bg-navy text-lg font-bold text-white">
-          {offer.name.charAt(0)}
+          {offer.name.split(/\s+/).slice(0, 2).map(word => word.charAt(0)).join('').toUpperCase()}
           {offer.profilePhotoUrl && <img key={offer.profilePhotoUrl} src={offer.profilePhotoUrl} alt="" loading="lazy"
             referrerPolicy="no-referrer" className="absolute inset-0 size-12 rounded-full object-cover"
             onError={event => { event.currentTarget.style.display = 'none'; }} />}
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <Heading className={detail ? 'text-2xl font-bold text-navy' : 'text-lg font-bold text-navy'}>{offer.name}</Heading>
-            {offer.isVerified && <span className="rounded-full bg-brand-light px-2.5 py-1 text-sm font-semibold text-brand">✓ Fixly Verified</span>}
+            <Heading className={detail ? 'text-xl font-bold text-navy' : 'text-lg font-bold text-navy'}>{offer.name}</Heading>
+            {!booked && offer.isVerified && <span className="text-sm font-semibold text-brand">✓ Fixly verified</span>}
             {selected && <SelectedProviderBadge />}
           </div>
-          <p className="mt-1 text-sm text-muted">{service}{!confirmation && !selected && <> · {status}</>}</p>
+          <p className="mt-1 text-sm text-muted">{service}{showStatus && <> · {status}</>}</p>
         </div>
+        {card && (
+          <details className="relative shrink-0" onBlur={event => {
+            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+          }} onKeyDown={event => {
+            if (event.key === 'Escape') {
+              event.currentTarget.open = false;
+              event.currentTarget.querySelector('summary').focus();
+            }
+          }}>
+            <summary aria-label={`More actions for ${offer.name}`}
+              className="flex size-11 cursor-pointer list-none items-center justify-center rounded-lg text-navy hover:bg-page focus-visible:outline-2 focus-visible:outline-brand [&::-webkit-details-marker]:hidden">
+              <svg aria-hidden="true" width="22" height="6" fill="currentColor"><circle cx="3" cy="3" r="2"/><circle cx="11" cy="3" r="2"/><circle cx="19" cy="3" r="2"/></svg>
+            </summary>
+            <div className="absolute right-0 z-10 w-56 max-w-[calc(100vw-5rem)] rounded-lg border border-line bg-white p-1 shadow-md [&_a]:flex [&_a]:min-h-11 [&_a]:rounded-md [&_a]:px-3 [&_a]:text-navy [&_a:hover]:bg-page">
+              <ComplaintLink returnState={returnState} role="customer" type="BID" id={offer.id} />
+            </div>
+          </details>
+        )}
       </div>
-      {!confirmation && (
+      {!booked && !confirmation && (
         <div className="space-y-1 text-sm text-muted">
-          <p className="flex flex-wrap gap-x-4 gap-y-1">
-            <span className="font-semibold text-ink">{typeof offer.rating === 'number'
+          <p className="flex flex-wrap gap-x-3 gap-y-1">
+            {(!detail || typeof offer.rating === 'number') && <span className="font-semibold text-ink">{typeof offer.rating === 'number'
               ? `★ ${offer.rating.toLocaleString(undefined, { maximumFractionDigits: 2 })} · ${offer.reviewsCount} ${offer.reviewsCount === 1 ? 'review' : 'reviews'}`
-              : offer.rating}</span>
+              : offer.rating}</span>}
             <span>{offer.jobsCompleted} {offer.jobsCompleted === 1 ? 'job' : 'jobs'} completed</span>
-            <span>{providerScoreText(offer.performance)}</span>
+            {score && <span>{score}</span>}
           </p>
-          {detail && <p>Approved skills: {offer.trade}</p>}
+          {detail && offer.trade && <p className="pt-2"><span className="font-semibold text-navy">Approved skills</span> · {offer.trade}</p>}
         </div>
       )}
-      <dl className="grid gap-4 rounded-xl bg-page p-4 text-sm text-muted sm:grid-cols-3">
-        <div>
-          <dt>Quoted price</dt>
-          <dd className="mt-1 text-lg font-bold tabular-nums text-brand">PKR {offer.displayPrice}</dd>
-        </div>
-        <div>
-          <dt>Quoted ETA</dt>
-          <dd className="mt-1 font-semibold text-navy">{offer.etaLabel}
-            {offer.hasEta && <span className="block font-normal text-muted">Estimate, not a guarantee.</span>}
-          </dd>
-        </div>
-        <div>
-          <dt>Repair warranty</dt>
-          <dd className="mt-1 font-semibold text-navy">{offer.warrantyLabel}</dd>
-        </div>
-      </dl>
+      {!booked && !detail && renderOfferTerms(offer)}
     </div>
   );
+}
+
+const primary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-navy';
+const outlined = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-navy/40 px-4 text-sm font-semibold text-navy hover:bg-page';
+const secondary = 'inline-flex min-h-11 items-center text-sm font-semibold text-navy underline underline-offset-4 hover:text-brand';
+const shortDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const deadlineDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
+
+function listingDate(value, format = shortDate) {
+  return Number.isFinite(Date.parse(value)) ? format.format(new Date(value)) : '';
+}
+
+// Only look up pending offers for expired cards near the viewport. The full
+// comparison and final provider eligibility checks stay in the existing flow.
+function ExpiredAction({ request, onOpen }) {
+  const button = useRef(null);
+  const [pending, setPending] = useState(false);
+  const { id, status, isEmergency } = request;
+  useEffect(() => {
+    const controller = new AbortController();
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      getMyRepairRequestOffers(id, { status: 'PENDING', limit: 1, signal: controller.signal })
+        .then(({ request: context, offers }) => {
+          if (controller.signal.aborted) return;
+          setPending(context?.id === id && context.hasJob === false && context.selectedBidId === null &&
+            Boolean(context.biddingDeadline) && (context.status === status ||
+              (isEmergency && ['OPEN', 'BIDDING_CLOSED'].includes(context.status))) &&
+            offers?.[0]?.status === 'PENDING');
+        })
+        .catch(() => { /* View request still opens the full offer list and its retry control. */ });
+    }, { rootMargin: '200px' });
+    observer.observe(button.current);
+    return () => { observer.disconnect(); controller.abort(); };
+  }, [id, status, isEmergency]);
+  return <button type="button" ref={button} className={(pending ? primary : outlined) + " max-[360px]:px-2"} onClick={onOpen}>
+    {pending ? 'Compare offers' : 'View request'}
+  </button>;
+}
+
+function useBookingLinks(list, enabled) {
+  const [matches, setMatches] = useState(null);
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    async function resolveBookings(status) {
+      const ids = new Set(list.requests.filter(row => row.status === status).map(row => row.id));
+      for (let page = 1; ids.size && !controller.signal.aborted; page++) {
+        const result = await listBookings('customer', { page, status, signal: controller.signal });
+        if (controller.signal.aborted) return;
+        const found = result.bookings.filter(job => job.status === status && ids.delete(job.requestId));
+        if (found.length) setMatches(previous => {
+          const links = new Map(previous?.list === list ? previous.links : []);
+          for (const job of found) links.set(job.requestId, generatePath(ROUTES.customerBookingDetail, { bookingId: job.id }));
+          return { list, links };
+        });
+        if (page >= result.pagination.totalPages) break;
+      }
+    }
+    for (const status of ['CONFIRMED', 'IN_PROGRESS']) {
+      resolveBookings(status).catch(() => { /* Fall back to the authenticated booking list. */ });
+    }
+    return () => controller.abort();
+  }, [list, enabled]);
+  return enabled && matches?.list === list ? matches.links : null;
+}
+
+// Acceptance returns the job ID. A reloaded request only identifies the accepted bid.
+function useConfirmedBooking(ownerId, requestId, jobId, bidId, attempt) {
+  const [result, setResult] = useState(null);
+  useEffect(() => {
+    if (!ownerId || !requestId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const scope = { ownerId, requestId, jobId, bidId, attempt };
+    async function findBooking() {
+      if (jobId) return getBooking('customer', jobId, signal);
+      for (let page = 1; !signal.aborted; page++) {
+        const data = await listBookings('customer', { status: 'CONFIRMED', page, signal });
+        const match = data.bookings.find(job => job.requestId === requestId);
+        if (match || page >= data.pagination.totalPages) return match;
+      }
+    }
+    findBooking().then(job => {
+      if (signal.aborted) return;
+      if (job?.status !== 'CONFIRMED' || job.requestId !== requestId || !job.acceptedBidId ||
+          (bidId && job.acceptedBidId !== bidId)) throw new Error('Booking unavailable');
+      setResult({ ...scope, job });
+    }).catch(() => {
+      if (!signal.aborted) setResult({ ...scope, failed: true });
+    });
+    return () => controller.abort();
+  }, [ownerId, requestId, jobId, bidId, attempt]);
+  return result?.ownerId === ownerId && result?.requestId === requestId && result?.jobId === jobId &&
+    result?.bidId === bidId && result?.attempt === attempt ? result : null;
+}
+
+function committedWarranty(warranty) {
+  if (warranty?.status === 'NOT_OFFERED') return 'No warranty';
+  const days = warranty?.durationDays;
+  if (warranty?.coverage !== 'WORKMANSHIP_ONLY' || !Number.isSafeInteger(days) || days <= 0) return null;
+  return `${days} ${days === 1 ? 'day' : 'days'} · Workmanship only`;
 }
 
 export default function CustomerRequestsPage() {
@@ -151,8 +350,6 @@ export default function CustomerRequestsPage() {
       document.removeEventListener('visibilitychange', refreshVisible);
     };
   }, []);
-  const requestGroups = groupCustomerRequests(requests);
-  const drafts = requests.filter(request => request.status === 'DRAFT');
   const currentRequest = detailMatches ? requestPresentation(detail.request) : null;
 
   const [currentView, setCurrentView] = useState(initialRequestId ? 'offers' : 'list');
@@ -164,20 +361,36 @@ export default function CustomerRequestsPage() {
     setSelectedId(initialRequestId);
     setCurrentView(initialRequestId ? 'offers' : 'list');
   }
-  const [activeTab, setActiveTab] = useState('active');
-  const visibleRequests = requestGroups[activeTab];
+  const restored = location.state?.requests;
+  const [activeTab, setActiveTab] = useState(['expired', 'completed'].includes(restored?.activeTab) ? restored.activeTab : 'active');
+  const [search, setSearch] = useState(restored?.search ?? '');
+  const [statusFilter, setStatusFilter] = useState(restored?.statusFilter ?? '');
+  const requestState = { requests: { activeTab, search, statusFilter } };
+  const bookingLinks = useBookingLinks(list, currentView === 'list' && !listLoading && activeTab === 'active');
+  const query = search.trim().toLowerCase();
+  const matchesSearch = row => row.category.name.toLowerCase().includes(query) || row.description.toLowerCase().includes(query);
+  const requestGroups = groupCustomerRequests(requests);
+  const drafts = activeTab === 'active' ? requests.filter(row => row.status === 'DRAFT') : [];
+  const statuses = [...new Set(requestGroups[activeTab].map(row => row.statusLabel))];
+  if (drafts.length) statuses.unshift('Draft');
+  const selectedStatus = statuses.includes(statusFilter) ? statusFilter : '';
+  const filtering = Boolean(query || selectedStatus);
+  const visibleDrafts = !selectedStatus || selectedStatus === 'Draft' ? drafts.filter(matchesSearch) : [];
+  const visibleRequests = requestGroups[activeTab].filter(row => matchesSearch(row) && (!selectedStatus || row.statusLabel === selectedStatus));
   const requestTabs = [
-    ['active', `Active Requests (${requestGroups.active.length})`, 'No active requests.'],
-    ['expired', `Expired Requests (${requestGroups.expired.length})`, 'No expired requests yet.'],
+    ['active', 'Active', 'No active requests.'],
+    ['expired', 'Expired', 'No expired requests yet.'],
     ['completed', 'Completed / Closed', 'No completed or closed requests.'],
   ];
-  
+
   // Selected request & provider state
   const [offersAttempt, setOffersAttempt] = useState(0);
   const [offersState, setOffersState] = useState(null);
+  const [selectionTarget, setSelectionTarget] = useState(null);
   const [selectedOffer, setSelectedOffer] = useState(null);
-  const [offerSort, setOfferSort] = useState({ requestId: null, value: 'newest' });
+  const [offerSort, setOfferSort] = useState({ requestId: initialRequestId, value: location.state?.offerSort ?? 'newest' });
   const sort = offerSort.requestId === selectedId ? offerSort.value : 'newest';
+  const offerReturn = { ...requestState, requestId: selectedId, offerSort: sort };
   const offersOpen = currentView === 'offers' || currentView === 'offer_detail';
   useEffect(() => {
     const controller = new AbortController();
@@ -198,7 +411,7 @@ export default function CustomerRequestsPage() {
       return () => window.clearTimeout(timer);
     }
     const row = detail.request;
-    if (currentView !== 'offers' || !detailMatches || row?.status !== 'OPEN' ||
+    if ((selectionTarget?.ownerId === user?.id && selectionTarget?.requestId === selectedId) || currentView !== 'offers' || !detailMatches || row?.status !== 'OPEN' ||
         !['MATCHING', 'BIDDING', 'NO_INITIAL_MATCH'].includes(row.emergencyFeedback)) return;
     const remaining = Date.parse(row.biddingDeadline) - Date.now();
     if (!Number.isFinite(remaining)) return;
@@ -209,7 +422,7 @@ export default function CustomerRequestsPage() {
       setListAttempt(value => value + 1);
     }, wait);
     return () => window.clearTimeout(timer);
-  }, [currentView, listLoading, list.requests, detailMatches, detail.request]);
+  }, [currentView, listLoading, list.requests, detailMatches, detail.request, selectionTarget, user?.id, selectedId]);
 
   const offersMatch = Boolean(user?.id && offersState?.ownerId === user.id && offersState.requestId === selectedId && offersState.attempt === offersAttempt);
   const offersLoading = !offersMatch;
@@ -217,7 +430,6 @@ export default function CustomerRequestsPage() {
   const providers = offersMatch ? sortCustomerOffers(offersState.offers, sort).map(offerPresentation) : [];
   const selectedProvider = selectedOffer?.ownerId === user?.id && selectedOffer?.requestId === selectedId
     ? providers.find(provider => provider.id === selectedOffer.id) : null;
-  const [selectionTarget, setSelectionTarget] = useState(null);
   const [selection, setSelection] = useState(null);
   const selectionInFlight = useRef(null);
   const selectionDialog = useRef(null);
@@ -228,16 +440,48 @@ export default function CustomerRequestsPage() {
 
   const selectionState = selection?.ownerId === user?.id && selection?.requestId === selectedId ? selection : null;
   const context = offersMatch && !offersFailure ? offersState.request : null;
-  const winningBidId = context ? context.selectedBidId : selectionState?.confirmed?.acceptedBid?.id;
+  const accepted = selectionState?.confirmed;
+  const bookedView = Boolean(offersOpen && (currentRequest?.status === 'CONFIRMED' ||
+    (context?.status === 'CONFIRMED' && context.hasJob) ||
+    (accepted && (!currentRequest || ['OPEN', 'BIDDING_CLOSED'].includes(currentRequest.status)))));
+  const expectedBidId = context?.selectedBidId ?? accepted?.acceptedBid.id;
+  const loadCommitment = bookedView && (accepted || !offersLoading);
+  const bookingRead = useConfirmedBooking(user?.id, loadCommitment ? selectedId : null, accepted?.job.id, expectedBidId, detailAttempt);
+  const job = bookingRead?.job;
+  const bookingId = job?.id ?? accepted?.job.id;
+  const warranty = committedWarranty(job?.warranty);
+  const confirmed = Boolean(bookedView && (job || accepted ||
+    (context?.hasJob && context.status === 'CONFIRMED' && context.selectedBidId)));
+  const winningBidId = expectedBidId ?? job?.acceptedBidId;
   const winningOffer = providers.find(offer => offer.id === winningBidId && offer.status === 'ACCEPTED');
-  const confirmedName = winningOffer?.name || selectionState?.confirmed?.name;
+  const otherOffers = bookedView && winningBidId ? providers.filter(offer => offer.id !== winningBidId) : [];
+  const confirmedName = winningOffer?.name || accepted?.name;
   const isSelectedOffer = Boolean(winningOffer && selectedProvider?.id === winningOffer.id);
   const selecting = selectionState?.pending === true;
-  const canChooseProvider = Boolean(currentView === 'offer_detail' && currentRequest &&
+  const submittedDate = listingDate(currentRequest?.submittedAt);
+  const deadline = ['OPEN', 'BIDDING_CLOSED', 'EXPIRED'].includes(currentRequest?.status)
+    ? listingDate(currentRequest.biddingDeadline, deadlineDate) : '';
+  const selectionAllowed = Boolean(!bookedView && offersOpen && currentRequest &&
     ['OPEN', 'BIDDING_CLOSED'].includes(currentRequest.status) &&
     (context?.status === currentRequest.status || (currentRequest.urgent && ['OPEN', 'BIDDING_CLOSED'].includes(context?.status))) && context.biddingDeadline && !context.hasJob &&
     !providers.some(provider => provider.status === 'ACCEPTED') &&
-    selectedProvider?.status === 'PENDING' && !selectionState?.confirmed && !selecting);
+    !selectionState?.confirmed && !selecting);
+  const canChoose = provider => selectionAllowed && provider?.status === 'PENDING';
+  const canChooseProvider = canChoose(selectedProvider);
+
+  function viewOffer(provider) {
+    setSelectedOffer({ ownerId: user.id, requestId: selectedId, id: provider.id, service: currentRequest.service });
+    setCurrentView('offer_detail');
+  }
+
+  function beginSelection(provider) {
+    if (!canChoose(provider) || selectionInFlight.current) return;
+    const scope = { ownerId: user.id, requestId: selectedId, service: currentRequest.service };
+    setSelectedOffer({ ...scope, id: provider.id });
+    setSelection(null);
+    setSelectionTarget({ ...scope, bidId: provider.id, name: provider.name });
+  }
+
   const showSelectionDialog = Boolean(offersOpen && selectionTarget && selectionTarget.ownerId === user?.id &&
     selectionTarget.requestId === selectedId && selectionTarget.bidId === selectedProvider?.id);
   useEffect(() => {
@@ -268,7 +512,7 @@ export default function CustomerRequestsPage() {
     setDetailAttempt(value => value + 1);
     setOffersAttempt(value => value + 1);
     setCurrentView('offers');
-    navigate({ pathname: ROUTES.requests, search: `?${new URLSearchParams({ request: requestId })}` }, { replace: true });
+    navigate({ pathname: ROUTES.requests, search: `?${new URLSearchParams({ request: requestId })}` }, { replace: true, state: requestState });
   }
 
   function backToRequests() {
@@ -361,8 +605,10 @@ export default function CustomerRequestsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-[960px] space-y-6">
-      {offersOpen && confirmedName && (
+    <div className={currentView === 'list' ? '-mx-1 space-y-6 pt-1 [overflow-wrap:anywhere] sm:mx-0' : 'mx-auto max-w-[1080px] space-y-4 [overflow-wrap:anywhere]'}>
+      {currentView === 'offers' && <CustomerBack onClick={backToRequests}>Back to My Requests</CustomerBack>}
+      {currentView === 'offer_detail' && <CustomerBack onClick={() => setCurrentView('offers')}>Back to offers</CustomerBack>}
+      {offersOpen && !bookedView && confirmedName && (
         <section role="status" className="space-y-1 [overflow-wrap:anywhere] rounded-xl border-2 border-emerald-700 bg-emerald-50 p-4 text-sm text-navy">
           {!winningOffer && <SelectedProviderBadge />}
           <h2 className="text-base font-bold">Your Provider Is Confirmed!</h2>
@@ -390,121 +636,145 @@ export default function CustomerRequestsPage() {
       {/* ========================================================================= */}
       {currentView === 'list' && (
         <>
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h1 className="text-2xl sm:text-3xl font-bold text-navy">My Service Requests</h1>
-              <p className="mt-1 text-sm text-muted">Track your active repair jobs, compare provider bids, and view progress.</p>
-            </div>
-            <Link
-              to={ROUTES.createRepairRequest}
-              className="inline-block rounded-xl bg-brand px-5 py-2.5 text-center text-sm font-semibold text-white hover:bg-[#1648a0] transition-colors shadow-2xs"
-            >
-              + Request New Service
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h1 className="text-2xl font-semibold tracking-tight text-navy max-[360px]:text-xl sm:text-4xl">My Requests</h1>
+            <Link state={requestState} to={ROUTES.createRepairRequest} className={primary + ' max-[360px]:px-2 max-[360px]:gap-1'}>
+              <svg aria-hidden="true" width="16" height="16" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M8 2v12M2 8h12" /></svg>
+              New request
             </Link>
           </div>
 
-          {!listLoading && !listError && drafts.length > 0 && (
-            <section className="space-y-2 rounded-xl border border-line bg-white p-4" aria-labelledby="saved-drafts-heading">
-              <h2 id="saved-drafts-heading" className="font-bold text-navy">Saved drafts</h2>
-              <ul className="space-y-2">
-                {drafts.map(draft => <li key={draft.id}>
-                  <Link className="text-sm font-semibold text-brand hover:underline"
-                    to={`${ROUTES.createRepairRequest}?draft=${encodeURIComponent(draft.id)}`}>
-                    Continue draft · {draft.category?.name || 'Repair request'} · {requestDate(draft.createdAt)}
-                  </Link>
-                </li>)}
-              </ul>
+          <div className="space-y-4">
+            <div role="group" aria-label="Request groups"
+              className="grid grid-cols-[1fr_1fr_1.9fr] gap-1 rounded-xl bg-navy-light p-1 sm:w-fit sm:grid-cols-[1fr_1fr_auto]">
+              {requestTabs.map(([tab, label]) => (
+                <button key={tab} type="button" aria-pressed={activeTab === tab}
+                  onClick={() => { setActiveTab(tab); setStatusFilter(''); }}
+                  className="group flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-xs font-bold text-muted hover:text-navy aria-pressed:bg-white aria-pressed:text-navy min-[375px]:text-sm sm:flex-row sm:gap-2 sm:px-6">
+                  {label}
+                  {!listLoading && !listError && (
+                    <span className="min-w-5 rounded-full bg-navy/[0.06] px-1.5 text-xs font-semibold leading-5 group-aria-pressed:bg-navy group-aria-pressed:text-white">
+                      {requestGroups[tab].filter(matchesSearch).length}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+            {!listLoading && !listError && requests.length > 0 && (
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-lg border border-line bg-white px-3 text-muted focus-within:ring-2 focus-within:ring-brand sm:w-96">
+                  <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" fill="none"><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" /></svg>
+                  <input aria-label="Search requests by service or description" type="search" placeholder="Search requests"
+                    className="min-w-0 flex-1 text-ink outline-none placeholder:text-muted" value={search} onChange={event => setSearch(event.target.value)} />
+                </label>
+                {statuses.length > 1 && <select aria-label="Filter by status" value={selectedStatus}
+                  onChange={event => setStatusFilter(event.target.value)}
+                  className="min-h-11 rounded-lg border border-line bg-white px-3 text-navy max-sm:flex-auto">
+                  <option value="">All statuses</option>
+                  {statuses.map(label => <option key={label}>{label}</option>)}
+                </select>}
+                {filtering && <button type="button" className={secondary} onClick={() => { setSearch(''); setStatusFilter(''); }}>Clear filters</button>}
+              </div>
+            )}
+          </div>
+
+          {visibleDrafts.length > 0 && (
+            <section aria-labelledby="saved-drafts-heading" className="space-y-3">
+              <h2 id="saved-drafts-heading" className="text-lg font-semibold text-navy">Saved drafts</h2>
+              {visibleDrafts.map(draft => (
+                <div key={draft.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-white p-3 sm:gap-4 sm:p-5 [&_img]:size-16 sm:[&_img]:size-20">
+                  <ServicePhoto name={draft.category.name} />
+                  <div className="min-w-0 flex-1">
+                    <h3 className="font-semibold text-navy">{draft.category.name}</h3>
+                    <p className="line-clamp-2 text-sm text-ink">{draft.description}</p>
+                    {listingDate(draft.createdAt) && <p className="text-sm text-muted">Saved {listingDate(draft.createdAt)}</p>}
+                  </div>
+                  <Link state={requestState} className={primary + ' max-sm:w-full'} to={ROUTES.createRepairRequest + '?draft=' + encodeURIComponent(draft.id)}>Continue request</Link>
+                </div>
+              ))}
             </section>
           )}
 
-          {/* Filter Tabs */}
-          <div className="flex border-b border-line gap-4 flex-wrap">
-            {requestTabs.map(([tab, label]) => <button
-              key={tab}
-              type="button"
-              aria-pressed={activeTab === tab}
-              onClick={() => setActiveTab(tab)}
-              className={`pb-3 text-sm font-bold transition-all cursor-pointer ${
-                activeTab === tab
-                  ? 'border-b-2 border-brand text-brand'
-                  : 'text-muted hover:text-navy'
-              }`}
-            >
-              {label}
-            </button>)}
-          </div>
-
-          {/* List Content */}
           {!listLoading && !listError && visibleRequests.length > 0 ? (
-            <div className="space-y-4">
-              {visibleRequests.map(currentRequest => {
-                return <div key={currentRequest.id} className="rounded-xl border border-line bg-white p-5 sm:p-6 shadow-2xs hover:border-brand transition-all">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-line pb-3.5">
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-navy text-sm"></span>
-                    {currentRequest.urgent && (
-                      <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-danger">
-                        Emergency · {currentRequest.emergencyType}
-                      </span>
-                    )}
-                  </div>
-                  <span className="rounded-full bg-brand-light px-3 py-1 text-xs font-semibold text-brand">
-                    {currentRequest.statusLabel} · {currentRequest.bidCount} Bids Received
-                  </span>
-                </div>
-
-                <div className="mt-3.5 space-y-1">
-                  <ServicePhoto name={currentRequest.service} />
-                  <h3 className="text-lg font-bold text-navy">{currentRequest.service}</h3>
-                  <p className="text-sm text-muted">{currentRequest.problem}</p>
-                  {currentRequest.emergencyMessage && <p className="text-sm font-semibold text-navy">{currentRequest.emergencyMessage}</p>}
-                  <p className="text-xs text-muted">📍 Location: {currentRequest.area} · {currentRequest.time}</p>
-                </div>
-
-                <div className="mt-4 pt-3.5 border-t border-line flex items-center justify-between flex-wrap gap-3">
-                  <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-200">
-                    ⚡ {currentRequest.bidCount} bids{activeTab === 'expired'
-                      ? ` · Deadline: ${requestDate(currentRequest.biddingDeadline)}`
-                      : currentRequest.biddingClosesIn && ` · ${currentRequest.biddingClosesIn}`}
-                  </span>
-                  <div className="flex flex-wrap gap-2">
-                    {currentRequest.canCancel && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCancellation(null);
-                          setCancelTarget({ ownerId: user.id, id: currentRequest.id, service: currentRequest.service, description: currentRequest.problem });
-                        }}
-                        className="rounded-lg border border-line px-4 py-2 text-xs font-semibold text-danger hover:bg-red-50 cursor-pointer"
-                      >
-                        Cancel Request
-                      </button>
-                    )}
-                    <Link
-                      to={ROUTES.messages}
-                      className="rounded-lg border border-line px-4 py-2 text-xs font-semibold text-navy hover:bg-slate-50 transition-colors"
-                    >
-                      Chat
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={() => openOffers(currentRequest.id)}
-                      className="rounded-lg bg-brand px-5 py-2 text-xs font-bold text-white hover:bg-[#1648a0] transition-colors cursor-pointer shadow-2xs"
-                    >
-                      {currentRequest.status === 'CANCELLED' ? 'View Offers' : 'Compare Offers'} ({currentRequest.bidCount}) →
-                    </button>
-                  </div>
-                </div>
-              </div>;
+            <div className="space-y-3">
+              <p role="status" className="sr-only">{visibleRequests.length} requests shown</p>
+              {visibleRequests.map(row => {
+                const booked = ['CONFIRMED', 'IN_PROGRESS'].includes(row.status);
+                const closed = activeTab === 'completed';
+                const expired = activeTab === 'expired';
+                const bidding = !closed && !booked && !row.hasAcceptedBidOrBooking;
+                const deadline = bidding && listingDate(row.biddingDeadline, expired ? shortDate : deadlineDate);
+                const offerText = row.bidCount === 0 ? (row.statusLabel === 'Open' ? 'No offers yet' : 'No offers received')
+                  : row.bidCount === 1 ? '1 offer received' : row.bidCount + ' offers received';
+                const canCompare = bidding && row.bidCount > 0 && Boolean(deadline) &&
+                  !['NO_BIDS', 'NO_INITIAL_MATCH', 'MATCHING'].includes(row.emergencyFeedback);
+                const chat = booked || (bidding && Boolean(row.biddingClosesIn));
+                const deadlineText = row.statusLabel === 'Open' ? 'Offers close ' : 'Offers closed ';
+                const submitted = listingDate(row.submittedAt);
+                const dateLabel = expired && deadline ? 'Offers closed on ' + deadline : submitted && 'Submitted ' + submitted;
+                const open = () => openOffers(row.id);
+                return (
+                  <article key={row.id} className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 rounded-xl border border-line bg-white p-3 sm:gap-x-4 sm:p-5 lg:grid-cols-[auto_minmax(0,1fr)_auto] lg:items-center [&_img]:size-16 sm:[&_img]:size-20">
+                    <ServicePhoto name={row.service} />
+                    <div className="col-start-2 min-w-0 row-start-1">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <h2 className="font-semibold text-navy sm:text-lg">{row.service}</h2>
+                        <span className={`rounded-md px-2 py-1 text-xs font-semibold ${booked || row.status === 'COMPLETED' ? 'bg-emerald-50 text-emerald-900' : row.statusLabel === 'Open' ? 'bg-brand-light text-brand' : expired ? 'bg-amber-50 text-amber-900' : closed ? 'bg-gray-100 text-gray-700' : 'bg-page text-muted'}`}>
+                          {row.statusLabel}
+                        </span>
+                      </div>
+                      {row.urgent && <p className="text-sm font-semibold text-danger">Emergency · {row.emergencyType}</p>}
+                      <p className="mt-1 line-clamp-2 text-sm leading-5 text-ink">{row.problem}</p>
+                      <p className="mt-1 text-sm text-muted">{[row.serviceArea, dateLabel].filter(Boolean).join(' · ')}</p>
+                      {bidding && <p className="mt-1 text-sm text-navy">
+                        <span className="font-semibold">{offerText}</span>
+                        {!expired && deadline && <span className="text-muted"> · {deadlineText}{deadline}</span>}
+                      </p>}
+                      {row.emergencyMessage && <p className="mt-1 text-sm font-medium text-navy">{row.emergencyMessage.replace('Expired Requests', 'Expired').replace('Request New Service', 'New request')}</p>}
+                    </div>
+                    <div className="col-span-full flex flex-wrap items-center gap-x-4 gap-y-1 sm:justify-end lg:col-span-1">
+                      {booked ? <Link state={requestState} className={primary} to={bookingLinks?.get(row.id) || ROUTES.customerBookings}>View booking</Link>
+                        : expired && canCompare
+                          ? <ExpiredAction request={row} onOpen={open} />
+                          : <button type="button" className={closed || expired ? outlined : primary} onClick={open}>
+                            {closed ? 'View details' : canCompare ? 'Compare offers' : 'View request'}
+                          </button>}
+                      <Link to={ROUTES.messages} className={secondary}>{chat ? 'Chat' : 'View messages'}</Link>
+                      {(row.canCancel || booked) && (
+                        <details className="relative ml-auto sm:ml-0" onBlur={event => {
+                          if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+                        }} onKeyDown={event => {
+                          if (event.key === 'Escape') {
+                            event.currentTarget.open = false;
+                            event.currentTarget.querySelector('summary').focus();
+                          }
+                        }}>
+                          <summary aria-label={'More actions for ' + row.service} className="flex size-11 cursor-pointer list-none items-center justify-center rounded-lg text-navy hover:bg-page focus-visible:outline-2 focus-visible:outline-brand [&::-webkit-details-marker]:hidden">
+                            <svg aria-hidden="true" width="22" height="6" fill="currentColor"><circle cx="3" cy="3" r="2"/><circle cx="11" cy="3" r="2"/><circle cx="19" cy="3" r="2"/></svg>
+                          </summary>
+                          <div className="absolute right-0 z-10 w-44 rounded-lg border border-line bg-white p-1 shadow-md">
+                            {booked && <button type="button" className="min-h-11 w-full rounded-md px-3 text-left text-sm font-semibold text-navy hover:bg-page" onClick={open}>View request</button>}
+                            {row.canCancel && <button type="button" className="min-h-11 w-full rounded-md px-3 text-left text-sm font-semibold text-danger hover:bg-page"
+                              onClick={event => {
+                                const disclosure = event.currentTarget.closest('details');
+                                disclosure.open = false;
+                                disclosure.querySelector('summary').focus();
+                                setCancellation(null);
+                                setCancelTarget({ ownerId: user.id, id: row.id, service: row.service, description: row.problem });
+                              }}>Cancel Request</button>}
+                          </div>
+                        </details>
+                      )}
+                    </div>
+                  </article>
+                );
               })}
             </div>
-          ) : (
-            <div className="rounded-xl border border-line bg-white p-8 text-center text-sm text-muted" role={listError ? 'alert' : 'status'}>
-              <p>{listLoading ? 'Loading requests...' : listError || requestTabs.find(([tab]) => tab === activeTab)[2]}</p>
-              {listError && <button type="button" className="mt-2 inline-block font-semibold text-brand hover:underline" onClick={() => setListAttempt(value => value + 1)}>Try again</button>}
-              <Link to={ROUTES.history} className="mt-2 inline-block font-semibold text-brand hover:underline">
-                View Past Completed Jobs in Repair History →
-              </Link>
+          ) : !visibleDrafts.length && (
+            <div className="rounded-xl border border-line bg-white p-6 text-center text-sm text-muted" role={listError ? 'alert' : 'status'}>
+              <p>{listLoading ? 'Loading requests...' : listError || (filtering ? 'No matching requests in this group.' : requestTabs.find(([tab]) => tab === activeTab)[2])}</p>
+              {listError && <button type="button" className={secondary} onClick={() => setListAttempt(value => value + 1)}>Try again</button>}
+              {!listError && !listLoading && <Link to={ROUTES.history} className={secondary}>View repair history</Link>}
             </div>
           )}
         </>
@@ -512,9 +782,12 @@ export default function CustomerRequestsPage() {
 
       {currentView === 'offers' && !currentRequest && (
         <div className="rounded-xl border border-line bg-white p-8 text-center text-sm text-muted" role={detailError ? 'alert' : 'status'}>
+          {accepted && <div className="space-y-3">
+            <h1 className="text-2xl font-bold text-navy">Booking confirmed</h1>
+            <Link state={offerReturn} className={primary} to={generatePath(ROUTES.customerBookingDetail, { bookingId })}>View booking</Link>
+          </div>}
           <p>{detailError || 'Loading request details...'}</p>
           {detailError && <button type="button" className="mt-2 inline-block font-semibold text-brand hover:underline" onClick={() => setDetailAttempt(value => value + 1)}>Try again</button>}
-          <button type="button" className="mt-2 inline-block font-semibold text-brand hover:underline" onClick={backToRequests}>← Back to My Requests</button>
         </div>
       )}
 
@@ -522,194 +795,169 @@ export default function CustomerRequestsPage() {
       {/* VIEW 2: OFFERS COMPARISON VIEW (reqview in prototype)                     */}
       {/* ========================================================================= */}
       {currentView === 'offers' && currentRequest && (
-        <div className="space-y-6">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={backToRequests}
-              className="text-xs font-semibold text-brand hover:underline flex items-center gap-1 cursor-pointer"
-            >
-              ← Back to My Requests
-            </button>
-          </div>
-
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-line pb-4">
-            <div>
-              <h1 className="text-2xl sm:text-3xl font-bold text-navy">Received Offers</h1>
-              {currentRequest.emergencyMessage && !winningBidId && <p role="status" className="mt-2 text-sm text-navy">{currentRequest.emergencyMessage}</p>}
-              {currentRequest.emergencyFeedback && !cancelled && !winningBidId &&
-                <button type="button" className="text-sm font-semibold text-brand" onClick={refreshSelectionReads}>Refresh emergency offers</button>}
-              <p className="mt-1 text-sm text-muted">
-                {currentRequest.time}
-              </p>
-            </div>
-            <div className="text-xs font-bold text-brand bg-brand-light px-3.5 py-2 rounded-lg border border-brand/20">
-              {currentRequest.statusLabel}{currentRequest.biddingClosesIn && ` · ${currentRequest.biddingClosesIn}`}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-6 items-start">
-            
-            {/* Left Column: Offers List */}
-            <div className="space-y-4">
-              
-              {/* Providers Offers Cards */}
-              <div className="space-y-3">
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                  <label htmlFor="offer-sort" className="text-sm font-semibold text-navy">Sort offers</label>
-                  <select id="offer-sort" value={sort} disabled={offersLoading || Boolean(offersFailure)}
-                    onChange={event => setOfferSort({ requestId: selectedId, value: event.target.value })}
-                    className="rounded-lg border border-line bg-white px-3 py-2 text-sm text-navy focus-visible:outline-2 focus-visible:outline-brand">
-                    <option value="newest">Newest first (default)</option>
-                    <option value="score">Highest Provider Score</option>
-                    <option value="price">Lowest price</option>
-                    <option value="rating">Highest customer rating</option>
-                  </select>
+        <div className="space-y-4">
+          {confirmed && <div role="status">
+            <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-navy sm:text-3xl">
+              <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6 shrink-0 text-emerald-700" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="9" />
+                <path d="m8 12 2.5 2.5L16 9" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              Booking confirmed
+            </h1>
+          </div>}
+          <header className="rounded-xl border border-line bg-white p-4 sm:p-5">
+            <div className="flex flex-wrap items-center gap-4">
+              <ServicePhoto name={currentRequest.service} />
+              <div className="min-w-0 flex-1 basis-44">
+                <div className="flex flex-wrap items-center gap-2">
+                  {confirmed ? <h2 className="text-xl font-bold text-navy">{currentRequest.service}</h2> :
+                    <h1 className="text-2xl font-bold tracking-tight text-navy sm:text-3xl">{currentRequest.service}</h1>}
+                  <span className="rounded-full bg-navy-light px-3 py-1 text-sm font-semibold text-navy">{confirmed ? 'Booked' : currentRequest.statusLabel}</span>
+                  {currentRequest.urgent && <span className="text-sm font-semibold text-danger">Emergency</span>}
                 </div>
-                <p className="text-xs text-muted">Sorting helps you compare. You choose your provider.</p>
+                <p className="mt-1 text-sm text-muted">{[currentRequest.serviceArea, submittedDate && `Submitted ${submittedDate}`].filter(Boolean).join(' · ')}</p>
+              </div>
+              {!bookedView && deadline && <div className="text-sm text-muted">
+                {currentRequest.statusLabel === 'Open' ? 'Bidding closes' : 'Bidding closed'}
+                <p className="mt-1 font-semibold text-navy">{deadline}</p>
+              </div>}
+            </div>
+            {currentRequest.emergencyMessage && !winningBidId && <p role="status" className="mt-3 text-sm text-navy">{currentRequest.emergencyMessage}</p>}
+            {currentRequest.emergencyFeedback && !cancelled && !winningBidId &&
+              <button type="button" className={secondary} onClick={refreshSelectionReads}>Refresh emergency offers</button>}
+          </header>
+          <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(300px,1fr)]">
+            {bookedView ? (
+              <div className="min-w-0 space-y-4">
+                <section aria-label="Your provider" className={`${detailPanel} space-y-4`}>
+                  <h2 className="text-lg font-bold text-navy">Your provider</h2>
+                  {winningOffer && renderOfferSummary(winningOffer, currentRequest.service, { booked: true })}
+                  {job && (
+                    <dl className="grid gap-3 rounded-xl bg-page p-4 text-sm text-muted sm:grid-cols-2">
+                      <div>
+                        <dt>Agreed price</dt>
+                        <dd className="mt-1 text-xl font-bold tabular-nums text-navy">PKR {formatDecimalPrice(job.agreedPrice)}</dd>
+                      </div>
+                      {warranty && <div>
+                        <dt>Warranty</dt>
+                        <dd className="mt-1 font-semibold leading-7 text-navy">{warranty}</dd>
+                      </div>}
+                    </dl>
+                  )}
+                  {bookingRead?.failed || offersFailure || (!offersLoading && !winningOffer && (job || expectedBidId)) ? (
+                    <div role="alert" className="text-sm text-muted">
+                      <p>{offersFailure || 'Unable to load all booking details.'}</p>
+                      <button type="button" className={secondary} onClick={refreshSelectionReads}>Try again</button>
+                    </div>
+                  ) : (!job || offersLoading) && <p role="status" className="text-sm text-muted">Loading booking details…</p>}
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {bookingId ? (
+                      <Link state={offerReturn} className={primary} to={generatePath(ROUTES.customerBookingDetail, { bookingId })}>View booking</Link>
+                    ) : bookingRead?.failed && <Link className={primary} to={ROUTES.customerBookings}>My bookings</Link>}
+                    {winningOffer && <button type="button" className={outlined} onClick={() => viewOffer(winningOffer)}>View provider details</button>}
+                  </div>
+                </section>
+                {otherOffers.length > 0 && (
+                  <details className="rounded-xl border border-line bg-white">
+                    <summary className="min-h-11 cursor-pointer rounded-xl px-4 py-4 font-semibold text-navy focus-visible:outline-brand sm:px-5">
+                      Other offers ({otherOffers.length})
+                    </summary>
+                    <div className="divide-y divide-line">
+                      {otherOffers.map(provider => (
+                        <div key={provider.id} role="article" aria-label={`Offer from ${provider.name}`} className="space-y-3 p-4 sm:p-5">
+                          {renderOfferSummary(provider, currentRequest.service)}
+                          <button type="button" className={outlined} onClick={() => viewOffer(provider)}>View offer</button>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                )}
+              </div>
+            ) : (
+              <section aria-labelledby="offers-title" className={`min-w-0 space-y-4 ${providers.length ? '' : 'rounded-xl border border-line bg-white p-4 sm:p-5'}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 id="offers-title" className="text-lg font-bold text-navy">
+                    Provider offers{!offersLoading && !offersFailure && ` (${providers.length})`}
+                  </h2>
+                  {providers.length > 1 && <div className="flex min-w-0 items-center gap-2 text-sm">
+                    <label htmlFor="offer-sort" className="shrink-0 font-medium text-navy">Sort<span className="sr-only"> offers</span></label>
+                    <select id="offer-sort" value={sort} onChange={event => setOfferSort({ requestId: selectedId, value: event.target.value })}
+                      className="min-h-11 min-w-0 rounded-lg border border-line bg-white px-3 text-sm text-navy focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
+                      <option value="newest">Newest first</option>
+                      <option value="score">Highest provider score</option>
+                      <option value="price">Lowest price</option>
+                      <option value="rating">Highest customer rating</option>
+                    </select>
+                  </div>}
+                </div>
                 {offersLoading ? <p className="text-sm text-muted" role="status">Loading offers…</p> : offersFailure ? (
-                  <p className="text-sm text-muted" role="alert">{offersFailure} <button type="button" onClick={() => setOffersAttempt(value => value + 1)}>Try again</button></p>
-                ) : providers.length === 0 ? <p className="text-sm text-muted">No offers are available for this request.</p> : null}
-                {providers.map((p) => {
-                  const isWinner = p.id === winningOffer?.id;
+                  <p className="text-sm text-muted" role="alert">{offersFailure} <button type="button" className={secondary} onClick={() => setOffersAttempt(value => value + 1)}>Try again</button></p>
+                ) : !providers.length && renderEmptyOffers(currentRequest)}
+                {providers.map(provider => {
+                  const isWinner = provider.id === winningOffer?.id;
                   return (
-                    <div key={p.id} role="article" aria-label={`Offer from ${p.name}`}
-                      className={`min-w-0 space-y-4 rounded-xl border bg-white p-4 shadow-2xs sm:p-5 ${isWinner ? 'border-emerald-700 ring-2 ring-emerald-700' : 'border-line'}`}>
-                      {renderOfferSummary(p, currentRequest.service, { selected: isWinner, cancelled })}
-                      <div className="flex flex-col items-start justify-between gap-2 sm:flex-row sm:items-center">
-                        <ComplaintLink role="customer" type="BID" id={p.id} />
-                        <button
-                          type="button"
-                          aria-label={`View Offer Details for ${p.name}`}
-                          onClick={() => {
-                            setSelectedOffer({ ownerId: user.id, requestId: selectedId, id: p.id, service: currentRequest.service });
-                            setCurrentView('offer_detail');
-                          }}
-                          className="min-h-12 w-full rounded-xl bg-brand px-5 py-3 text-sm font-semibold text-white hover:bg-navy sm:w-auto"
-                        >
-                          View Offer Details →
-                        </button>
+                    <div key={provider.id} role="article" aria-label={`Offer from ${provider.name}`}
+                      className={`min-w-0 space-y-4 rounded-xl border bg-white p-4 sm:p-5 ${isWinner ? 'border-emerald-700 ring-2 ring-emerald-700' : 'border-line'}`}>
+                      {renderOfferSummary(provider, currentRequest.service, { returnState: offerReturn, selected: isWinner, cancelled })}
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        <button type="button" className={`${outlined} w-full sm:w-auto`} onClick={() => viewOffer(provider)}>View offer</button>
+                        {canChoose(provider) && <button type="button" className={`${primary} w-full sm:w-auto`}
+                          onClick={() => beginSelection(provider)}>Select provider</button>}
                       </div>
                     </div>
                   );
                 })}
-              </div>
-            </div>
-
-            {/* Right Column: Request Details Sidebar */}
-            <div className="rounded-xl border border-line bg-white p-5 shadow-2xs space-y-4 [overflow-wrap:anywhere]">
-              <h3 className="font-bold text-navy text-sm uppercase tracking-wider border-b border-line pb-2.5">
-                Your Service Request
-              </h3>
-              
-              <div className="space-y-3 text-sm">
-                <div>
-                  <span className="text-muted block">Service:</span>
-                  <span className="font-semibold text-navy">{currentRequest.service} · {currentRequest.urgent ? 'Emergency' : 'Not an emergency'}</span>
-                </div>
-                <div>
-                  <span className="text-muted block">Problem Description:</span>
-                  <span className="text-ink">{currentRequest.problem}</span>
-                </div>
-                <div>
-                  <span className="text-muted block">Area:</span>
-                  <span className="font-semibold text-navy">{currentRequest.area}{currentRequest.detailedAddress ? ` · ${currentRequest.detailedAddress}` : ''}</span>
-                </div>
-                <div>
-                  <span className="text-muted block">Preferred Schedule:</span>
-                  <span className="font-semibold text-navy">{currentRequest.preferredSchedule}</span>
-                </div>
-                <div>
-                  <span className="text-muted block">Uploaded Media:</span>
-                  <span className="font-semibold text-navy">{currentRequest.photoCount} photos · {currentRequest.videoCount} videos
-                    {currentRequest.media.map((media, index) => (
-                      <a key={media.id} className="ml-2 font-semibold text-brand hover:underline" href={/^https:\/\//i.test(media.fileUrl) ? media.fileUrl : undefined} target="_blank" rel="noopener noreferrer">{media.mediaType === 'PHOTO' ? 'Photo' : 'Video'} {index + 1}</a>
-                    ))}
-                  </span>
-                </div>
-              </div>
-
-              <div className="rounded-lg bg-navy-light/50 p-3 text-sm text-muted border border-line">
-                🔒 <b>Privacy Notice:</b> Providers can only see your general area. Your exact street address and phone number are only revealed after you choose a provider.
-              </div>
-            </div>
-
+              </section>
+            )}
+            {renderRequestDetails(currentRequest, bookedView)}
           </div>
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* VIEW 3: OFFER DETAIL & RELIABILITY PROFILE (offer in prototype)           */}
-      {/* ========================================================================= */}
-      {currentView === 'offer_detail' && !selectedProvider && (
-        <div className="space-y-6"><p className="text-sm text-muted">{offersFailure || (offersLoading ? 'Loading offers…' : 'Offer unavailable.')}</p><button type="button" onClick={() => setCurrentView('offers')}>← Back to All Offers</button></div>
-      )}
-      {currentView === 'offer_detail' && selectedProvider && (
-        <div className="space-y-6">
-          <div>
-            <button
-              type="button"
-              onClick={() => setCurrentView('offers')}
-              className="text-xs font-semibold text-brand hover:underline flex items-center gap-1 cursor-pointer"
-            >
-              ← Back to All Offers
-            </button>
-          </div>
-
-          <div className={`space-y-6 rounded-xl border bg-white p-4 shadow-2xs sm:p-6 ${isSelectedOffer ? 'border-emerald-700 ring-2 ring-emerald-700' : 'border-line'}`}>
-            {renderOfferSummary(selectedProvider, currentRequest?.service ?? selectedOffer.service, { detail: true, selected: isSelectedOffer, cancelled })}
-            <Link to={ROUTES.messages} className="inline-flex min-h-11 items-center rounded-lg border border-line px-4 text-sm font-semibold text-navy hover:bg-page">
-              Open inbox
-            </Link>
-
-            {/* Provider Message */}
-            {selectedProvider.message && (
-              <div className="rounded-xl bg-brand-light p-4">
-                <span className="text-xs font-bold text-brand uppercase tracking-wider block mb-1">
-                  Provider Message:
-                </span>
-                <p className="whitespace-pre-wrap text-base text-ink [overflow-wrap:anywhere]">{selectedProvider.message}</p>
-              </div>
-            )}
-
-            <section aria-label="Customer reviews" className="space-y-3">
-              <h3 className="text-base font-bold text-navy">Customer Reviews</h3>
-              <ProviderReviewList key={`${user.id}-${selectedProvider.providerId}`} providerId={selectedProvider.providerId} />
-            </section>
-
-            <div className="flex flex-col gap-3 border-t border-line pt-4 sm:items-end">
-              {winningBidId && !isSelectedOffer && (
-                <p className="text-sm font-medium text-navy">This job has already been assigned to another provider.</p>
-              )}
-              <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
-                <button
-                  type="button"
-                  onClick={() => setCurrentView('offers')}
-                  className="min-h-12 rounded-xl border border-line px-5 py-3 text-sm font-bold text-navy hover:bg-slate-50"
-                >
-                  Back to Offers
-                </button>
-                {!winningBidId && !cancelled && (canChooseProvider || selecting) && (
-                  <button
-                    type="button"
-                    disabled={!canChooseProvider}
-                    onClick={() => {
-                      if (!canChooseProvider || selectionInFlight.current) return;
-                      setSelection(null);
-                      setSelectionTarget({
-                        ownerId: user.id, requestId: selectedId, bidId: selectedProvider.id,
-                        name: selectedProvider.name, service: currentRequest.service,
-                      });
-                    }}
-                    className="min-h-12 w-full rounded-xl bg-brand px-6 py-3 text-base font-bold text-white hover:bg-[#1648a0] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50 sm:w-auto"
-                  >
-                    Choose This Provider
-                  </button>
+      {/* VIEW 3: Individual offer details */}
+      {currentView === 'offer_detail' && (
+        <div className="space-y-4">
+          <h1 className="text-2xl font-bold tracking-tight text-navy sm:text-3xl">Offer details</h1>
+          {!selectedProvider ? (
+            <p role={offersFailure ? 'alert' : 'status'} className="text-sm text-muted">
+              {offersFailure || (offersLoading ? 'Loading offers…' : 'Offer unavailable.')}
+              {offersFailure && <button type="button" className={secondary} onClick={refreshSelectionReads}>Try again</button>}
+            </p>
+          ) : (
+            <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:grid-rows-[auto_1fr]">
+              <div className={`${detailPanel} space-y-5 ${isSelectedOffer ? 'ring-2 ring-emerald-700' : ''}`}>
+                {renderOfferSummary(selectedProvider, currentRequest?.service ?? selectedOffer.service, { returnState: offerReturn, detail: true, selected: isSelectedOffer, cancelled })}
+                {selectedProvider.message && (
+                  <section className="space-y-1">
+                    <h3 className="font-semibold text-navy">Message from provider</h3>
+                    <p className="max-h-32 overflow-auto whitespace-pre-wrap text-sm leading-relaxed lg:max-h-none">{selectedProvider.message}</p>
+                  </section>
                 )}
               </div>
-            </div>
 
-          </div>
+              <aside aria-labelledby="offer-summary" className={`${detailPanel} space-y-4 lg:col-start-2 lg:row-span-2 lg:row-start-1`}>
+                <h2 id="offer-summary" className="text-lg font-bold text-navy">Offer summary</h2>
+                {renderOfferTerms(selectedProvider, true)}
+                {winningBidId && !isSelectedOffer && (
+                  <p className="text-sm font-medium text-navy">This job has already been assigned to another provider.</p>
+                )}
+                <div className="grid gap-2">
+                  {!winningBidId && !cancelled && (canChooseProvider || selecting) && (
+                    <button type="button" disabled={!canChooseProvider} onClick={() => beginSelection(selectedProvider)}
+                      className={`${primary} disabled:opacity-50`}>
+                      Select provider
+                    </button>
+                  )}
+                  <Link to={ROUTES.messages} className={outlined}>Open inbox</Link>
+                </div>
+              </aside>
+
+              <section aria-label="Customer reviews" className={`${detailPanel} space-y-3`}>
+                <h2 className="text-lg font-bold text-navy">Customer reviews</h2>
+                <ProviderReviewList key={`${user.id}-${selectedProvider.providerId}`} providerId={selectedProvider.providerId} offerDetails />
+              </section>
+            </div>
+          )}
         </div>
       )}
 
@@ -759,12 +1007,12 @@ export default function CustomerRequestsPage() {
           <div className="space-y-4">
             <h2 id="provider-selection-title" className="text-lg font-bold text-navy">Confirm Provider Selection</h2>
             {renderOfferSummary(selectedProvider, selectionTarget.service, { confirmation: true })}
-            <p id="provider-selection-description" className="text-sm text-muted">Confirming will assign this repair request to the selected provider.</p>
+            <p id="provider-selection-description" className="text-sm text-muted">Confirming creates a booking with this provider. You won’t be able to select another offer for this request.</p>
             <div className="flex flex-col gap-2 sm:flex-row">
               <button type="button" disabled={selecting} onClick={() => setSelectionTarget(null)}
-                className="min-h-12 flex-1 rounded-xl border border-line px-4 py-2.5 text-sm font-semibold text-navy">Cancel</button>
+                className={`${outlined} flex-1`}>Cancel</button>
               <button type="button" disabled={!canChooseProvider} onClick={confirmSelection}
-                className="min-h-12 flex-1 rounded-xl bg-brand px-4 py-2.5 text-sm font-semibold text-white hover:bg-navy disabled:opacity-50">
+                className={`${primary} flex-1 disabled:opacity-50`}>
                 {selecting ? 'Confirming…' : 'Confirm Selection'}
               </button>
             </div>

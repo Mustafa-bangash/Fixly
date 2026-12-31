@@ -19,10 +19,17 @@ export async function getConversation(conversationId, signal) {
   return response.data;
 }
 
-// The backend returns only the latest messages; it has no older-history cursor.
-export async function getConversationMessages(conversationId, { limit = 100, signal } = {}) {
+export async function getConversationMessages(conversationId, { limit = 100, before, signal } = {}) {
   const response = await api.get(`/conversations/${encodeURIComponent(conversationId)}/messages`, {
-    params: { limit }, signal,
+    params: before ? { limit, before } : { limit }, signal,
   });
   return response.data;
+}
+
+export async function getUnreadMessages(signal) {
+  return (await api.get('/conversations/unread', { signal })).data;
+}
+
+export function acknowledgeMessages(id, messageIds, signal) {
+  return api.post('/conversations/' + encodeURIComponent(id) + '/messages/read', { messageIds }, { signal });
 }

@@ -58,7 +58,7 @@ export default function LiveServiceTracking({ booking, role, refreshing, userId,
           <h3 className="font-semibold text-navy">Confirmed service destination</h3>
           {request.detailedAddress && <p className="wrap-break-word">{request.detailedAddress}</p>}
           {request.landmark && <p className="wrap-break-word">Landmark: {request.landmark}</p>}
-          {!point && <p className="text-muted">No map pin was saved for this address.</p>}
+          {!point && <p className="text-muted">{role === 'customer' ? 'Without a saved destination pin, the road route and arrival estimate are unavailable.' : 'No map pin was saved for this address.'}</p>}
         </div>
         <div className="min-w-0 space-y-1">
           <h3 className="font-semibold text-navy">Road route to destination</h3>

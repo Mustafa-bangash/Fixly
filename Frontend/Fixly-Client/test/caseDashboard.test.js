@@ -1,3 +1,4 @@
+import { backModule } from './helpers/customerBack.js';
 import { setImmediate } from 'node:timers';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,10 +9,10 @@ import { caseDate, caseFilters, casePath, caseTitle } from '../src/utils/caseDas
 const url = code => `data:text/javascript,${encodeURIComponent(code)}`;
 const hooks = url(['useEffect', 'useRef', 'useState'].map(name => `export const ${name} = (...a) => globalThis.caseUI.${name}(...a);`).join('\n'));
 const api = url(['listCases', 'getCase', 'withdrawCaseComplaint'].map(name => `export const ${name} = (...a) => globalThis.caseAPI.${name}(...a);`).join('\n'));
-const router = url("export const Link='a'; export const useParams=()=>({}); export const useSearchParams=()=>[globalThis.caseUI.search, value=>globalThis.caseUI.changeSearch(value)];");
+const router = url("export const Link='a'; export const useLocation=()=>({}); export const useParams=()=>({}); export const useSearchParams=()=>[globalThis.caseUI.search, value=>globalThis.caseUI.changeSearch(value)];");
 async function load(file) {
   let source = await readFile(new URL(`../src/pages/complaints/${file}`, import.meta.url), 'utf8');
-  const replacements = { '../../hooks/useCaseUpdates.js': url('export const useCaseUpdates=(id,set)=>{globalThis.caseUI.realtime=()=>set(v=>v+1);};'), react: hooks, 'react-redux': url('export const useSelector=()=>({id:"viewer"});'), 'react-router-dom': router, '../../store/authSlice.js': url('export const selectCurrentUser=()=>null;'), '../../api/caseDashboardApi.js': api, '../../utils/caseDashboard.js': import.meta.resolve('../src/utils/caseDashboard.js'), '../../utils/routes.js': import.meta.resolve('../src/utils/routes.js') };
+  const replacements = {'../../components/common/CustomerBack.jsx': backModule,  '../../hooks/useCaseUpdates.js': url('export const useCaseUpdates=(id,set)=>{globalThis.caseUI.realtime=()=>set(v=>v+1);};'), react: hooks, 'react-redux': url('export const useSelector=()=>({id:"viewer"});'), 'react-router-dom': router, '../../store/authSlice.js': url('export const selectCurrentUser=()=>null;'), '../../api/caseDashboardApi.js': api, '../../utils/caseDashboard.js': import.meta.resolve('../src/utils/caseDashboard.js'), '../../utils/routes.js': import.meta.resolve('../src/utils/routes.js') };
   for (const [name, target] of Object.entries(replacements)) source = source.replace(`'${name}'`, JSON.stringify(target));
   const { code } = await transformWithOxc(source, file, { jsx: { runtime: 'automatic' } });
   return import(url(code.replace(/from (["'])react\/jsx-runtime\1/g, `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)));

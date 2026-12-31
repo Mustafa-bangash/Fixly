@@ -1,6 +1,7 @@
+import CustomerBack from '../../components/common/CustomerBack.jsx';
 import WarrantyDisputes from '../../components/warranties/WarrantyDisputes.jsx';
 import { useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { selectCurrentUser } from '../../store/authSlice.js';
 import { useBookingJourneyUpdates } from '../../hooks/useBookingJourneyUpdates.js';
@@ -12,6 +13,7 @@ import LiveServiceTracking from './LiveServiceTracking.jsx';
 import { RepairEvidenceForm } from './BeforeRepairEvidence.jsx';
 const button = 'rounded-lg border border-line bg-white px-4 py-2 text-sm font-semibold disabled:opacity-50';
 export default function WarrantyRepairTrackingPage({ role = 'customer' }) {
+  const { state } = useLocation();
   const { bookingId, claimId } = useParams();
   const user = useSelector(selectCurrentUser);
   const [data, setData] = useState(null), [refresh, setRefresh] = useState(0), [error, setError] = useState(''), [busy, setBusy] = useState(false);
@@ -46,7 +48,8 @@ export default function WarrantyRepairTrackingPage({ role = 'customer' }) {
   const statusText = value => role === 'provider' ? value : value?.replaceAll('_', ' ').toLowerCase().replace(/^./, letter => letter.toUpperCase());
   const j = data?.journey, actions = warrantyTrackingActions(role, data);
   return <section className="mx-auto max-w-4xl space-y-5">
-    <Link className="text-blue-700 underline" to={role === 'customer' ? '/warranties' : '/provider/warranty-claims'}>Back to warranties</Link>
+    {role === 'customer' ? <CustomerBack to="/warranties" state={state}>Back to warranties</CustomerBack>
+      : <Link className="text-blue-700 underline" to="/provider/warranty-claims">Back to warranties</Link>}
     <h1 className="text-2xl font-bold">Warranty repair tracking</h1>
     {error && <p role="alert" className="text-red-700">{error}</p>}{!data && !error && <p>Loading…</p>}
     {data && <>

@@ -1,3 +1,4 @@
+import CustomerBack from '../../components/common/CustomerBack.jsx';
 import { useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -47,6 +48,7 @@ export default function ResetPasswordPage() {
   const inputClass = field => `mt-1.5 w-full rounded-lg border px-3.5 py-2.5 text-base text-ink outline-none transition-colors ${errors[field] ? 'border-danger focus:border-danger' : 'border-line focus:border-brand'}`;
   return (
     <AuthLayout>
+      {role === 'customer' && <CustomerBack to={loginRoute} className="mb-4">Back to sign in</CustomerBack>}
       <div className="mb-6">
         <h1 className="text-[26px] font-bold leading-tight text-navy">Choose a new password</h1>
         <p className="mt-1.5 text-sm text-muted">Enter the code from your email and choose a new password. Codes expire after 5 minutes.</p>
@@ -80,7 +82,7 @@ export default function ResetPasswordPage() {
       </form>
       <div className="mt-6 space-y-3 border-t border-line pt-4 text-center text-sm">
         <Link to={authPath(ROUTES.forgotPassword, role)} state={{ email, ...(role === 'provider' ? { role } : {}) }} className="block font-semibold text-brand hover:underline">Request a new code</Link>
-        <Link to={loginRoute} className="block font-semibold text-brand hover:underline">Back to Sign In</Link>
+        {role === 'provider' && <Link to={loginRoute} className="block font-semibold text-brand hover:underline">Back to Sign In</Link>}
       </div>
     </AuthLayout>
   );

@@ -212,7 +212,7 @@ export function offerPresentation(offer) {
     id: offer.id, providerId: provider.id, status: offer.status,
     name: provider.fullName?.trim() || 'Provider name unavailable',
     profilePhotoUrl: /^https:\/\//i.test(provider.profilePhotoUrl || '') ? provider.profilePhotoUrl : null,
-    isVerified: provider.isVerified, rating: provider.rating.average ?? 'No Reviews Yet', reviewsCount: provider.rating.count,
+    isVerified: provider.isVerified, rating: provider.rating.average ?? 'No reviews yet', reviewsCount: provider.rating.count,
     jobsCompleted: provider.completedJobsCount, price: offer.price,
     performance: provider.performance,
     displayPrice: formatDecimalPrice(offer.price),
@@ -220,16 +220,18 @@ export function offerPresentation(offer) {
     etaLabel: minutes == null ? 'Not provided' : `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`,
     hasEta: minutes != null,
     message: offer.note,
-    trade: provider.verifiedSkills.join(', ') || 'No approved skills available',
+    trade: provider.verifiedSkills.join(', '),
   };
 }
 
-export function providerScoreText(performance) {
+export function providerScoreText(performance, {
+  label = 'Provider Score', newProvider = 'New Provider', unavailable = 'Provider Score unavailable',
+} = {}) {
   if (performance?.status === 'SCORED' && Number.isFinite(performance.score) && performance.score >= 0 && performance.score <= 100) {
-    return `Provider Score: ${performance.score.toLocaleString(undefined, { maximumFractionDigits: 2 })}/100`;
+    return `${label}: ${performance.score.toLocaleString(undefined, { maximumFractionDigits: 2 })}/100`;
   }
-  if (performance?.status === 'NEW_PROVIDER' && performance.score === null) return 'New Provider';
-  return 'Provider Score unavailable';
+  if (performance?.status === 'NEW_PROVIDER' && performance.score === null) return newProvider;
+  return unavailable;
 }
 
 // Decimal strings are compared exactly, including prices beyond JS number precision.

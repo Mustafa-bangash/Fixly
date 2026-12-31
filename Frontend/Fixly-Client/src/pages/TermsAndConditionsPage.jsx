@@ -1,3 +1,5 @@
+import { useSelector } from 'react-redux';
+import { selectCurrentUser, selectIsAuthenticated } from '../store/authSlice.js';
 import { useSearchParams } from 'react-router-dom';
 import LegalPage from '../components/legal/LegalPage.jsx';
 
@@ -116,7 +118,21 @@ const providerTerms = [
   },
 ];
 
+const signedInCustomerTerms = [...customerTerms, {
+  id: 'service-photography',
+  title: 'Service photography',
+  content: (
+    <p className="[&_a]:underline [&_a]:underline-offset-4">
+      The Water Tank Cleaning photograph is adapted from{' '}
+      <a href="https://commons.wikimedia.org/wiki/File:Abdul_cleaning_up_the_water_tank_(12541119054).jpg">“Abdul cleaning up the water tank”</a>{' '}
+      by Julien Harneis. The original and the cropped, resized version are licensed under{' '}
+      <a href="https://creativecommons.org/licenses/by-sa/2.0/">CC BY-SA 2.0</a>. No endorsement is implied.
+    </p>
+  ),
+}];
+
 export default function TermsAndConditionsPage({ presentation: Presentation = LegalPage, role }) {
+  const customer = useSelector(state => selectIsAuthenticated(state) && selectCurrentUser(state)?.role === 'CUSTOMER');
   const [params, setParams] = useSearchParams();
   const provider = (role ?? params.get('role')) === 'provider';
 
@@ -134,7 +150,7 @@ export default function TermsAndConditionsPage({ presentation: Presentation = Le
         ? 'These terms apply to verified tradespeople, technicians and specialist contractors offering services through Fixly.'
         : 'These terms apply to individuals, households and businesses hiring repair and maintenance services through Fixly.'}
       metadata={<>Last updated <time dateTime="2026-10">October 2026</time> · Islamabad &amp; Rawalpindi, Pakistan</>}
-      sections={provider ? providerTerms : customerTerms}
+      sections={provider ? providerTerms : customer && !role ? signedInCustomerTerms : customerTerms}
     >
       <fieldset className="mt-6">
         <legend className="sr-only">Choose whose terms to read</legend>

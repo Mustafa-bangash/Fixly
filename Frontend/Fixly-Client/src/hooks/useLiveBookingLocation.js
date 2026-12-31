@@ -75,6 +75,7 @@ const bookingTransport = { changeSharing, locationSnapshot, publishPosition, rev
 
 export function useLiveBookingLocation(role, bookingId, refreshing = false, userId, transport = bookingTransport) {
   const [snapshot, setSnapshot] = useState(null);
+  const [snapshotError, setSnapshotError] = useState(false);
   const [connection, setConnection] = useState('connecting');
   const [feedback, setFeedback] = useState('');
   const [active, setActive] = useState(false);
@@ -130,6 +131,7 @@ export function useLiveBookingLocation(role, bookingId, refreshing = false, user
         if (request.signal.aborted) return;
         const receivedAt = Date.now();
         const serverTime = result.serverTime ?? receivedAt;
+        setSnapshotError(false);
         setSnapshot({ ...result, timingOffset: serverTime - receivedAt });
         setClock(receivedAt);
         const session = sharing.current;
@@ -163,6 +165,7 @@ export function useLiveBookingLocation(role, bookingId, refreshing = false, user
           }
         }
       } catch (error) {
+        if (!request.signal.aborted) setSnapshotError(true);
         if (!request.signal.aborted && [401, 403, 404].includes(error.response?.status)) {
           setSnapshot({ eligible: false, participants: [] });
           resume = null;
@@ -572,6 +575,6 @@ export function useLiveBookingLocation(role, bookingId, refreshing = false, user
     ? route.result : null;
   function retry() { sharing.current?.retry?.(); }
 
-  return { live, eligible: snapshot?.eligible, connection, feedback, active, stopping, start, stop,
+  return { live, eligible: snapshot?.eligible, snapshotError, connection, feedback, active, stopping, start, stop,
     retry: active && canRetry ? retry : null, route: road };
 }

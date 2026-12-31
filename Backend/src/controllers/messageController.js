@@ -33,6 +33,7 @@ export async function createMessage(req, res) {
       userId: req.user.id,
       role: req.user.role,
       content: req.body?.content,
+      notifyInbox: req.app.locals.notifyInbox,
       tokenVersion: req.authSession?.tokenVersion,
       expiresAt: req.authSession?.expiresAt,
     });
@@ -57,9 +58,10 @@ export async function getMessages(req, res) {
       userId: req.user.id,
       role: req.user.role,
       limit: req.query.limit,
+      before: req.query.before,
     });
 
-    return res.status(200).json({
+    return res.set("Cache-Control", "private, no-store").status(200).json({
       messages,
     });
   } catch (error) {
