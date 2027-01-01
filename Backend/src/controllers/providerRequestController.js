@@ -15,12 +15,13 @@ async function discoveryStillAuthorized(req) {
 }
 
 export async function listProviderRepairRequestsController(req, res) {
+  res.set("Cache-Control", "private, no-store");
   try {
     const result = await listProviderRepairRequests({
       userId: req.user.id,
       query: req.query,
     });
-    if (result.requests.length && !await discoveryStillAuthorized(req)) {
+    if ((result.requests.length || result.categories?.length) && !await discoveryStillAuthorized(req)) {
       throw new AppError("Provider discovery is unavailable", 403);
     }
     return res.status(200).json(result);

@@ -41,7 +41,7 @@ export async function sendMessage({
 
   for (let attempt = 1; ; attempt++) {
     try {
-      const { message, customerId } = await prisma.$transaction(async (tx) => {
+      const { message, recipientId } = await prisma.$transaction(async (tx) => {
         const access = { conversationId, userId, role };
         const { requestId } = await getAccessibleConversation(access, tx);
         // A Job insert takes a foreign-key lock on its RepairRequest. FOR UPDATE
@@ -80,17 +80,17 @@ export async function sendMessage({
         });
 
         const message = await tx.message.create({
-          data: { conversationId, senderId: userId, content: cleanContent, customerUnread: role === "PROVIDER" },
-          omit: { customerUnread: true },
+          data: { conversationId, senderId: userId, content: cleanContent, customerUnread: role === "PROVIDER", providerUnread: role === "CUSTOMER" },
+          omit: { customerUnread: true, providerUnread: true },
           include: {
             sender: {
               select: { id: true, fullName: true, profilePhotoUrl: true },
             },
           },
         });
-        return { message, customerId: conversation.customerId };
+        return { message, recipientId: role === "PROVIDER" ? conversation.customerId : conversation.providerId };
       }, { isolationLevel: "ReadCommitted" });
-      if (role === 'PROVIDER') notifyInbox?.(customerId);
+      notifyInbox?.(recipientId);
       return message;
     } catch (error) {
       if (error?.code !== "P2034") throw error;
@@ -127,7 +127,7 @@ export async function getConversationMessages({
 
   let older;
   if (before !== undefined) {
-    if (role !== 'CUSTOMER' || typeof before !== 'string' || !before) throw new AppError('Invalid history cursor');
+    if (typeof before !== 'string' || !before) throw new AppError('Invalid history cursor');
     const anchor = await prisma.message.findFirst({
       where: { conversationId, id: before }, select: { sentAt: true },
     });
@@ -135,7 +135,7 @@ export async function getConversationMessages({
     older = [{ sentAt: { lt: anchor.sentAt } }, { sentAt: anchor.sentAt, id: { lt: before } }];
   }
   const messages = await prisma.message.findMany({
-    omit: { customerUnread: role !== 'CUSTOMER' },
+    omit: { customerUnread: role !== 'CUSTOMER', providerUnread: role !== 'PROVIDER' },
     where: {
       conversationId: conversation.id,
       ...(older && { OR: older }),

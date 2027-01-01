@@ -22,8 +22,8 @@ export async function submitBookingReview(bookingId, { stars, writtenReview, tag
   return data;
 }
 
-export async function getProviderReviews(providerId, page, signal) {
+export async function getProviderReviews(providerId, page, signal, stars) {
   const path = providerId ? `/providers/${encodeURIComponent(providerId)}/reviews` : '/provider/reviews';
-  const { data } = await api.get(path, { params: { page }, signal });
+  const { data } = await api.get(path, { params: { page, ...(!providerId && stars && { stars }) }, signal });
   return data;
 }

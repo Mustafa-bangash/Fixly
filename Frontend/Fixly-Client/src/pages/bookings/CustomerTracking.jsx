@@ -13,7 +13,7 @@ const descriptions = {
 };
 const dateFormat = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
 
-function TrackingProgress({ steps, booking }) {
+function TrackingProgress({ steps, booking, provider }) {
   const disputed = booking.status === 'DISPUTED';
   const blocked = disputed || booking.identityDecision === 'MISMATCH' || booking.completionConcernOpen;
   const current = steps.findIndex(step => step.state === 'current');
@@ -22,9 +22,9 @@ function TrackingProgress({ steps, booking }) {
       booking.status === 'COMPLETED' ? 'Completed' : 'Step 4 of 7 · Identity confirmed';
   return (
     <div className="border-t border-line pt-4">
-      <p aria-hidden="true" className={`mb-3 text-sm font-semibold ${blocked ? 'text-danger' : 'text-navy md:hidden'}`}>{caption}</p>
+      {(!provider || blocked) && <p aria-hidden="true" className={`mb-3 text-sm font-semibold ${blocked ? 'text-danger' : 'text-navy md:hidden'}`}>{caption}</p>}
       <nav aria-label="Service journey progress">
-        <ol className="grid grid-cols-4 gap-y-3 md:grid-cols-7">
+        <ol className={'grid grid-cols-4 gap-y-3 md:grid-cols-7 ' + (provider ? 'max-[380px]:-mx-2 max-[380px]:tracking-tight max-[380px]:[&_li>span:last-child]:text-[10px]' : '')}>
           {steps.map((step, index) => {
             const state = disputed && step.state === 'current' ? 'recorded'
               : blocked && step.state === 'upcoming' ? 'unavailable' : step.state;
@@ -50,7 +50,7 @@ function TrackingProgress({ steps, booking }) {
   );
 }
 
-export function TrackingOverview({ booking, steps, refreshing, onRefresh, refreshFailed, children }) {
+export function TrackingOverview({ booking, steps, role = 'customer', refreshing, onRefresh, refreshFailed, children }) {
   const { request } = booking;
   return (
     <section aria-label="Service summary" className={`${panel} space-y-4`}>
@@ -60,7 +60,7 @@ export function TrackingOverview({ booking, steps, refreshing, onRefresh, refres
           <h2 className="font-bold text-navy sm:text-xl">{request.category.name}</h2>
           {request.serviceArea && <p className="text-sm text-muted">{request.serviceArea}</p>}
           {request.isEmergency && <p className="text-sm font-semibold text-danger">Emergency{request.emergencyType && ' · ' + request.emergencyType.replaceAll('_', ' ').toLowerCase()}</p>}
-          {request.isEmergency && Number.isSafeInteger(booking.acceptedBid.etaMinutes) &&
+          {(role !== 'provider' || booking.status !== 'COMPLETED') && request.isEmergency && Number.isSafeInteger(booking.acceptedBid?.etaMinutes) &&
             <p className="text-muted">Arrival estimate at bid time: {booking.acceptedBid.etaMinutes} {booking.acceptedBid.etaMinutes === 1 ? 'minute' : 'minutes'}. This is not a live ETA or a guarantee.</p>}
         </div>
         <div className="col-start-3 row-start-1 flex items-center lg:col-start-4">
@@ -84,14 +84,14 @@ export function TrackingOverview({ booking, steps, refreshing, onRefresh, refres
               <svg aria-hidden="true" width="22" height="6" fill="currentColor"><circle cx="3" cy="3" r="2"/><circle cx="11" cy="3" r="2"/><circle cx="19" cy="3" r="2"/></svg>
             </summary>
             <div className="absolute right-0 z-10 w-56 max-w-[calc(100vw-5rem)] rounded-lg border border-line bg-white p-1 shadow-md [&_a]:flex [&_a]:min-h-11 [&_a]:rounded-md [&_a]:px-3 [&_a]:text-navy [&_a:hover]:bg-page">
-              <ComplaintLink role="customer" type="BOOKING" id={booking.id} />
+              <ComplaintLink role={role} type="BOOKING" id={booking.id} />
             </div>
           </details>
         </div>
         <div className="col-span-full min-w-0 lg:col-span-1 lg:col-start-3 lg:row-start-1">{children}</div>
       </div>
       {refreshFailed && <p role="alert" className="text-sm text-danger">Unable to refresh tracking. Please try again.</p>}
-      <TrackingProgress steps={steps} booking={booking} />
+      <TrackingProgress provider={role === 'provider'} steps={steps} booking={booking} />
     </section>
   );
 }

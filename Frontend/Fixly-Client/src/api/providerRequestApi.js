@@ -11,9 +11,9 @@ function validRequest(request) {
   ].every(value => value == null || typeof value === 'string');
 }
 
-export async function getProviderRequests({ page, signal }) {
+export async function getProviderRequests({ page, service, sort, signal }) {
   const { data } = await api.get('/provider/requests', {
-    params: { page, limit: PROVIDER_REQUEST_PAGE_LIMIT },
+    params: { view: 'feed', page, limit: PROVIDER_REQUEST_PAGE_LIMIT, sort, ...(service && { service }) },
     signal,
   });
 
@@ -28,7 +28,11 @@ export async function getProviderRequests({ page, signal }) {
   }
 
   const requests = [...new Map(data.requests.map(request => [request.id, request])).values()];
-  return { requests, pagination };
+  const categories = data.categories ?? [];
+  if (!Array.isArray(categories) || !categories.every(c => typeof c?.id === 'string' && typeof c.name === 'string')) {
+    throw new Error('Invalid category list');
+  }
+  return { requests, pagination, categories };
 }
 
 export function isProviderRequestId(id) {

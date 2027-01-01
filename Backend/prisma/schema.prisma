@@ -637,6 +637,7 @@ model Conversation {
 
 model Message {
   customerUnread Boolean @default(false)
+  providerUnread Boolean @default(false)
   id             String   @id @default(uuid())
   jobId          String?
   conversationId String?
@@ -651,6 +652,7 @@ model Message {
   @@index([jobId, sentAt])
   @@index([conversationId, sentAt])
   @@index([conversationId, customerUnread])
+  @@index([conversationId, providerUnread])
 }
 
 model Rating {

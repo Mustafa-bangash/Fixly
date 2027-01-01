@@ -14,7 +14,7 @@ import { createApp } from "./createApp.js";
 import { startCustomerModerationNotifications } from "./admin/customers/notifications.js";
 import { startProviderModerationNotifications } from "./admin/providers/notifications.js";
 import { initializeAdmin } from "./admin/index.js";
-import { notifyCustomerInbox, registerChatSocket } from "./services/chatSocket.js";
+import { notifyMessageInbox, registerChatSocket } from "./services/chatSocket.js";
 import { registerLiveLocationSocket } from "./services/liveLocationSocket.js";
 import { cleanBookingLocations } from "./services/liveLocationService.js";
 import { pruneBookingRoutes } from "./services/bookingRouting.js";
@@ -36,7 +36,7 @@ const io = new Server(server, {
   },
 });
 registerChatSocket(io);
-app.locals.notifyInbox = id => notifyCustomerInbox(io, id);
+app.locals.notifyInbox = id => notifyMessageInbox(io, id);
 startCaseNotificationDelivery(registerCaseNotificationSocket(io));
 startEmergencyNotificationDelivery(registerEmergencyNotificationPublisher(io));
 startMaintenanceReminderScheduler();

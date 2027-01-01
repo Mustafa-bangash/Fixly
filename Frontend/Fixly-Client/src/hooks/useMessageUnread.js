@@ -4,8 +4,13 @@ import { subscribeCaseUpdates } from '../services/caseUpdates.js';
 
 // The header and the inbox share one account-scoped REST snapshot.
 const sessions = new Map();
-function watchInbox(userId, listener) {
-  let session = sessions.get(userId);
+function inboxKey(userId, provider) {
+  return (provider ? 'provider:' : 'customer:') + userId;
+}
+
+function watchInbox(userId, listener, provider) {
+  const key = inboxKey(userId, provider);
+  let session = sessions.get(key);
   if (!session) {
     const listeners = new Set();
     let controller;
@@ -17,8 +22,8 @@ function watchInbox(userId, listener) {
       controller?.abort();
       controller = new AbortController();
       const { signal } = controller;
-      getUnreadMessages(signal).then(data => {
-        if (!signal.aborted) publish({ userId, total: data.unreadCount,
+      getUnreadMessages(signal, provider).then(data => {
+        if (!signal.aborted) publish({ userId, provider, total: data.unreadCount,
           counts: new Map(data.conversations.map(row => [row.conversationId, row.count])) });
       }).catch(() => {
         if (!signal.aborted) publish(null);
@@ -28,9 +33,9 @@ function watchInbox(userId, listener) {
     session = { listeners, refresh, result: null, stop() {
       controller.abort();
       unsubscribe();
-      sessions.delete(userId);
+      sessions.delete(key);
     } };
-    sessions.set(userId, session);
+    sessions.set(key, session);
     refresh();
   }
   session.listeners.add(listener);
@@ -41,16 +46,16 @@ function watchInbox(userId, listener) {
   };
 }
 
-export function useMessageUnread(userId) {
+export function useMessageUnread(userId, provider = false) {
   const [result, setResult] = useState(null);
   useEffect(() => {
-    if (userId) return watchInbox(userId, setResult);
-  }, [userId]);
-  return userId && result?.userId === userId ? result : null;
+    if (userId) return watchInbox(userId, setResult, provider);
+  }, [userId, provider]);
+  return userId && result?.userId === userId && result.provider === provider ? result : null;
 }
 
 // Only acknowledge incoming rows actually exposed in a focused, visible log.
-export function useVisibleReads(log, userId, conversationId, messages, enabled) {
+export function useVisibleReads(log, userId, conversationId, messages, enabled, provider = false) {
   const seen = useRef(new Set());
   useEffect(() => {
     seen.current = new Set();
@@ -71,10 +76,10 @@ export function useVisibleReads(log, userId, conversationId, messages, enabled) 
       const ids = [...visible].slice(0, 100);
       pending = true;
       try {
-        await acknowledgeMessages(conversationId, ids, controller.signal);
+        await acknowledgeMessages(conversationId, ids, controller.signal, provider);
         if (controller.signal.aborted) return;
         ids.forEach(id => { acknowledged.add(id); visible.delete(id); });
-        sessions.get(userId)?.refresh();
+        sessions.get(inboxKey(userId, provider))?.refresh();
         pending = false;
         schedule();
       } catch {
@@ -102,5 +107,5 @@ export function useVisibleReads(log, userId, conversationId, messages, enabled) 
       window.removeEventListener('focus', resume);
       document.removeEventListener('visibilitychange', resume);
     };
-  }, [userId, conversationId, enabled, log, messages]);
+  }, [userId, conversationId, enabled, log, messages, provider]);
 }

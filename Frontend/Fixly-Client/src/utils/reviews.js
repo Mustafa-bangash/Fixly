@@ -1,3 +1,5 @@
+export const ratingMeanings = ['Very poor', 'Poor', 'Average', 'Good', 'Excellent'];
+
 export const reviewTags = {
   QUALITY_WORK: 'Quality work',
   ON_TIME: 'On time',

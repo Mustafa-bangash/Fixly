@@ -10,13 +10,19 @@ const url = code => `data:text/javascript,${encodeURIComponent(code)}`;
 const hooks = url(['useEffect', 'useRef', 'useState'].map(name => `export const ${name} = (...a) => globalThis.caseUI.${name}(...a);`).join('\n'));
 const api = url(['listCases', 'getCase', 'withdrawCaseComplaint'].map(name => `export const ${name} = (...a) => globalThis.caseAPI.${name}(...a);`).join('\n'));
 const router = url("export const Link='a'; export const useLocation=()=>({}); export const useParams=()=>({}); export const useSearchParams=()=>[globalThis.caseUI.search, value=>globalThis.caseUI.changeSearch(value)];");
-async function load(file) {
+async function load(file, asUrl = false) {
   let source = await readFile(new URL(`../src/pages/complaints/${file}`, import.meta.url), 'utf8');
   const replacements = {'../../components/common/CustomerBack.jsx': backModule,  '../../hooks/useCaseUpdates.js': url('export const useCaseUpdates=(id,set)=>{globalThis.caseUI.realtime=()=>set(v=>v+1);};'), react: hooks, 'react-redux': url('export const useSelector=()=>({id:"viewer"});'), 'react-router-dom': router, '../../store/authSlice.js': url('export const selectCurrentUser=()=>null;'), '../../api/caseDashboardApi.js': api, '../../utils/caseDashboard.js': import.meta.resolve('../src/utils/caseDashboard.js'), '../../utils/routes.js': import.meta.resolve('../src/utils/routes.js') };
+  if (file === 'CasesDashboardPage.jsx') replacements['./ProviderCasesList.jsx'] = providerListUrl;
+  if (file === 'ProviderCasesList.jsx') replacements['../../components/common/ProviderListControls.jsx'] =
+    await load('../../components/common/ProviderListControls.jsx', true);
   for (const [name, target] of Object.entries(replacements)) source = source.replace(`'${name}'`, JSON.stringify(target));
   const { code } = await transformWithOxc(source, file, { jsx: { runtime: 'automatic' } });
-  return import(url(code.replace(/from (["'])react\/jsx-runtime\1/g, `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)));
+  const moduleUrl = url(code.replace(/from (["'])react\/jsx-runtime\1/g, `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`));
+  return asUrl ? moduleUrl : import(moduleUrl);
 }
+const providerListUrl = await load('ProviderCasesList.jsx', true);
+const { default: ProviderCasesList } = await import(providerListUrl);
 const { CasesList } = await load('CasesDashboardPage.jsx'), { CaseDetails } = await load('CaseDetailsPage.jsx');
 function nodes(node, predicate) {
   if (Array.isArray(node)) return node.flatMap(n => nodes(n, predicate));
@@ -29,7 +35,12 @@ function harness({ list = false, source = 'COMPLAINT', role = 'customer', search
   let cursor = 0, tree, data = initial ?? fixture(source), props = list ? { role, userId: 'viewer' } : { role, source, id: data.id };
   const slots = [], effects = [], calls = [];
   globalThis.caseAPI = {
-    listCases: async (...args) => { calls.push({ method: 'list', args }); if (failure) throw failure; return { cases: Array.isArray(data) ? data : [data], pagination: { total: Array.isArray(data) ? data.length : 1, totalPages: 2 } }; },
+    listCases: async (...args) => { calls.push({ method: 'list', args }); if (failure) throw failure;
+      if (role === 'provider') {
+        const { page, limit } = args[0];
+        return { cases: data.slice((page - 1) * limit, page * limit), pagination: { page, limit, total: data.length, totalPages: Math.ceil(data.length / limit) } };
+      }
+      return { cases: Array.isArray(data) ? data : [data], pagination: { total: Array.isArray(data) ? data.length : 1, totalPages: 2 } }; },
     getCase: async (...args) => { calls.push({ method: 'read', args }); if (failure) throw failure; return data; },
     withdrawCaseComplaint: async (...args) => { calls.push({ method: 'withdraw', args }); if (withdraw) return withdraw(...args); data = { ...data, status: 'WITHDRAWN', canWithdraw: false }; return { complaint: data, replayed: false }; },
   };
@@ -39,7 +50,13 @@ function harness({ list = false, source = 'COMPLAINT', role = 'customer', search
     useRef(initial) { return slots[cursor++] ??= { current: initial }; },
     useEffect(fn, deps) { const i = cursor++, old = slots[i]; if (old && deps.every((d, j) => d === old.deps[j])) return; old?.cleanup?.(); const entry = { deps }; slots[i] = entry; effects.push(() => { entry.cleanup = fn(); }); },
   };
-  const render = (next = {}) => { props = { ...props, ...next }; cursor = 0; tree = (list ? CasesList : CaseDetails)(props); effects.splice(0).forEach(fn => fn()); return tree; };
+  function expand(node) {
+    if (Array.isArray(node)) return node.map(expand);
+    if (!node?.props) return node;
+    if (typeof node.type === 'function') return expand(node.type(node.props));
+    return { ...node, props: { ...node.props, children: expand(node.props.children) } };
+  }
+  const render = (next = {}) => { props = { ...props, ...next }; cursor = 0; tree = list && role === 'provider' ? expand(ProviderCasesList(props)) : (list ? CasesList : CaseDetails)(props); effects.splice(0).forEach(fn => fn()); return tree; };
   render();
   return { render, calls, data: () => data, setData: value => { data = value; }, flush: async () => { await new Promise(resolve => setImmediate(resolve)); return render(); },
     unmount: () => slots.forEach(s => s?.cleanup?.()), text: () => text(tree), nodes: p => nodes(tree, p), button: label => nodes(tree, n => n.type === 'button' && text(n) === label)[0] };
@@ -132,4 +149,50 @@ test('dashboard and case details reconcile after a recipient-only update signal'
   const detail = harness(); await detail.flush(); const reads = detail.calls.length;
   detail.setData({ ...detail.data(), status: 'UNDER_REVIEW', canWithdraw: false });
   globalThis.caseUI.realtime(); detail.render(); await detail.flush(); assert.equal(detail.calls.length, reads + 1); assert.equal(detail.button('Withdraw complaint'), undefined); detail.unmount();
+});
+
+test('provider tabs count later pages, combine disputes and retain subtype and status filters', async () => {
+  const data = Array.from({ length: 100 }, () => fixture('COMPLAINT'));
+  data.push({ ...fixture('BOOKING_DISPUTE'), serviceName: 'Plumbing' }, { ...fixture('WARRANTY_DISPUTE'), status: 'RESOLVED' });
+  const h = harness({ list: true, role: 'provider', data });
+  assert.match(h.text(), /Loading cases/);
+  await h.flush();
+  assert.deepEqual(h.calls.map(call => call.args[0].page), [1, 2]);
+  assert.match(h.text(), /All cases 102 Complaints 100 Disputes 2/);
+  assert.equal(h.nodes(n => n.type === 'a' && text(n) === 'View case').length, 20);
+  h.button('Next').props.onClick(); h.render();
+  assert.match(h.text(), /Page 2 of 6/);
+  h.button('Disputes 2').props.onClick(); h.render();
+  assert.match(h.text(), /Service completion concern.*Plumbing.*Repair partially resolved/);
+  assert.doesNotMatch(h.text(), /Page 1|Participant-submitted concern|Reference:/);
+  assert.ok(!h.text().includes(data[100].id));
+  const links = h.nodes(n => n.type === 'a' && text(n) === 'View case');
+  assert.equal(links[0].props.to, casePath('provider', data[100].source, data[100].id));
+  const select = (label, value) => {
+    h.nodes(n => n.props?.['aria-label'] === label)[0].props.onChange({ target: { value } });
+    h.render();
+  };
+  select('Dispute type', 'WARRANTY_DISPUTE');
+  assert.doesNotMatch(h.text(), /Service completion concern/);
+  select('Case status', 'OPEN');
+  assert.match(h.text(), /No matching cases/);
+  h.button('Clear filters').props.onClick(); h.render();
+  assert.match(h.text(), /Page 1 of 6/);
+  h.unmount();
+});
+
+test('provider empty cases omit controls and errors are recoverable', async () => {
+  const h = harness({ list: true, role: 'provider', data: [] });
+  await h.flush();
+  assert.match(h.text(), /No cases yet Your submitted complaints and disputes will appear here/);
+  assert.match(h.text(), /Private complaints are visible only to you and authorized Fixly staff/);
+  assert.equal(h.nodes(n => ['select', 'nav'].includes(n.type)).length, 0);
+  assert.equal(h.nodes(n => n.type === 'a')[0].props.to, '/provider/complaints/new');
+  h.unmount();
+  const failed = harness({ list: true, role: 'provider', failure: new Error('private payload') });
+  await failed.flush();
+  assert.doesNotMatch(failed.text(), /private payload/);
+  failed.button('Retry loading cases').props.onClick(); failed.render();
+  assert.equal(failed.calls.length, 2);
+  failed.unmount();
 });

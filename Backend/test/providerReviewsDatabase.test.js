@@ -274,6 +274,14 @@ test("Provider reviews over HTTP and real PostgreSQL", {
     assert.doesNotMatch(JSON.stringify(first.body), /private|repair-evidence|example\.invalid|legacy/i);
     const received = await api("/provider/reviews", provider);
     assert.deepEqual(received.body.rating, first.body.rating);
+    assert.equal(received.body.reviews[0].serviceName, category.name);
+    assert.ok(!JSON.stringify(received.body).includes('Private fixture name'));
+    assert.ok(!JSON.stringify(received.body).includes('Private repair description'));
+    assert.ok(!Object.hasOwn(first.body, 'distribution'));
+    assert.equal((await api(providerPath + '?stars=5', customer)).status, 400);
+    for (const stars of ['0', '6', '1.5', 'bad']) {
+      assert.equal((await api('/provider/reviews?stars=' + stars, provider)).status, 400);
+    }
     assert.deepEqual((await api("/provider/reviews", otherProvider)).body.rating, { average: null, count: 0 });
     assert.equal((await api(providerPath, otherProvider)).status, 403);
     assert.equal((await api("/provider/reviews", customer)).status, 403);
@@ -300,5 +308,22 @@ test("Provider reviews over HTTP and real PostgreSQL", {
     assert.equal(body.review.stars, 4);
     assert.equal(body.review.writtenReview, null);
     assert.deepEqual(body.review.tags, []);
+  });
+
+  await t.test('provider distribution and filtered pages use exactly the published customer dataset', async () => {
+    const all = (await api(providerPath + '?limit=50', customer)).body;
+    const counts = [1, 2, 3, 4, 5].map(stars => all.reviews.filter(r => r.stars === stars).length);
+    assert.ok(counts.every(n => n > 0));
+    for (const stars of [1, 2, 3, 4, 5]) {
+      const { body } = await api('/provider/reviews?limit=1&stars=' + stars, provider);
+      assert.deepEqual(body.rating, all.rating);
+      assert.deepEqual(body.distribution, counts);
+      assert.equal(body.pagination.total, counts[stars - 1]);
+      assert.equal(body.reviews[0].stars, stars);
+      assert.deepEqual(Object.keys(body.reviews[0]).sort(), [...Object.keys(all.reviews[0]), 'serviceName'].sort());
+    }
+    const empty = (await api('/provider/reviews', otherProvider)).body;
+    assert.deepEqual(empty.distribution, [0, 0, 0, 0, 0]);
+    assert.deepEqual(empty.reviews, []);
   });
 });

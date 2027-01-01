@@ -9,7 +9,7 @@ const dataUrl = code => `data:text/javascript,${encodeURIComponent(code)}`;
 const hooks = dataUrl(['useEffect', 'useRef', 'useState'].map(name => `export const ${name} = (...a) => globalThis.complaintUI.${name}(...a);`).join('\n'));
 const api = dataUrl(['getComplaintCategories', 'getComplaintInteractions', 'submitComplaint'].map(name => `export const ${name} = (...args) => globalThis.complaintAPI.${name}(...args);`).join('\n'));
 let source = await readFile(new URL('../src/components/complaints/ComplaintForm.jsx', import.meta.url), 'utf8');
-for (const [path, target] of Object.entries({ react: hooks, '../../api/complaintApi.js': api, '../../utils/complaints.js': import.meta.resolve('../src/utils/complaints.js'), '../photos/CameraPhotoCapture.jsx': dataUrl('export default function Camera(){ return null; }') })) source = source.replace(`'${path}'`, JSON.stringify(target));
+for (const [path, target] of Object.entries({ react: hooks, '../common/ServicePhoto.jsx': dataUrl('export default function ServicePhoto(){return null;}'), '../../api/complaintApi.js': api, '../../utils/complaints.js': import.meta.resolve('../src/utils/complaints.js'), '../photos/CameraPhotoCapture.jsx': dataUrl('export default function Camera(){ return null; }') })) source = source.replace(`'${path}'`, JSON.stringify(target));
 const { code } = await transformWithOxc(source, 'ComplaintForm.jsx', { jsx: { runtime: 'automatic' } });
 const { default: ComplaintForm, PhotoPreview } = await import(dataUrl(code.replace(/from (["'])react\/jsx-runtime\1/g, `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`)));
 function nodes(node, predicate) {
@@ -190,11 +190,9 @@ test('role-guarded routes and contextual entry points use the shared submission 
   const app = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
   assert.match(app, /element: <CustomerOnlyRoute \/>[\s\S]*path: ROUTES.customerComplaintSubmission, element: <ComplaintSubmissionPage/);
   assert.match(app, /element: <ProviderOnlyRoute \/>[\s\S]*path: ROUTES.providerComplaintSubmission, element: <ComplaintSubmissionPage/);
-  for (const [file, type] of [['bookings/BookingsPage.jsx', 'BOOKING'], ['provider/ProviderBidsPage.jsx', 'BID'], ['customer/CustomerRequestsPage.jsx', 'BID'], ['customer/CustomerMessagesPage.jsx', 'CONVERSATION']]) {
+  for (const [file, type] of [['bookings/CustomerTracking.jsx', 'BOOKING'], ['provider/ProviderBidsPage.jsx', 'BID'], ['customer/CustomerRequestsPage.jsx', 'BID'], ['customer/CustomerMessagesPage.jsx', 'CONVERSATION']]) {
     assert.match(await readFile(new URL(`../src/pages/${file}`, import.meta.url), 'utf8'), new RegExp(`<ComplaintLink[^>]*type="${type}"`));
   }
-  const header = await readFile(new URL('../src/layouts/Header.jsx', import.meta.url), 'utf8');
-  assert.equal((header.match(/to=\{isProvider \? ROUTES.providerComplaintSubmission : ROUTES.customerComplaintSubmission\}/g) ?? []).length, 2);
 });
 
 test('confirmed submission receipt can open its authorized case detail', async () => {
@@ -202,4 +200,50 @@ test('confirmed submission receipt can open its authorized case detail', async (
   const h = harness({ componentProps: { userId: randomUUID(), onNew() {}, onView: id => { viewed = id; } } });
   await h.flush(); fill(h); await submit(h); await h.flush();
   h.button('View complaint details').props.onClick(); assert.ok(viewed); h.unmount();
+});
+
+test('provider summaries hide technical references and changing the interaction requires a new selection', async () => {
+  for (const type of ['BOOKING', 'BID', 'CONVERSATION']) {
+    const id = randomUUID(), next = randomUUID();
+    const interactions = [id, next].map(value => ({
+      id: value, type, serviceName: 'Plumbing', otherPartyName: 'Sana Ahmed',
+      occurredAt: '2026-12-24T09:30:00Z', label: 'Long private description',
+    }));
+    const h = harness({ role: 'PROVIDER', type, id, interactions: { interactions, hasMore: false } });
+    await h.flush();
+    assert.match(h.text(), /Complaint relates to.*Plumbing.*Sana Ahmed.*Change.*Complaint category.*What happened/);
+    assert.doesNotMatch(h.text(), /Long private description|Page 1|Interaction reference/);
+    assert.ok(!h.text().includes(id.slice(0, 8)));
+    fill(h, 'SAFETY_CONCERN');
+    h.button('Change').props.onClick();
+    await h.flush(); await h.flush();
+    assert.equal(h.button('Submit complaint').props.disabled, true);
+    h.nodes(n => n.type === 'select')[1].props.onChange({ target: { value: next } });
+    h.render();
+    assert.equal(h.calls.filter(c => c.kind === 'submit').length, 0);
+    assert.equal(h.button('Submit complaint').props.disabled, false);
+    await submit(h); await h.flush();
+    assert.deepEqual(h.calls.at(-1).args[0].context, { type, id: next });
+    assert.doesNotMatch(h.text(), /Reference:/);
+    h.unmount();
+  }
+});
+
+test('provider platform complaint validates the description and submits only explicitly selected photos', async () => {
+  const h = harness({ role: 'PROVIDER' });
+  await h.flush();
+  for (const description of ['  ', 'x'.repeat(1001), 'bad\0text']) {
+    fill(h, 'PLATFORM_TECHNICAL', description);
+    assert.equal(h.button('Submit complaint').props.disabled, true);
+  }
+  fill(h, 'PLATFORM_TECHNICAL', 'x'.repeat(1000));
+  const file = photo();
+  h.nodes(n => n.type === 'input')[0].props.onChange({ target: { files: [file] } });
+  h.render();
+  assert.equal(h.calls.length, 0);
+  assert.ok(h.nodes(n => n.type === PhotoPreview)[0].props.compact);
+  await submit(h); await h.flush();
+  assert.deepEqual(h.calls[0].args[1], [file]);
+  assert.deepEqual(h.calls[0].args[0].context, { type: 'PLATFORM' });
+  h.unmount();
 });

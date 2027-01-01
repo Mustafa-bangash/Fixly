@@ -492,4 +492,81 @@ test("repair evidence and completion API on disposable PostgreSQL", {
       await prisma.$executeRawUnsafe("DROP FUNCTION evidence_test_block_completion()");
     }
   });
+
+  await t.test("customer alerts follow committed provider changes, survive disconnects and isolate receipts", async () => {
+    const { submitProviderBid } = await import("../src/services/providerBidService.js");
+    const { acceptCustomerBid } = await import("../src/services/customerBidAcceptanceService.js");
+    const { dispatchLifecycle } = await import("../src/services/customerAlertService.js");
+    const { registerCaseNotificationSocket } = await import("../src/services/caseNotificationSocket.js");
+    const publish = registerCaseNotificationSocket(sockets);
+    const owner = await user("CUSTOMER"), provider = await user("PROVIDER");
+    await prisma.providerProfile.update({ where: { userId: provider.id }, data: { isVerified: true } });
+    await prisma.providerSkill.create({ data: { providerId: provider.id, categoryId: category.id, verificationStatus: "APPROVED" } });
+    const request = await prisma.repairRequest.create({ data: {
+      customerId: owner.id, categoryId: category.id, status: "OPEN", description: "Private fixture",
+      serviceArea: "Islamabad", detailedAddress: "Private address", biddingDeadline: new Date(Date.now() + 3600000),
+    } });
+    async function alerts(actor, path = "", method = "GET") {
+      const response = await fetch(base + "/api/customer/alerts" + path, { method, headers: { Authorization: "Bearer " + token(actor) } });
+      return { status: response.status, ...await response.json() };
+    }
+    const socket = connectSocket(base + "/case-updates", { auth: { token: token(owner) }, transports: ["websocket"], forceNew: true });
+    clients.push(socket);
+    await once(socket, "cases:ready", { signal: AbortSignal.timeout(3000) });
+    const args = { requestId: request.id, userId: provider.id, tokenVersion: 0, input: { price: "1000", note: "Private proposal", warrantyDays: 7 } };
+    const bid = await submitProviderBid(args);
+    const changed = once(socket, "alerts:changed", { signal: AbortSignal.timeout(3000) });
+    await dispatchLifecycle(publish);
+    assert.deepEqual(await changed, [{}]);
+    const first = await alerts(owner);
+    assert.equal(first.unreadCount, 1);
+    assert.equal(first.notifications[0].requestId, request.id);
+    const read = "/" + first.notifications[0].id + "/read";
+    assert.equal((await alerts(provider)).status, 403);
+    assert.equal((await alerts(foreignCustomer, read, "POST")).status, 404);
+    assert.equal((await alerts(owner)).unreadCount, 1);
+    await Promise.all([alerts(owner, read, "POST"), alerts(owner, read, "POST")]);
+    assert.equal((await alerts(owner)).unreadCount, 0);
+    socket.disconnect();
+    await assert.rejects(prisma.$transaction(async tx => {
+      await tx.bid.update({ where: { id: bid.id }, data: { price: "700" } });
+      throw Error("rollback");
+    }), /rollback/);
+    await submitProviderBid({ ...args, bidId: bid.id });
+    assert.equal((await alerts(owner)).unreadCount, 0);
+    const revised = { ...args, bidId: bid.id, input: { ...args.input, price: "900" } };
+    await Promise.all([submitProviderBid(revised), submitProviderBid(revised)]);
+    await dispatchLifecycle(publish);
+    const ready = once(socket, "cases:ready", { signal: AbortSignal.timeout(3000) });
+    socket.connect();
+    await ready;
+    assert.equal((await alerts(owner, "?state=UNREAD")).unreadCount, 1);
+
+    process.env.NODE_ENV = "development";
+    process.env.JOB_JOURNEY_PREVIEW_ENABLED = "true";
+    const { job } = await acceptCustomerBid({ requestId: request.id, bidId: bid.id, userId: owner.id, input: {} });
+    const post = async (actor, path, input = {}) => {
+      const result = await api(job, actor, "/" + path, { role: actor.role.toLowerCase(), method: "POST", body: JSON.stringify(input) });
+      assert.equal(result.status, 200, path + " " + JSON.stringify(result.data));
+    };
+    await Promise.all([post(provider, "start-journey"), post(provider, "start-journey")]);
+    await post(provider, "arrival");
+    await post(owner, "identity", { decision: "CONFIRMED" });
+    assert.equal((await submission(job, provider)).status, 200);
+    assert.equal((await submission(job, provider, { outcome: "RESOLVED" })).status, 200);
+    await post(owner, "confirm-completion");
+    await post(provider, "payment", { action: "propose", version: 0, reason: "Private discount", amount: "800" });
+    await post(owner, "payment", { action: "accept", version: 1 });
+    await post(owner, "payment", { action: "confirm", version: 2, amount: "800" });
+    await post(provider, "payment", { action: "confirm", version: 3, amount: "800" });
+    const inbox = await alerts(owner);
+    assert.equal(inbox.unreadCount, 8);
+    assert.deepEqual(inbox.notifications.map(n => n.eventKind).sort(), [
+      "OFFER", "OFFER_REVISED", "TRAVELLING", "ARRIVED", "REPAIR_STARTED", "OUTCOME", "PAYMENT_PROPOSED", "CASH_RECEIVED", "WARRANTY_ACTIVE",
+    ].sort());
+    assert.doesNotMatch(JSON.stringify(inbox), /Private|address|discount|latitude|longitude|payload|eventKey/i);
+    assert.equal((await alerts(owner, "/read-all", "POST")).status, 200);
+    assert.equal((await alerts(owner, "?state=UNREAD")).notifications.length, 0);
+    assert.equal((await alerts(owner)).notifications.length, 9);
+  });
 });

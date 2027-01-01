@@ -41,9 +41,20 @@ test('alerts delegate persistent counts to the shared recipient-bound popup with
 test('desktop and mobile provider navigation reuse the same Alerts component', async () => {
   const h=harness({user:{id:'provider-1',role:'PROVIDER',fullName:'Real Provider'}});
   assert.equal(all(h.tree,node=>node.type?.name==='NavbarAlerts')[0].props.role,'provider');
-  await h.click('☰ Menu');
+  assert.equal(h.button('More'), undefined); await h.click('Provider account');
+  for (const path of ['earnings', 'reviews', 'warranty-claims', 'cases', 'complaints/new']) {
+    assert.ok(all(h.tree, n => n.props?.to === '/provider/' + path).length);
+  }
+  assert.ok(h.button('Log out'));
+  assert.match(text(h.tree), /Profile & settings.*Performance details/);
+  assert.doesNotMatch(text(h.tree), /Verification/);
+  assert.equal(all(h.tree,n=>n.props?.to === '/provider/onboarding').length,1);
+  await h.click('Work navigation');
+  for (const path of ['requests', 'bids', 'bookings', 'messages']) {
+    assert.equal(all(h.tree, n => n.props?.to === '/provider/' + path).length, 2);
+  }
   const alerts=all(h.tree,node=>node.type?.name==='NavbarAlerts');
-  assert.equal(alerts.length,2);assert.ok(alerts.every(node=>node.props.userId==='provider-1' && node.props.role==='provider'));
+  assert.equal(alerts.length,1);assert.ok(alerts.every(node=>node.props.userId==='provider-1' && node.props.role==='provider'));
 });
 test('profile controls remain usable alongside delegated alerts', async () => {
   const h=harness();await h.click('Account and navigation');assert.match(text(h.tree),/View & Edit Profile/);
@@ -114,4 +125,17 @@ test('customer message links show unread messages on desktop and mobile and hide
   h.ui.unread = { total: 0 };
   h.render();
   assert.equal(badges().length, 0);
+});
+
+test('Submit complaint opens the signed-in role’s submission form', async () => {
+  for (const [role, menu, path] of [
+    ['CUSTOMER', 'Account and navigation', '/complaints/new'],
+    ['PROVIDER', 'Provider account', '/provider/complaints/new'],
+  ]) {
+    const h = harness({ user: { id: 'user-1', role, fullName: 'Test User' } });
+    await h.click(menu);
+    const links = all(h.tree, node => node.type === 'a' && text(node) === 'Submit complaint');
+    assert.ok(links.length > 0);
+    for (const link of links) assert.equal(link.props.to, path);
+  }
 });

@@ -19,7 +19,21 @@ export default function Header() {
 
   const unread = useMessageUnread(isAuthenticated && user?.role === 'CUSTOMER' ? user.id : null);
 
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [menu, setMenu] = useState(null);
+  const providerNav = useRef(null);
+  const activeMenu = menu?.owner === user?.id && menu?.location === location.key ? menu?.name : null;
+  useEffect(() => {
+    if (!isProvider || !activeMenu) return;
+    const dismiss = event => {
+      if (!providerNav.current?.contains(event.target)) setMenu(null);
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('focusin', dismiss);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('focusin', dismiss);
+    };
+  }, [isProvider, activeMenu]);
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
 
   const handleLogout = async () => {
@@ -166,254 +180,99 @@ export default function Header() {
     );
   }
 
-  return (
-    <header className="sticky top-0 z-20 border-b border-line bg-white shadow-xs">
-      {logoutError && (
-        <p role="alert" className="border-b border-danger/30 bg-red-50 px-5 py-3 text-center text-sm text-danger">
-          {logoutError}
-        </p>
-      )}
-      <div className="mx-auto flex max-w-[1240px] items-center justify-between gap-3 px-5 py-3">
-        
-        {/* Brand Logo & Provider Label */}
-        <div className="flex items-center gap-2">
-          <Link
-            to={isAuthenticated ? (isProvider ? ROUTES.providerDashboard : ROUTES.dashboard) : ROUTES.home}
-            className="text-[22px] font-bold tracking-[1px] text-navy hover:opacity-90"
-          >
-            FIXLY
-          </Link>
-          {isProvider && (
-            <span className="text-[13px] font-semibold text-muted">
-              Provider
-            </span>
-          )}
-        </div>
-
-        {/* Mobile Hamburger Toggle */}
-        <button
-          type="button"
-          onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-          className="phone:hidden rounded-md border border-line px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light"
-          aria-label="Toggle navigation menu"
-        >
-          ☰ Menu
-        </button>
-
-        {/* ============================================================== */}
-        {/* DESKTOP NAVIGATION                                            */}
-        {/* ============================================================== */}
-          <div className="hidden phone:flex items-center gap-2">
-            
-            <nav className="mr-2 flex min-w-0 flex-wrap items-center gap-1">
-              {isProvider && (
-                /* PROVIDER NAVIGATION (Matches Prototype phdr()) */
-                <>
-                  <Link
-                    to={ROUTES.providerDashboard}
-                    className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                      isActive(ROUTES.providerDashboard)
-                        ? 'bg-page text-navy font-bold'
-                        : 'text-muted hover:text-navy hover:bg-navy-light/60'
-                    }`}
-                  >
-                    Dashboard
-                  </Link>
-                  <Link
-                    to={ROUTES.providerRequests}
-                    className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                      isActive(ROUTES.providerRequests)
-                        ? 'bg-page text-navy font-bold'
-                        : 'text-muted hover:text-navy hover:bg-navy-light/60'
-                    }`}
-                  >
-                    Available Jobs
-                  </Link>
-                  <Link
-                    to={ROUTES.providerBids}
-                    className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                      location.pathname.startsWith(`${ROUTES.providerBids}/`) || isActive(ROUTES.providerBids)
-                        ? 'bg-page text-navy font-bold'
-                        : 'text-muted hover:text-navy hover:bg-navy-light/60'
-                    }`}
-                  >
-                    My Bids
-                  </Link>
-                  <Link
-                    to={ROUTES.providerBookings}
-                    className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                      isActive(ROUTES.providerBookings) || location.pathname.startsWith(`${ROUTES.providerBookings}/`)
-                        ? 'bg-page text-navy font-bold'
-                        : 'text-muted hover:text-navy hover:bg-navy-light/60'
-                    }`}
-                  >
-                    My Bookings
-                  </Link>
-                  <Link
-                    to={ROUTES.providerEarnings}
-                    className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                      isActive(ROUTES.providerEarnings)
-                        ? 'bg-page text-navy font-bold'
-                        : 'text-muted hover:text-navy hover:bg-navy-light/60'
-                    }`}
-                  >
-                    Earnings & Payments
-                  </Link>
-                  <Link
-                    to={ROUTES.providerReviews}
-                    className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                      isActive(ROUTES.providerReviews)
-                        ? 'bg-page text-navy font-bold'
-                        : 'text-muted hover:text-navy hover:bg-navy-light/60'
-                    }`}
-                  >
-                    Ratings & Reviews
-                  </Link>
-<Link
-                    to={ROUTES.providerWarrantyClaims}
-                    className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                      isActive(ROUTES.providerWarrantyClaims)
-                        ? 'bg-page text-navy font-bold'
-                        : 'text-muted hover:text-navy hover:bg-navy-light/60'
-                    }`}
-                  >Warranty Claims</Link>
-                  <Link
-                    to={ROUTES.providerOnboarding}
-                    className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                      isActive(ROUTES.providerOnboarding)
-                        ? 'bg-page text-navy font-bold'
-                        : 'text-muted hover:text-navy hover:bg-navy-light/60'
-                    }`}
-                  >
-                    Verification
-                  </Link>
-                </>
-              )}
-              <Link to={isProvider ? ROUTES.providerCases : ROUTES.customerCases} className="rounded-lg px-3 py-2 text-sm font-semibold text-brand hover:bg-page">Complaints &amp; Disputes</Link>
-              <CustomerAlerts key={user?.id} userId={user?.id} role={isProvider ? 'provider' : 'customer'} />
-            </nav>
-
-            {/* Profile Avatar & Dropdown */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setProfileDropdownOpen(!profileDropdownOpen);
-                }}
-                className="flex items-center gap-2 rounded-lg border border-line px-2.5 py-1 text-xs font-bold text-navy hover:bg-navy-light transition-colors cursor-pointer"
-              >
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-navy text-[11px] text-white">
-                  {user?.fullName?.charAt(0) || (isProvider ? 'P' : 'U')}
-                </span>
-                <span>{user?.fullName?.split(' ')[0] || (isProvider ? 'Provider' : 'Profile')}</span>
-                <span>▾</span>
-              </button>
-
-              {profileDropdownOpen && (
-                <div className="absolute right-0 mt-2 w-48 rounded-xl border border-line bg-white py-1.5 shadow-lg z-30">
-                  <div className="px-3 py-2 border-b border-line">
-                    <p className="text-xs font-bold text-navy truncate">{user?.fullName || (isProvider ? 'Provider' : 'Customer')}</p>
-                    <p className="text-[11px] text-muted truncate">{user?.email || ''}</p>
-                  </div>
-                  <Link
-                    to={isProvider ? ROUTES.providerDashboard : ROUTES.profile}
-                    onClick={() => setProfileDropdownOpen(false)}
-                    className="block px-3 py-2 text-xs font-semibold text-ink hover:bg-navy-light"
-                  >
-                    {isProvider ? 'Provider Dashboard' : 'View & Edit Profile'}
-                  </Link>
-                  <Link to={isProvider ? ROUTES.providerComplaintSubmission : ROUTES.customerComplaintSubmission} onClick={() => setProfileDropdownOpen(false)} className="block px-3 py-2 text-xs font-semibold text-ink hover:bg-navy-light">Submit complaint</Link>
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    className="w-full text-left px-3 py-2 text-xs font-bold text-danger hover:bg-red-50 cursor-pointer"
-                  >
-                    Log Out
-                  </button>
-                </div>
-              )}
-            </div>
-
-          </div>
-
-      </div>
-
-      {/* ============================================================== */}
-      {/* MOBILE MENU DROPDOWN                                           */}
-      {/* ============================================================== */}
-      {mobileMenuOpen && (
-        <div className="border-t border-line bg-white px-5 py-4 phone:hidden flex flex-col gap-2">
-          {isAuthenticated && (<CustomerAlerts key={user?.id} userId={user?.id} role={isProvider ? 'provider' : 'customer'} />)}
-          {isAuthenticated && <Link to={isProvider ? ROUTES.providerCases : ROUTES.customerCases} onClick={() => setMobileMenuOpen(false)} className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light">Complaints &amp; Disputes</Link>}
-          {isAuthenticated && <Link to={isProvider ? ROUTES.providerComplaintSubmission : ROUTES.customerComplaintSubmission} onClick={() => setMobileMenuOpen(false)} className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light">Submit complaint</Link>}
-          {isProvider && (
-              /* Mobile Menu for Provider */
-              <>
-                <Link
-                  to={ROUTES.providerDashboard}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light"
-                >
-                  Dashboard
-                </Link>
-                <Link
-                  to={ROUTES.providerRequests}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light"
-                >
-                  Available Jobs
-                </Link>
-                <Link
-                  to={ROUTES.providerBids}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light"
-                >
-                  My Bids
-                </Link>
-                <Link
-                  to={ROUTES.providerBookings}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light"
-                >
-                  My Bookings
-                </Link>
-                <Link
-                  to={ROUTES.providerEarnings}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light"
-                >
-                  Earnings & Payments
-                </Link>
-                <Link
-                  to={ROUTES.providerReviews}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light"
-                >
-                  Ratings & Reviews
-                </Link>
-<Link
-                  to={ROUTES.providerWarrantyClaims}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light"
-                >Warranty Claims</Link>
-                <Link
-                  to={ROUTES.providerOnboarding}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="rounded-md px-3 py-2 text-sm font-semibold text-navy hover:bg-navy-light"
-                >
-                  Verification
-                </Link>
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className="w-full text-left rounded-md px-3 py-2 text-sm font-bold text-danger hover:bg-red-50"
-                >
-                  Log Out
-                </button>
-              </>
-          )}
-        </div>
-      )}
-    </header>
+  const primary = [
+    [ROUTES.providerDashboard, 'Dashboard'], [ROUTES.providerRequests, 'Available jobs'],
+    [ROUTES.providerBids, 'My bids'], [ROUTES.providerBookings, 'My bookings'],
+    [ROUTES.providerMessages, 'Messages'],
+  ];
+  const business = [
+    [ROUTES.providerPerformance, 'Performance details'],
+    [ROUTES.providerEarnings, 'Earnings & payments'], [ROUTES.providerReviews, 'Ratings & reviews'],
+  ];
+  const support = [
+    [ROUTES.providerWarrantyClaims, 'Warranty claims'], [ROUTES.providerCases, 'Complaints & disputes'],
+    [ROUTES.providerComplaintSubmission, 'Submit complaint'],
+  ];
+  const accountLinks = [[ROUTES.providerOnboarding, 'Profile & settings']];
+  const current = to => isActive(to) || location.pathname.startsWith(to + '/') ||
+    (to === ROUTES.providerRequests && location.pathname.startsWith('/provider/job/'));
+  const item = 'flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-semibold hover:bg-page';
+  const dropdown = 'absolute right-0 top-full z-30 mt-2 max-h-[75dvh] w-[min(17rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-line bg-white p-2 shadow-lg';
+  const selected = 'bg-brand-light text-brand';
+  const icons = {
+    'Profile & settings': 'M4 21a8 8 0 0 1 16 0M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+    'Performance details': 'M4 19V9m8 10V4m8 15v-6',
+    'Earnings & payments': 'M3 6h18v13H3zM3 6l14-4v4m4 4h-6v5h6',
+    'Ratings & reviews': 'm12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z',
+    'Warranty claims': 'M5 3h14v18l-4-2-3 2-3-2-4 2zM8 10l3 3 5-6',
+    'Complaints & disputes': 'M3 4h18v13H9l-6 4zM8 9h8m-8 4h4',
+    'Submit complaint': 'M4 3h10M4 3v18h16v-8M9 15l1-4 9-9 3 3-9 9z',
+    'Log out': 'M10 3H4v18h6m-1-9h12m-5-5 5 5-5 5',
+  };
+  const icon = label => icons[label] && <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"
+    fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" strokeLinecap="round">
+    <path d={icons[label]} />
+  </svg>;
+  const destination = ([to, label]) => (
+    <Link key={to} to={to} aria-current={current(to) ? 'page' : undefined} onClick={() => setMenu(null)}
+      className={item + (current(to) ? ' ' + selected : '')}>{icon(label)}{label}</Link>
   );
+  function disclosure(name) {
+    return {
+      id: 'open-' + name, 'aria-expanded': activeMenu === name,
+      'aria-controls': activeMenu === name ? name : undefined,
+      onClick: () => setMenu(activeMenu === name ? null : { name, owner: user.id, location: location.key }),
+    };
+  }
+  const chevron = <svg aria-hidden="true" width="12" height="8" fill="none" stroke="currentColor" strokeWidth="2"><path d="m1 1 5 5 5-5" /></svg>;
+  return <header className="sticky top-0 z-20 border-b border-line bg-white text-navy shadow-xs">
+    {logoutError && <p role="alert" className="p-3 text-center text-sm text-danger">{logoutError}</p>}
+    <div className="mx-auto flex max-w-[1240px] items-center justify-between gap-1 px-3 py-3 sm:px-5" ref={providerNav}
+      onKeyDown={event => {
+        if (event.key === 'Escape' && activeMenu) {
+          document.getElementById('open-' + activeMenu)?.focus();
+          setMenu(null);
+        }
+      }} onFocus={event => {
+        if (activeMenu && !event.target.closest('#' + activeMenu + ', #open-' + activeMenu)) setMenu(null);
+      }}>
+      <Link to={ROUTES.providerDashboard} className="mr-auto text-[22px] font-bold tracking-[1px] lg:mr-0">FIXLY</Link>
+      <nav aria-label="Provider work" className="hidden items-center whitespace-nowrap lg:flex">
+        {primary.map(destination)}
+      </nav>
+      <div className="flex items-center gap-1 sm:gap-2">
+        <div className="[&>div>button]:min-h-11 [&>div>button]:whitespace-nowrap [&>div>button]:font-semibold max-sm:[&>div>button]:px-2 max-lg:[&_[role=region]]:fixed max-lg:[&_[role=region]]:right-4 max-lg:[&_[role=region]]:top-16">
+          <CustomerAlerts key={user.id} userId={user.id} role="provider" />
+        </div>
+        <div className="relative lg:hidden">
+          <button type="button" {...disclosure('work')} aria-label="Work navigation" className="grid size-11 place-items-center rounded-lg hover:bg-page">
+            <svg width="22" height="22" aria-hidden="true" stroke="currentColor" strokeWidth="2"><path d="M2 5h18M2 11h18M2 17h18" /></svg>
+          </button>
+          {activeMenu === 'work' && <nav id="work" aria-label="Work navigation" className={dropdown + ' max-lg:fixed max-lg:right-4 max-lg:top-16'}>
+            {primary.map(destination)}
+          </nav>}
+        </div>
+        <div className="relative">
+          <button type="button" {...disclosure('provider-account')} aria-label="Provider account" className="flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg hover:bg-page sm:px-2">
+            <span className="grid size-8 place-items-center rounded-full bg-navy text-sm font-semibold text-white">{user.fullName?.trim()[0] || 'P'}</span>
+            <span className="hidden max-w-24 truncate text-sm font-semibold xl:block">{user.fullName?.split(' ')[0]}</span>
+            <span className="hidden sm:block">{chevron}</span>
+          </button>
+          {activeMenu === 'provider-account' && <nav id="provider-account" aria-label="Provider account" className={dropdown}>
+            <div className="mb-1 border-b border-line px-3 py-2 text-sm">
+              <p className="truncate font-bold">{user.fullName || 'Provider'}</p>
+              <p className="truncate text-muted">{user.email}</p>
+            </div>
+            {accountLinks.map(destination)}
+            <div className="my-1 border-y border-line py-1">
+              {business.map(destination)}
+            </div>
+            {support.map(destination)}
+            <hr className="my-1 border-line" />
+            <button type="button" className={item + ' w-full text-danger'} onClick={handleLogout}>{icon('Log out')}Log out</button>
+          </nav>}
+        </div>
+      </div>
+    </div>
+  </header>;
 }

@@ -209,6 +209,7 @@ export async function getAccessibleConversation({
           biddingDeadline: true,
           job: {
             select: {
+              ...(role === "PROVIDER" && { id: true }),
               providerId: true,
               customerId: true,
             },
@@ -232,6 +233,13 @@ export async function getAccessibleConversation({
     throw new AppError("Conversation not found", 404);
   }
 
+  if (isProvider && conversation.request.job) {
+    const { id, ...participants } = conversation.request.job;
+    conversation.request.job = participants;
+    if (participants.providerId === userId && participants.customerId === conversation.customerId) {
+      conversation.bookingId = id;
+    }
+  }
   return conversation;
 }
 

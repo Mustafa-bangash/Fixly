@@ -1,3 +1,4 @@
+import { readBookingAttachment } from "../controllers/bookingAttachmentController.js";
 import { readProviderEarnings } from "../controllers/bookingController.js";
 import { createBookingReview, readBookingReview, reviewSubmitRate } from "../controllers/reviewController.js";
 import { Router } from "express";
@@ -23,6 +24,7 @@ export function createBookingRouter(role) {
   router.post("/:bookingId/location", ...access, locationRateLimit, postLocation);
   router.get("/:bookingId/location/route", ...access, locationRateLimit, getRoadRoute);
   if (role === "PROVIDER") {
+    router.get("/:bookingId/attachments/:mediaId", ...access, readBookingAttachment);
     router.post("/:bookingId/start", ...access, evidenceUploadRate, startWithEvidence, startBookingController);
     router.post("/:bookingId/service-outcome", ...access, evidenceUploadRate, recordServiceOutcome);
     router.get("/:bookingId/after-repair-evidence", ...access, readAfterRepairEvidence);

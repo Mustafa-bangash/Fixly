@@ -39,7 +39,7 @@ const scoreProfile = await compile('../src/components/reviews/ProviderScoreProfi
 });
 const { default: ProviderScoreProfile } = await import(scoreProfile);
 const { default: ProviderReviews } = await import(await compile('../src/pages/provider/ProviderReviewsPage.jsx', {
-  '../../components/reviews/ProviderReviewList.jsx': list,
+  ...common,
   'react-redux': url("export const useSelector = fn => fn({ id: 'current-provider' });"),
   '../../store/authSlice.js': url('export const selectCurrentUser = user => user;'),
 }));
@@ -359,12 +359,12 @@ test('provider sees real paginated read-only reviews and the matching average', 
     assert.equal(config.url, '/provider/reviews');
     assert.equal(config.method, 'get');
     const { page } = config.params;
-    return { rating: { average: 4, count: 2 }, pagination: { totalPages: 2 },
+    return { rating: { average: 4, count: 2 }, distribution: [0, 0, 1, 0, 1], pagination: { page, limit: 1, total: 2, totalPages: 2 },
       reviews: page === 1 ? [saved] : [{ ...saved, id: 'other', stars: 3, writtenReview: 'Second page' }] };
   });
   await h.settle();
-  assert.match(h.text, /★ 4 · 2 reviews/);
-  assert.match(h.text, /Verified booking/);
+  assert.match(h.text, /Customer rating 4 \/ 5 2 reviews/);
+  assert.match(h.text, /Verified customer/);
   assert.equal(h.find('form'), undefined);
   h.click('Next');
   await h.settle();
@@ -403,5 +403,51 @@ test('offer details show the customer empty state only after a successful review
   await h.settle();
   assert.match(h.text, /No reviews yet/);
   assert.equal(h.find('svg').props['aria-hidden'], 'true');
+  h.unmount();
+});
+
+test('provider empty state and retry never present a zero rating or private error', async () => {
+  let failing = true;
+  const h = harness(ProviderReviews, {}, () => {
+    if (failing) throw failure(500, 'Private database details');
+    return { rating: { count: 0, average: null }, distribution: [0, 0, 0, 0, 0], reviews: [],
+      pagination: { page: 1, limit: 10, total: 0, totalPages: 0 } };
+  });
+  assert.match(h.text, /Loading reviews/);
+  await h.settle();
+  assert.match(h.text, /Unable to load reviews/);
+  assert.doesNotMatch(h.text, /Private database/);
+  failing = false;
+  h.click('Retry');
+  await h.settle();
+  assert.match(h.text, /No reviews yet/);
+  assert.doesNotMatch(h.text, /Customer rating|0 reviews|Next/);
+  assert.equal(h.find('select'), undefined);
+  h.unmount();
+});
+
+test('provider rating filter keeps the full fractional summary and supports older reviews', async () => {
+  const h = harness(ProviderReviews, {}, ({ params }) => {
+    const records = [5, 5, 4, 1].map((stars, index) => ({
+      ...saved, id: 'private-' + index, serviceName: 'Plumbing', stars,
+      ...(index === 0 && { writtenReview: 'Great job!', tags: ['QUALITY_WORK'], photos: [{ url: 'https://example.invalid/photo' }] }),
+    }));
+    const reviews = records.filter(item => !params.stars || item.stars === Number(params.stars));
+    return { rating: { average: 3.75, count: 4 }, distribution: [1, 0, 0, 1, 2], reviews,
+      pagination: { page: 1, limit: 10, total: reviews.length, totalPages: 1 } };
+  });
+  await h.settle();
+  assert.match(h.text, /3.75 .*4 reviews.*5 stars 2.*4 stars 1.*1 star 1/);
+  assert.match(h.text, /Plumbing.*Excellent.*Great job!.*Quality work/);
+  assert.ok(h.find('span', node => node.props['aria-label'] === '3.75 out of 5 stars'));
+  assert.ok(h.find('path', node => node.props.style?.clipPath === 'inset(0 25% 0 0)'));
+  assert.equal(h.find('img').props.referrerPolicy, 'no-referrer');
+  h.find('select').props.onChange({ target: { value: '1' } });
+  h.render();
+  await h.settle();
+  assert.deepEqual(h.calls.at(-1).params, { page: 1, stars: 1 });
+  assert.match(h.text, /3.75 .*4 reviews.*Very poor/);
+  assert.doesNotMatch(h.text, /private-|Quality work|Great job!|Next|No feedback/);
+  assert.equal(h.find('img'), undefined);
   h.unmount();
 });

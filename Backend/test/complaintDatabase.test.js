@@ -194,6 +194,7 @@ test('complaints on disposable PostgreSQL', { skip: !url, timeout: 90000 }, asyn
         assert.equal(result.status, 200);
         assert.equal(result.body.interactions.length, 1);
         assert.equal(result.body.interactions[0].id, id);
+        assert.equal(result.body.interactions[0].serviceName, u === provider ? category.name : undefined);
         for (const secret of ['snapshot', 'complaintId', 'message', 'latitude', 'detailedAddress', 'evidence']) assert.ok(!JSON.stringify(result.body).includes(secret));
       }
       assert.deepEqual((await http(outsider, `/interactions?type=${type}&id=${id}`)).body.interactions, []);
@@ -216,6 +217,7 @@ test('complaints on disposable PostgreSQL', { skip: !url, timeout: 90000 }, asyn
   await t.test('review cutoff and withdrawal race', async () => {
     const c = (await service.submitComplaint(actor(), { ...input, category: 'SAFETY_CONCERN' })).complaint;
     await db.complaint.update({ where: { id: c.id }, data: { status: 'UNDER_REVIEW', reviewStartedAt: new Date() } });
+    assert.equal(await db.caseNotificationDelivery.count({ where: { caseId: c.id, userId: customer.id, eventKind: 'REVIEW_STARTED' } }), 1);
     await assert.rejects(service.withdrawComplaint(actor(), c.id), { status: 409 });
     const race = (await service.submitComplaint(actor(), { ...input, category: 'HARASSMENT_ABUSE' })).complaint;
     const results = await Promise.allSettled([service.withdrawComplaint(actor(), race.id), db.complaint.update({ where: { id: race.id }, data: { status: 'UNDER_REVIEW', reviewStartedAt: new Date() } })]);
@@ -333,6 +335,14 @@ test('complaints on disposable PostgreSQL', { skip: !url, timeout: 90000 }, asyn
     for (const kind of ['PROVIDER_IDENTITY_MISMATCH', 'SERVICE_COMPLETION_CONCERN', 'CUSTOMER_PAYMENT_CONCERN', 'PROVIDER_PAYMENT_CONCERN', 'LEGACY_BOOKING_DISPUTE', 'PROVIDER_REJECTION']) assert.ok(shared.some(c => c.category === kind));
     const providerCases = await cases.listCases(actor(provider), { limit: '100' });
     assert.ok(!providerCases.cases.some(c => c.id === mine.id));
+    assert.equal(providerCases.cases.find(c => c.id === others.id).serviceName, null);
+    for (const item of providerCases.cases) {
+      if (item.source !== 'COMPLAINT') assert.equal(item.serviceName, category.name);
+      for (const field of ['description', 'evidence', 'reportedUserId', 'customerId', 'requestId']) {
+        assert.ok(!Object.hasOwn(item, field));
+      }
+    }
+    assert.ok(list.cases.every(item => !Object.hasOwn(item, 'serviceName')));
     assert.equal(providerCases.cases.filter(c => c.source !== 'COMPLAINT').length, shared.length);
     for (const c of shared) {
       for (const who of [customer, provider]) {

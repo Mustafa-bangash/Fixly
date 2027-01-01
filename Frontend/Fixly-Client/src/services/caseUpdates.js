@@ -36,6 +36,7 @@ export function subscribeCaseUpdates(userId, callback, channel = 'alerts') {
     socket.on('cases:ready', () => refresh())
       .on('cases:changed', () => refresh('alerts'))
       .on('emergencies:changed', () => refresh('alerts'))
+      .on('alerts:changed', () => refresh('alerts'))
       .on('messages:changed', () => refresh('messages')).connect();
   }
   const entry = current;

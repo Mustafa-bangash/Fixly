@@ -1,3 +1,4 @@
+import { dispatchLifecycle } from './customerAlertService.js';
 import { prisma } from '../config/prisma.js';
 import { AppError } from '../utils/apperror.js';
 import { validateCaseSession } from './complaintService.js';
@@ -10,7 +11,7 @@ export async function listCaseNotifications(actor, query = {}) {
     await validateCaseSession(tx, actor);
     const [result] = await tx.$queryRaw`
       WITH visible AS (${visibleCasesSql(actor)}), owned AS (
-        SELECT n.id,n."isRead",d.source,d."caseId",d."eventKind",d."createdAt"
+        SELECT n.id,n."isRead",v.category IN ('CUSTOMER_PAYMENT_CONCERN','PROVIDER_PAYMENT_CONCERN') AND v.source='BOOKING_DISPUTE' AS "paymentConcern",d.source,d."caseId",d."eventKind",d."createdAt"
         FROM "CaseNotificationDelivery" d JOIN "Notification" n ON n.id=d."notificationId" AND n."userId"=d."userId"
         JOIN visible v ON v.id=d."caseId" AND v.source=d.source WHERE d."userId"=${actor.userId} AND n.type::text='CASE_UPDATE'
       ), filtered AS (SELECT * FROM owned WHERE ${state}='ALL' OR (${state}='READ' AND "isRead") OR (${state}='UNREAD' AND NOT "isRead"))
@@ -58,6 +59,6 @@ export async function dispatchCaseNotifications(publish) {
 }
 export function startCaseNotificationDelivery(publish) {
   let running=false;
-  const tick=async()=>{if(running)return;running=true;try{await dispatchCaseNotifications(publish);}catch{console.error('Case notification dispatch unavailable');}finally{running=false;}};
+  const tick=async()=>{if(running)return;running=true;try{await Promise.all([dispatchCaseNotifications(publish), dispatchLifecycle(publish)]);}catch{console.error('Case notification dispatch unavailable');}finally{running=false;}};
   void tick(); const timer=setInterval(tick,1000); timer.unref(); return ()=>clearInterval(timer);
 }

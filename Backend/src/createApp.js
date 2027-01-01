@@ -1,3 +1,4 @@
+import customerAlertRoutes from './routes/customerAlertRoutes.js';
 import emergencyNotificationRoutes from './routes/emergencyNotificationRoutes.js';
 import maintenanceEmailRoutes from './routes/maintenanceEmailRoutes.js';
 import caseNotificationRoutes from './routes/caseNotificationRoutes.js';
@@ -36,6 +37,7 @@ export function createApp({ clientOrigin = process.env.CLIENT_URL, admin } = {})
 
   app.use("/api/maintenance-email", maintenanceEmailRoutes);
   app.use("/api/emergency-notifications", emergencyNotificationRoutes);
+  app.use("/api/customer/alerts", customerAlertRoutes);
   app.use("/api/case-notifications", caseNotificationRoutes);
   app.use('/api/customer/maintenance-reminders', maintenanceReminderRoutes);
   app.use("/api/cases", caseDashboardRoutes);

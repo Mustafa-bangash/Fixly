@@ -168,11 +168,16 @@ test('emergency broadcasts and notifications on disposable PostgreSQL and authen
     assert.equal((await prisma.emergencyBroadcastJob.findUniqueOrThrow({where:{requestId:r.id}})).providerCursor,'');
     await drain();assert.equal((await deliveries(r.id)).length,2);
   });
-  await t.test('bid notification is atomic, revisions do not notify again, acceptance retries create one provider notice',async()=>{
+  await t.test('bid notification is atomic, revisions only use lifecycle delivery, acceptance retries create one provider notice',async()=>{
     const f=await fixture(),r=await submit(f),quote=await bid(f,r);
     assert.equal(await prisma.emergencyNotificationDelivery.count({where:{requestId:r.id,eventKind:'BID',userId:f.owner.id}}),1);
     await submitProviderBid({userId:f.first.id,requestId:r.id,bidId:quote.id,input:{price:'1600.00',note:'I can repair the valve.',etaMinutes:30}});
     assert.equal(await prisma.emergencyNotificationDelivery.count({where:{requestId:r.id,eventKind:'BID'}}),1);
+    const { listLifecycle, readAlerts } = await import('../src/services/customerAlertService.js');
+    const actor = { userId: f.owner.id, role: 'CUSTOMER', session: { tokenVersion: f.owner.tokenVersion } };
+    assert.deepEqual((await listLifecycle(actor, {})).notifications.map(n => n.eventKind), ['OFFER_REVISED']);
+    await readAlerts(actor);
+    assert.equal((await api('', f.owner)).body.unreadCount, 0);
     const selected=await acceptCustomerBid({userId:f.owner.id,requestId:r.id,bidId:quote.id,input:{}});
     await acceptCustomerBid({userId:f.owner.id,requestId:r.id,bidId:quote.id,input:{}});
     const rows=await prisma.emergencyNotificationDelivery.findMany({where:{requestId:r.id,eventKind:'ACCEPTED'}});

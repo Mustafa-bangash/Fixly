@@ -5,11 +5,6 @@ import { getConversations, getConversation, getConversationMessages, isConversat
 import useConversationChat, { mergeMessages } from './useConversationChat.js';
 import { getMyRepairRequest } from '../api/repairRequestApi.js';
 
-export function chatDate(value) {
-  const date = value ? new Date(value) : null;
-  return date && Number.isFinite(date.getTime()) ? date.toLocaleString() : '';
-}
-
 function chatError(error, history = false) {
   const status = error.response?.status;
   if (status === 401) return 'Your session has expired. Please sign in again.';
@@ -40,6 +35,7 @@ export default function useCustomerMessages({ role = 'CUSTOMER', conversationId 
   const sessionError = useSelector(selectSessionError);
   const enabled = Boolean(authenticated && initialized && !sessionError && user?.role === role);
   const [historyAttempt, setHistoryAttempt] = useState(0);
+  const [previewRevision, setPreviewRevision] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const [list, setList] = useState({ ownerId: null, items: [], error: '', attempt: -1 });
   const [selection, setSelection] = useState(!provider && conversationId
@@ -89,9 +85,9 @@ export default function useCustomerMessages({ role = 'CUSTOMER', conversationId 
           items: result.conversations.map(conversation => ({
             ...conversation,
             counterpartName: provider ? conversation.customer.fullName : conversation.provider.user.fullName,
-            service: provider ? 'Repair request' : categories.get(conversation.requestId) || 'Service unavailable',
+            service: provider ? conversation.request?.category?.name?.trim() || 'Repair request'
+              : categories.get(conversation.requestId) || 'Service unavailable',
             lastMessage: conversation.messages[0]?.content || '',
-            time: chatDate(conversation.messages[0]?.sentAt),
           })),
         });
       }
@@ -102,7 +98,7 @@ export default function useCustomerMessages({ role = 'CUSTOMER', conversationId 
       if (error.response?.status === 401) dispatch(restoreSession());
     });
     return () => controller.abort();
-  }, [user?.id, attempt, dispatch, provider, ownerField, counterpartField]);
+  }, [user?.id, attempt, dispatch, provider, ownerField, counterpartField, previewRevision]);
 
   const listMatches = list.ownerId === user?.id && list.attempt === attempt;
   const conversations = listMatches ? list.items : [];
@@ -125,7 +121,7 @@ export default function useCustomerMessages({ role = 'CUSTOMER', conversationId 
       if (previous.ownerId !== user?.id) return previous;
       return { ...previous, items: previous.items.map(conversation => {
         if (conversation.id !== message.conversationId || Date.parse(conversation.messages[0]?.sentAt) > Date.parse(message.sentAt)) return conversation;
-        return { ...conversation, messages: [message], lastMessage: message.content, time: chatDate(message.sentAt), updatedAt: message.sentAt };
+        return { ...conversation, messages: [message], lastMessage: message.content, updatedAt: message.sentAt };
       }).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || b.id.localeCompare(a.id)) };
     });
   }, [user?.id]);
@@ -164,8 +160,11 @@ export default function useCustomerMessages({ role = 'CUSTOMER', conversationId 
         const permitted = conversation.status === 'OPEN' && (job === null ? requestOpen :
           job?.customerId === conversation.customerId && job?.providerId === conversation.providerId);
         reconcileMessages(result.messages);
-        setHistory(previous => ({ ownerId: user.id, id: selectedId, attempt, revision: historyAttempt, permitted, preBooking: job === null, cancelled: status === 'CANCELLED' && job === null, completeWindow: result.messages.length < 100 ||
-            (!provider && previous.ownerId === user.id && previous.id === selectedId && previous.attempt === attempt && previous.loadedStart),
+        setHistory(previous => ({ ownerId: user.id, id: selectedId, attempt, revision: historyAttempt, permitted,
+          bookingId: job && job.providerId === conversation.providerId && job.customerId === conversation.customerId
+            ? conversation.bookingId : null,
+          requestAvailable: job === null && requestOpen, preBooking: job === null, cancelled: status === 'CANCELLED' && job === null, completeWindow: result.messages.length < 100 ||
+            (previous.ownerId === user.id && previous.id === selectedId && previous.attempt === attempt && previous.loadedStart),
           loadedStart: previous.ownerId === user.id && previous.id === selectedId && previous.attempt === attempt && previous.loadedStart,
           error: '',
           messages: mergeMessages(result.messages, previous.ownerId === user.id && previous.id === selectedId && previous.attempt === attempt ? previous.messages : []),
@@ -214,12 +213,14 @@ export default function useCustomerMessages({ role = 'CUSTOMER', conversationId 
     listLoading: !listMatches,
     listError: listMatches ? list.error : '',
     retryList: listMatches && list.retryable ? reloadList : null,
-    reloadList, reconcileHistory,
-    loadEarlier: !provider && historyAuthorized && history.messages.length >= 100 && !history.completeWindow ? loadEarlier : null,
+    reloadList, reconcileHistory, refreshPreviews: () => setPreviewRevision(value => value + 1),
+    loadEarlier: historyAuthorized && history.messages.length >= 100 && !history.completeWindow ? loadEarlier : null,
     historyLoading: Boolean(selectedId && !historyMatches),
     historyError: selectedId && historyMatches ? history.error : '',
     retryHistory: historyMatches && history.retryable ? reconcileHistory : null,
     historyAuthorized: historyAuthorized && enabled,
+    bookingId: historyAuthorized ? history.bookingId : null,
+    requestAvailable: historyAuthorized && history.requestAvailable,
     readOnly: historyAuthorized && !history.permitted,
     cancelledConversation: enabled && historyAuthorized && history.cancelled,
     userId: user?.id,

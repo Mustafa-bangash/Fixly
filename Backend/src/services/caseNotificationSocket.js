@@ -26,7 +26,8 @@ export function registerCaseNotificationSocket(io) {
     const recipients=await namespace.in(`case-user:${delivery.userId}`).fetchSockets();
     for(const socket of recipients){
       if(socket.data.user?.id!==delivery.userId||!(await canUseMarketplaceSocket(socket))){socket.disconnect(true);continue;}
-      if(await canSeeCaseNotification(socket.data.user,delivery.source,delivery.caseId))socket.emit('cases:changed',{});
+      if(delivery.lifecycle && socket.data.user.role==='CUSTOMER') socket.emit('alerts:changed',{});
+      else if(await canSeeCaseNotification(socket.data.user,delivery.source,delivery.caseId))socket.emit('cases:changed',{});
     }
   };
 }

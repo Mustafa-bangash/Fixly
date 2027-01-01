@@ -1,3 +1,4 @@
+import { backModule } from './helpers/customerBack.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -45,9 +46,18 @@ const repairApi = url((await read('../src/api/repairRequestApi.js'))
 const dates = url((await read('../src/utils/customerRequests.js'))
   .replace("'../api/repairRequestApi.js'", JSON.stringify(repairApi)));
 
+const controls = await transformWithOxc(await read('../src/components/common/ProviderListControls.jsx'),
+  'ProviderListControls.jsx', { jsx: { runtime: 'automatic' } });
+const controlsUrl = url(controls.code.replace(/from (["'])react\/jsx-runtime\1/g,
+  `from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))}`));
+
 async function loadPage(name, path) {
   let source = await read(path || `../src/pages/provider/${name}.jsx`);
   const imports = {
+    '../../components/common/ProviderListControls.jsx': controlsUrl,
+    '../../components/common/CustomerBack.jsx': backModule,
+    '../../components/common/ServicePhoto.jsx': url('export default function ServicePhoto(){return null;}'),
+    '../../hooks/useProviderWork.js': url('export const useProviderWork=()=>null;'),
     react: hooks,
     '../../api/profileApi.js': url((await read('../src/api/profileApi.js')).replace("'./axiosInstance.js'", JSON.stringify(apiUrl))),
     '../../components/complaints/ComplaintLink.jsx': url('export default function ComplaintLink(){return null;}'),
@@ -193,30 +203,29 @@ test('loads the authenticated feed and renders safe card fields across cities', 
   assert.equal(call.url, '/provider/requests');
   assert.equal(call.method, 'get');
   assert.equal(call.withCredentials, true);
-  assert.deepEqual(call.params, { page: 1, limit: 20 });
+  assert.deepEqual(call.params, { view: 'feed', page: 1, limit: 20, sort: 'newest' });
   const cards = findAll(h.tree, node => node.type === 'article');
   assert.equal(cards.length, 3);
-  for (const value of ['Plumbing', 'Repair a leaking pipe', 'OPEN', 'Satellite Town, Rawalpindi',
-    requestDate(first.submittedAt), requestDate(first.biddingDeadline)]) {
+  for (const value of ['Plumbing', 'Repair a leaking pipe', 'Satellite Town, Rawalpindi', 'Bid closes', 'PKT']) {
     assert.ok(text(cards[0]).includes(value), value);
   }
   assert.match(text(cards[1]), /Electrical.*F-10, Islamabad/);
-  assert.match(text(cards[2]), /Service area: Not provided/);
-  assert.ok(text(cards[2]).includes(requestDate(first.createdAt)));
-  assert.match(text(cards[2]), /Bidding deadline: Not available/);
+  assert.match(text(cards[2]), /Area not provided/);
+  assert.equal(button(h.tree, 'Next'), undefined);
+  assert.match(text(cards[2]), /Deadline unavailable/);
   assert.doesNotMatch(text(h.tree), /Private|12\.34567|799|Fake|Place Bid|Submit Bid|Invalid Date/);
   assert.equal(links(cards[0])[0].props.to, `/provider/job/${requestId}`);
-  assert.equal(text(links(cards[0])[0]), 'View Details');
+  assert.equal(text(links(cards[0])[0]), 'View job');
 });
 
-test('an empty feed disables pagination and has no fallback records', async t => {
+test('an empty feed hides pagination and has no fallback records', async t => {
   const h = harness(async () => page([]));
   t.after(h.unmount);
   await h.settle();
-  assert.match(text(h.tree), /No matching repair requests are currently available/);
+  assert.match(text(h.tree), /No available jobs yet/);
   assert.equal(links(h.tree).length, 0);
-  assert.equal(button(h.tree, 'Previous').props.disabled, true);
-  assert.equal(button(h.tree, 'Next').props.disabled, true);
+  assert.equal(button(h.tree, 'Previous'), undefined);
+  assert.equal(button(h.tree, 'Next'), undefined);
 });
 
 test('errors are safe, and retry repeats the same page', async t => {
@@ -247,40 +256,54 @@ test('an unauthorized or deleted session delegates to Redux restoration', async 
   }
 });
 
-test('search is page-local, can be cleared, and resets when navigating pages', async t => {
-  const h = harness(async ({ params }) => params.page === 1
-    ? page([row(requestId, 'Rawalpindi'), row('second', 'Islamabad', 'Electrical')], 1, 21)
-    : page([row('third', 'Lahore')], 2, 21));
+test('category and deadline changes query the full feed and reset pagination', async t => {
+  const categories = [{ id: 'a', name: 'Plumbing' }, { id: 'b', name: 'Painter' }];
+  const h = harness(async ({ params }) => ({
+    ...page([row(requestId, 'Islamabad', params.service ? 'Painter' : 'Plumbing')], params.page, params.service ? 3 : 21),
+    categories,
+  }));
   t.after(h.unmount);
   await h.settle();
-  const search = value => {
-    findAll(h.tree, node => node.type === 'input')[0].props.onChange({ target: { value } });
-    h.render();
-  };
-  assert.match(text(h.tree), /Search this page/);
   assert.match(text(h.tree), /Page 1 of 2/);
-  assert.equal(button(h.tree, 'Previous').props.disabled, true);
-  search('ELECTRICAL');
-  assert.equal(links(h.tree).length, 1);
-  assert.match(text(h.tree), /Islamabad/);
-  search('no match');
-  assert.match(text(h.tree), /No repair requests match your search on this page/);
-  button(h.tree, 'Clear search').props.onClick();
-  h.render();
-  assert.equal(links(h.tree).length, 2);
-  search('electrical');
-  assert.equal(h.calls.length, 1);
   button(h.tree, 'Next').props.onClick();
   h.render();
-  assert.equal(links(h.tree).length, 0);
   await h.settle();
   assert.match(text(h.tree), /Page 2 of 2/);
-  assert.match(text(h.tree), /Lahore/);
-  assert.equal(button(h.tree, 'Next').props.disabled, true);
-  button(h.tree, 'Previous').props.onClick();
-  h.render();
+  const choose = async (label, value) => {
+    findAll(h.tree, node => node.props['aria-label'] === label)[0].props.onChange({ target: { value } });
+    h.render();
+    await h.settle();
+  };
+  await choose('Sort jobs', 'deadline');
+  await choose('Service category', 'b');
+  assert.deepEqual(h.calls.at(-1).params, { view: 'feed', page: 1, limit: 20, service: 'b', sort: 'deadline' });
+  assert.match(text(h.tree), /Available jobs\(3\)/);
+  assert.equal(button(h.tree, 'Next'), undefined);
+});
+
+test('emergency and pending bid cards show media counts and separate job and bid links', async t => {
+  const h = harness(async () => page([{ ...row(requestId, 'Islamabad'), isEmergency: true,
+    emergencyType: 'FLOODING', myBid: { id: requestId, status: 'PENDING' }, photoCount: 2, videoCount: 1 }]));
+  t.after(h.unmount);
   await h.settle();
-  assert.deepEqual(h.calls.map(call => call.params.page), [1, 2, 1]);
+  assert.match(text(h.tree), /Emergency · Flooding.*2 photos.*1 video.*Bid submitted/);
+  assert.deepEqual(Object.fromEntries(links(h.tree).map(link => [text(link), link.props.to])), {
+    'View job': '/provider/job/' + requestId, 'View my bid': '/provider/bids/' + requestId,
+  });
+});
+
+test('single-category jobs with identical deadlines hide controls and use singular media labels', async t => {
+  const h = harness(async () => page([
+    { ...row(requestId, 'Islamabad'), photoCount: 1, videoCount: 0 },
+    { ...row('other', 'Islamabad'), videoCount: 2 },
+  ]));
+  t.after(h.unmount);
+  await h.settle();
+  assert.equal(findAll(h.tree, n => n.type === 'select').length, 0);
+  const cards = findAll(h.tree, n => n.type === 'article');
+  assert.match(text(cards[0]), /1 photo/);
+  assert.doesNotMatch(text(cards[0]), /1 photos|0 video/);
+  assert.match(text(cards[1]), /2 videos/);
 });
 
 test('an out-of-range page can recover without fetching all intervening pages', async t => {
@@ -292,9 +315,7 @@ test('an out-of-range page can recover without fetching all intervening pages', 
   button(h.tree, 'Next').props.onClick();
   h.render();
   await h.settle();
-  assert.match(text(h.tree), /No repair requests are available on this page/);
-  assert.match(text(h.tree), /Page 2/);
-  assert.equal(button(h.tree, 'Next').props.disabled, true);
+  assert.equal(button(h.tree, 'Next'), undefined);
   button(h.tree, 'First page').props.onClick();
   h.render();
   await h.settle();
@@ -316,8 +337,8 @@ test('a failed second page preserves pagination recovery and retries only that p
   await h.settle();
   assert.match(text(h.tree), /Unable to load available jobs/);
   assert.doesNotMatch(text(h.tree), /Rawalpindi/);
-  assert.equal(button(h.tree, 'Previous').props.disabled, false);
-  assert.equal(button(h.tree, 'Next').props.disabled, true);
+  assert.ok(button(h.tree, 'Previous'));
+  assert.equal(button(h.tree, 'Next'), undefined);
   button(h.tree, 'Retry').props.onClick();
   h.render();
   await h.settle();
@@ -348,7 +369,7 @@ test('discarded effects and old account requests cannot populate the feed', asyn
 test('provider navigation preserves the dashboard links and guarded routes', async () => {
   globalThis.feedUI = { user: { id: 'provider-one', fullName: 'Test Provider' } };
   const dashboard = Dashboard();
-  for (const route of [ROUTES.providerRequests, ROUTES.providerBids, ROUTES.providerEarnings, ROUTES.providerReviews, ROUTES.providerOnboarding]) {
+  for (const route of [ROUTES.providerRequests]) {
     assert.ok(links(dashboard).some(link => link.props.to === route));
   }
   assert.doesNotMatch(text(dashboard), /Verification Pending|Bid Placed|Track/);
@@ -519,14 +540,14 @@ test('feed links, browser history and the explicit back link resolve to the expe
   await h.navigation.navigate(-1);
   h.render();
   await h.settle();
-  assert.match(text(h.readTree()), /Available Jobs.*Islamabad/);
+  assert.match(text(h.readTree()), /Available jobs.*Islamabad/);
   await h.navigation.navigate(1);
   h.render();
   await h.settle();
   await h.navigation.navigate(links(h.readTree())[0].props.to);
   h.render();
   await h.settle();
-  assert.match(text(h.readTree()), /Available Jobs.*Islamabad/);
+  assert.match(text(h.readTree()), /Available jobs.*Islamabad/);
   assert.deepEqual(h.calls.map(call => call.url), [
     '/provider/requests', `/provider/requests/${requestId}`, '/provider/requests',
     `/provider/requests/${requestId}`, '/provider/requests',
@@ -886,6 +907,11 @@ const trackedBid = (id = secondRequestId, fields = {}) => ({
 });
 const bidsPage = (bids, page = 1, total = bids.length) => ({
   bids, pagination: { page, limit: 20, total, totalPages: Math.ceil(total / 20) },
+  counts: {
+    all: total, pending: bids.filter(b => b.status === 'PENDING').length,
+    accepted: bids.filter(b => b.status === 'ACCEPTED').length,
+    closed: total - bids.filter(b => ['ACCEPTED', 'PENDING'].includes(b.status)).length,
+  },
 });
 const bidPath = id => ROUTES.providerBidDetail.replace(':bidId', id);
 const extraBidId = '00f02ecb-17bf-454d-8d4e-4c2561bf9a45';
@@ -901,27 +927,68 @@ test('My Bids fetches persisted statuses in server order, paginates and refreshe
   await h.settle();
   assert.equal(h.calls[0].url, '/provider/bids');
   assert.equal(h.calls[0].withCredentials, true);
-  assert.match(text(h.readTree()), /PKR 12,345,678,901,234,567,890\.123456789Bid StatusPendingRequest StatusCancelled/);
+  assert.match(text(h.readTree()), /PKR 12,345,678,901,234,567,890\.123456789/);
   assert.equal(button(h.readTree(), 'Previous').props.disabled, true);
-  const details = links(h.readTree()).filter(link => text(link) === 'View Details');
+  assert.match(text(h.readTree()), /PlumbingPending.*Request cancelled/);
+  const details = links(h.readTree()).filter(link => text(link) === 'View bid');
   assert.equal(details.length, 20);
   assert.match(details[0].props.to, /000000000010$/);
   status = 'ACCEPTED';
-  button(h.readTree(), 'Refresh').props.onClick();
+  findAll(h.readTree(), n => n.props['aria-label'] === 'Refresh bids')[0].props.onClick();
   h.render();
   await h.settle();
-  assert.match(text(h.readTree()), /Bid StatusAccepted/);
+  assert.match(text(h.readTree()), /PlumbingAccepted/);
   button(h.readTree(), 'Next').props.onClick();
   h.render();
   await h.settle();
-  assert.match(text(h.readTree()), /Bid StatusWithdrawn/);
+  assert.match(text(h.readTree()), /PlumbingWithdrawn/);
   assert.match(text(h.readTree()), /Page 2 of 2/);
   assert.equal(button(h.readTree(), 'Next').props.disabled, true);
-  assert.equal(links(h.readTree()).find(link => text(link) === 'View Details').props.to, bidPath(extraBidId));
+  assert.equal(links(h.readTree()).find(link => text(link) === 'View bid').props.to, bidPath(extraBidId));
   button(h.readTree(), 'Previous').props.onClick();
   h.render();
   await h.settle();
   assert.equal(h.calls.at(-1).params.page, 1);
+});
+
+test('bid tabs use account-wide totals, reset the page and link only to confirmed booking IDs', async t => {
+  const counts = { all: 23, pending: 20, accepted: 1, closed: 2 };
+  const pending = Array.from({ length: 20 }, (_, i) => trackedBid('00000000-0000-4000-8000-' + String(i).padStart(12, '0')));
+  const accepted = trackedBid(requestId, { status: 'ACCEPTED', price: '5000.00', booking: { id: extraBidId, status: 'CONFIRMED' } });
+  const closed = [trackedBid(extraBidId, { status: 'REJECTED' }), trackedBid(secondRequestId, { status: 'WITHDRAWN' })];
+  const h = myBidsHarness(t, async ({ params: { tab, page } }) => ({
+    ...bidsPage(({ all: page === 1 ? pending : [accepted, ...closed], pending, accepted: [accepted], closed })[tab], page, counts[tab]),
+    counts,
+  }));
+  await h.settle();
+  const click = async label => {
+    button(h.readTree(), label).props.onClick();
+    h.render();
+    await h.settle();
+  };
+  await click('Next');
+  await click('Accepted1');
+  assert.deepEqual(h.calls.at(-1).params, { tab: 'accepted', page: 1 });
+  assert.match(text(h.readTree()), /PKR 5,000Estimated arrival.*Booking confirmedView bidView booking/);
+  assert.equal(links(h.readTree()).find(l => text(l) === 'View booking').props.to, '/provider/bookings/' + extraBidId);
+  await click('Closed2');
+  assert.match(text(h.readTree()), /PlumbingRejected.*PlumbingWithdrawn/);
+  assert.doesNotMatch(text(h.readTree()), /View booking|Page 1 of/);
+  await click('Pending20');
+  assert.equal(links(h.readTree()).length, 20);
+});
+
+test('completed bid cards show the submission date, arrival estimate, coverage and service outcome', async t => {
+  const h = myBidsHarness(t, async () => bidsPage([trackedBid(requestId, {
+    status: 'ACCEPTED', price: '5000', etaMinutes: 25, warrantyDays: 30,
+    booking: { id: extraBidId, status: 'COMPLETED' },
+  })]));
+  await h.settle();
+  const card = findAll(h.readTree(), node => node.type === 'li')[0];
+  assert.match(text(card), /Submitted 21 Nov 2026Bid amountPKR 5,000/);
+  assert.match(text(card), /Estimated arrival25 minutesWarranty30 days · Workmanship only/);
+  assert.match(text(card), /Service completedView bidView booking/);
+  assert.deepEqual(links(card).map(item => item.props.to), [bidPath(requestId), '/provider/bookings/' + extraBidId]);
 });
 
 test('My Bids distinguishes retryable errors from an empty account', async t => {
@@ -949,21 +1016,37 @@ test('Bid Details supports direct URLs, refresh, plain proposal text and conditi
   }), bidPath(secondRequestId));
   await h.settle();
   assert.equal(h.calls[0].url, `/provider/bids/${secondRequestId}`);
-  assert.match(text(h.readTree()), /Plumbing.*Bid StatusPending.*Request StatusCancelled.*Submitted/);
+  assert.match(text(h.readTree()), /Bid detailsPlumbingPendingSubmitted.*PKT.*Request cancelled/s);
   assert.match(renderToStaticMarkup(h.readTree()), /&lt;b&gt;Original quote&lt;\/b&gt;/);
-  assert.doesNotMatch(text(h.readTree()), /Quoted ETA|View Job Details/);
+  assert.doesNotMatch(text(h.readTree()), /Estimated arrival|View job details/);
   canViewRequest = true;
   etaMinutes = 25;
-  button(h.readTree(), 'Refresh').props.onClick();
+  findAll(h.readTree(), n => n.props['aria-label'] === 'Refresh bid')[0].props.onClick();
   h.render();
   await h.settle();
-  assert.match(text(h.readTree()), /Quoted ETA 25 minutes/);
-  assert.equal(links(h.readTree()).find(link => text(link) === 'View Job Details').props.to, detailPath(requestId));
-  const back = links(h.readTree()).find(link => text(link).includes('Back to My Bids'));
+  assert.match(text(h.readTree()), /Estimated arrival25 minutesArrival time may vary/);
+  assert.equal(links(h.readTree()).find(link => text(link) === 'View job details').props.to, detailPath(requestId));
+  const back = links(h.readTree()).find(link => text(link).includes('Back to My bids'));
   await h.navigation.navigate(back.props.to);
   h.render();
   await h.settle();
   assert.match(text(h.readTree()), /You haven't submitted any bids yet/);
+});
+
+test('Bid details only offers revisions for eligible pending bids and preserves the submitted terms', async t => {
+  for (const [status, canRevise] of [['PENDING', true], ['PENDING', false], ['WITHDRAWN', false], ['ACCEPTED', false]]) {
+    const h = myBidsHarness(t, async () => ({ bid: trackedBid(secondRequestId, {
+      request: { category: { name: 'Painter' }, status: 'OPEN', biddingDeadline: '2099-01-01T00:00:00Z' },
+      status, canViewRequest: true, canRevise, price: '5000.00', warrantyDays: 15, etaMinutes: 35, note: 'Two coats.',
+    }) }), bidPath(secondRequestId));
+    await h.settle();
+    const content = text(h.readTree());
+    assert.match(content, /Your proposalTwo coats.*Quoted pricePKR 5,000Estimated arrival35 minutes.*15 days · Workmanship only/);
+    assert.equal(content.includes('Revise bid'), canRevise);
+    assert.equal(content.includes('View job details'), status === 'PENDING');
+    assert.doesNotMatch(content, /View booking/);
+    h.unmount();
+  }
 });
 
 test('missing bid details and expired sessions have safe errors', async t => {
@@ -996,7 +1079,7 @@ test('My Bids routes stay in the provider guard with desktop and mobile navigati
   const app = await read('../src/App.jsx');
   assert.match(app.slice(app.indexOf('element: <ProviderOnlyRoute />')), /path: ROUTES\.providerBids, element: <ProviderBidsPage \/>/);
   const header = await read('../src/layouts/Header.jsx');
-  assert.equal([...header.matchAll(/to=\{ROUTES\.providerBids\}/g)].length, 2);
+  assert.match(header, /ROUTES\.providerBids, 'My bids'/);
   const authNav = await read('../src/utils/authNavigation.js');
   const { providerLoginDestination } = await import(url(authNav.replace("'./routes.js'", JSON.stringify(routes))));
   assert.equal(providerLoginDestination({ pathname: bidPath(secondRequestId) }), bidPath(secondRequestId));
@@ -1012,24 +1095,26 @@ test('My Bids and bid details display only the server-projected selection outcom
     trackedBid(requestId, { status: 'REJECTED', statusLabel: 'Rejected', statusMessage: null }),
   ];
   const h = myBidsHarness(t, async config => config.params ? bidsPage(outcomes) : ({
-    bid: { ...outcomes.find(bid => config.url.endsWith(bid.id)), note: null, etaMinutes: null, canViewRequest: false },
+    bid: { ...outcomes.find(bid => config.url.endsWith(bid.id)), note: null, etaMinutes: null, canViewRequest: false,
+      ...(config.url.endsWith(secondRequestId) && { booking: { id: requestId, status: 'COMPLETED' } }) },
   }));
   await h.settle();
-  assert.match(text(h.readTree()), /Job WonCongratulations/);
-  assert.match(text(h.readTree()), /Job Awarded to Another ProviderThe customer selected another provider/);
-  assert.match(text(h.readTree()), /Bid StatusRejected/);
+  assert.match(text(h.readTree()), /PlumbingAccepted/);
+  assert.match(text(h.readTree()), /Awarded to another provider/);
+  assert.match(text(h.readTree()), /PlumbingRejected/);
+  assert.doesNotMatch(text(h.readTree()), /View booking|Congratulations/);
   for (const [id, pattern, absent] of [
-    [secondRequestId, /Job WonCongratulations/, /Job Awarded/],
-    [extraBidId, /Job Awarded to Another ProviderThe customer selected another provider/, /Congratulations/],
-    [requestId, /Bid StatusRejected/, /Job Awarded|Congratulations/],
+    [secondRequestId, /PlumbingAccepted.*Service completed/, /Revise bid|Your proposal/],
+    [extraBidId, /PlumbingRejected.*Awarded to another provider/, /View booking|Revise bid/],
+    [requestId, /PlumbingRejected/, /Awarded to another provider|Revise bid/],
   ]) {
     await h.navigation.navigate(bidPath(id));
     h.render();
     await h.settle();
     assert.match(text(h.readTree()), pattern);
     assert.doesNotMatch(text(h.readTree()), absent);
-    const bookingLink = links(h.readTree()).find(link => text(link) === 'Go to My Bookings');
-    assert.equal(bookingLink?.props.to, id === secondRequestId ? ROUTES.providerBookings : undefined);
+    const bookingLink = links(h.readTree()).find(link => text(link) === 'View booking');
+    assert.equal(bookingLink?.props.to, id === secondRequestId ? ROUTES.providerBookingDetail.replace(':bookingId', requestId) : undefined);
   }
 });
 

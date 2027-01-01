@@ -121,6 +121,9 @@ test('warranty revisit scheduling on disposable PostgreSQL', { skip: !url, timeo
     const accepted = await respond(a, second.proposalId, 'accept');
     assert.equal(accepted.schedule.confirmed.id, second.proposalId);
     assert.equal(accepted.schedule.pending, null);
+    const { listLifecycle } = await import('../src/services/customerAlertService.js');
+    const notices = (await listLifecycle(a, { limit: 100 })).notifications.filter(n => n.claimId === a.claimId);
+    assert.deepEqual(notices.map(n => n.eventKind).sort(), ['CLAIM_ACCEPTED', 'REVISIT_PROPOSE', 'REVISIT_REJECT']);
     assert.equal((await prisma.warrantyClaim.findUniqueOrThrow({ where: { id: a.claimId } })).workflowStatus, 'ACCEPTED');
   });
   await t.test('counter-proposals, pagination and preserved appointments during rescheduling', async () => {

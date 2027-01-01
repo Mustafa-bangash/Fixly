@@ -1,3 +1,4 @@
+import { Prisma } from '../generated/prisma/client.ts';
 import { visibleCasesSql } from './caseVisibility.js';
 import { prisma } from '../config/prisma.js';
 import { AppError } from '../utils/apperror.js';
@@ -14,15 +15,25 @@ export async function listCases(actor, query = {}) {
   if (Object.keys(query).some(k => !['source', 'status', 'page', 'limit'].includes(k)) || !['ALL', ...caseSources].includes(source) || !statuses.includes(status) || !Number.isSafeInteger(page) || page < 1 || page > 100000 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new AppError('Invalid case filters.');
   return prisma.$transaction(async tx => {
     await validateCaseSession(tx, actor);
+    // Enrich only the authorized provider page, without returning request or participant data.
+    const pageRows = actor.role === 'PROVIDER' ? Prisma.sql`
+      SELECT p.*, COALESCE(r."categoryNameSnapshot", sc.name) AS "serviceName"
+      FROM page_rows p
+      LEFT JOIN "Complaint" c ON p.source = 'COMPLAINT' AND c.id = p.id AND c."complainantId" = ${actor.userId}
+      LEFT JOIN "Job" j ON j.id = p."bookingId" AND j."providerId" = ${actor.userId}
+      LEFT JOIN "RepairRequest" r ON r.id = COALESCE(j."requestId", c."requestId")
+      LEFT JOIN "ServiceCategory" sc ON sc.id = r."categoryId"` : Prisma.sql`SELECT * FROM page_rows`;
     const [result] = await tx.$queryRaw`
       WITH visible AS (${visibleCasesSql(actor)}
       ), filtered AS (
         SELECT * FROM visible WHERE (${source} = 'ALL' OR source = ${source}) AND
         (${status} = 'ALL' OR status = ${status} OR (${status} = 'ACTIVE' AND status IN ('SUBMITTED','OPEN','UNDER_REVIEW','ESCALATED')))
+      ), page_rows AS (
+        SELECT * FROM filtered ORDER BY "createdAt" DESC, source, id DESC LIMIT ${limit} OFFSET ${(page - 1) * limit}
       )
       SELECT (SELECT count(*)::int FROM filtered) AS total,
         COALESCE((SELECT jsonb_agg(to_jsonb(p) ORDER BY p."createdAt" DESC, p.source, p.id DESC)
-          FROM (SELECT * FROM filtered ORDER BY "createdAt" DESC, source, id DESC LIMIT ${limit} OFFSET ${(page - 1) * limit}) p), '[]'::jsonb) AS cases`;
+          FROM (${pageRows}) p), '[]'::jsonb) AS cases`;
     return { cases: result.cases, pagination: { page, limit, total: result.total, totalPages: Math.ceil(result.total / limit) } };
   }, { isolationLevel: 'RepeatableRead' });
 }

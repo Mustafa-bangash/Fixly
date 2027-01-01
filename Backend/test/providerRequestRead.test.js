@@ -40,7 +40,7 @@ function project(row, select) {
     }
     if (key === 'media') {
       assert.deepEqual(spec.where, { cleanupStatus: 'NOT_REQUIRED' });
-      assert.deepEqual(spec.orderBy, [{ createdAt: 'asc' }, { id: 'asc' }]);
+      if (spec.select.fileUrl) assert.deepEqual(spec.orderBy, [{ createdAt: 'asc' }, { id: 'asc' }]);
       return [key, (row.media ?? []).filter(item => item.cleanupStatus === spec.where.cleanupStatus)
         .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
         .map(item => project(item, spec.select))];
@@ -406,4 +406,39 @@ test('details handle missing service identity and database failures safely', asy
       assert.equal(logs[0][1].code, 'P1001');
     } finally { model[key] = original; console.error = log; }
   }
+});
+
+test('feed filters within eligible categories, sorts before pagination and returns private-safe summaries', async t => {
+  skills = [skill('plumbing'), skill('painting')];
+  rows = [fixture('p', 'plumbing', {
+    description: 'Call me at 03001234567',
+    media: ['PHOTO', 'VIDEO'].map(mediaType => ({ id: mediaType, createdAt: new Date(), mediaType, fileUrl: 'PRIVATE', cleanupStatus: 'NOT_REQUIRED' })),
+    bids: [{ id: 'PRIVATE', providerId: 'another', status: 'PENDING' }, { id: 'mine', providerId: 'provider', status: 'PENDING' }],
+  }), fixture('a', 'painting'), fixture('b', 'other')];
+  const categories = prisma.serviceCategory.findMany, requests = prisma.repairRequest.findMany;
+  t.after(() => { prisma.serviceCategory.findMany = categories; prisma.repairRequest.findMany = requests; });
+  prisma.serviceCategory.findMany = async ({ where, select }) => {
+    assert.deepEqual(select, { id: true, name: true });
+    return rows.filter(row => matches(row, where.repairRequests.some)).map(row => project(row.category, select));
+  };
+  prisma.repairRequest.findMany = async ({ where, orderBy, select, skip, take }) => {
+    assert.strictEqual(where, calls.where);
+    assert.deepEqual(orderBy, [{ isEmergency: 'desc' }, { biddingDeadline: { sort: 'asc', nulls: 'last' } },
+      { createdAt: 'desc' }, { id: 'desc' }]);
+    return rows.filter(row => matches(row, where)).slice(skip, skip + take).map(row => project(row, select));
+  };
+  const feed = '?view=feed&sort=deadline&service=';
+  const result = await get(feed + 'plumbing');
+  assert.equal(result.status, 200);
+  assert.equal(result.body.pagination.total, 1);
+  assert.deepEqual(result.body.categories.map(c => c.id), ['plumbing', 'painting']);
+  const [card] = result.body.requests;
+  assert.equal(card.description, null);
+  assert.equal(card.photoCount, 1);
+  assert.equal(card.videoCount, 1);
+  assert.deepEqual(card.myBid, { id: 'mine', status: 'PENDING' });
+  assert.doesNotMatch(JSON.stringify(result.body), /PRIVATE|fileUrl|latitude|customer|03001234567/);
+  assert.equal((await get(feed + 'other')).body.pagination.total, 0);
+  assert.equal((await get('?view=feed&sort=oldest')).status, 400);
+  assert.equal((await get('?view=feed&service=a&service=b')).status, 400);
 });

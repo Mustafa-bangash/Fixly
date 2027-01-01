@@ -68,6 +68,24 @@ export async function listBookings(role, { page, status, signal }) {
   return data;
 }
 
+// Search and counts require the complete, consistently paginated list.
+export async function loadBookings(role, signal) {
+  const rows = new Map();
+  const first = await listBookings(role, { page: 1, signal });
+  const { total, totalPages, limit } = first.pagination;
+  for (let page = 1; page <= totalPages; page++) {
+    signal.throwIfAborted();
+    const result = page === 1 ? first : await listBookings(role, { page, signal });
+    if (result.pagination.total !== total) throw new Error('Booking list changed');
+    for (const booking of result.bookings) {
+      if (rows.has(booking.id)) throw new Error('Duplicate booking');
+      rows.set(booking.id, booking);
+    }
+  }
+  if (rows.size !== total) throw new Error('Incomplete booking list');
+  return { bookings: [...rows.values()], limit };
+}
+
 export async function getBooking(role, bookingId, signal) {
   if (!isProviderRequestId(bookingId)) throw new Error('Invalid booking ID');
   const { data } = await api.get(`${bookingEndpoint(role)}/${encodeURIComponent(bookingId)}`, { signal });

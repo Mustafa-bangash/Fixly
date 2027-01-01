@@ -4,11 +4,11 @@ import { sendMessage } from "./messageService.js";
 import { AppError } from "../utils/apperror.js";
 
 // Invalidate counts only. Private content stays in the authorized conversation room.
-export async function notifyCustomerInbox(io, customerId) {
+export async function notifyMessageInbox(io, recipientId) {
   try {
-    const sockets = await io.of('/case-updates').in('case-user:' + customerId).fetchSockets();
+    const sockets = await io.of('/case-updates').in('case-user:' + recipientId).fetchSockets();
     for (const socket of sockets) {
-      if (socket.data.user?.role === 'CUSTOMER' && socket.data.user.id === customerId &&
+      if (['CUSTOMER', 'PROVIDER'].includes(socket.data.user?.role) && socket.data.user.id === recipientId &&
           await canUseMarketplaceSocket(socket)) socket.emit('messages:changed', {});
     }
   } catch {
@@ -89,7 +89,7 @@ export function registerChatSocket(io) {
           userId: user.id,
           role: user.role,
           content,
-          notifyInbox: id => notifyCustomerInbox(io, id),
+          notifyInbox: id => notifyMessageInbox(io, id),
           tokenVersion: socket.data.marketplaceSession?.tokenVersion,
           expiresAt: socket.data.marketplaceSession?.expiresAt,
         });

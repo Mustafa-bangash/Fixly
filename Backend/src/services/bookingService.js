@@ -124,6 +124,9 @@ export async function getBooking({ userId, role, bookingId, query = {} }) {
           ...requestSummary,
           description: true,
           ...serviceLocationSelect,
+          ...(role === "PROVIDER" && { conversations: {
+            where: { providerId: userId }, take: 1, select: { id: true, customerId: true },
+          } }),
           media: {
             where: { cleanupStatus: "NOT_REQUIRED" },
             orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -147,7 +150,9 @@ export async function getBooking({ userId, role, bookingId, query = {} }) {
   }, { isolationLevel: "RepeatableRead" });
 
   if (!job || !hasAlignedRelations(job)) throw new AppError("Booking not found", 404);
-  const booking = serializeBooking(job);
+  const { conversations, ...request } = job.request;
+  const conversation = conversations?.find(item => item.customerId === job.customerId);
+  const booking = serializeBooking({ ...job, request });
   const { description, detailedAddress, landmark, latitude, longitude, locationSource, media } = job.request;
   const { id, status, note, etaMinutes, createdAt } = job.acceptedBid;
   return { booking: {
@@ -166,6 +171,7 @@ export async function getBooking({ userId, role, bookingId, query = {} }) {
       }),
     } } : {
       customer: job.customer,
+      ...(conversation && { conversationId: conversation.id }),
       canStartJourney: journeyPreviewEnabled() && job.journeyStage === "CONFIRMED" &&
         job.status === "CONFIRMED" && job.request.status === "CONFIRMED" &&
         job.startedAt === null && job.completedAt === null && job.journeyStartedAt === null,

@@ -3,22 +3,19 @@ import CustomerJourney from './CustomerJourney.jsx';
 import { ConfirmedStage, TrackingLocation, TrackingOverview } from './CustomerTracking.jsx';
 import CustomerBookingDetails, { WarrantySummary } from './CustomerBookingDetails.jsx';
 import CustomerBookingList from './CustomerBookingList.jsx';
-import ServicePhoto from '../../components/common/ServicePhoto.jsx';
-import ComplaintLink from '../../components/complaints/ComplaintLink.jsx';
-import WarrantyDetails from '../../components/WarrantyDetails.jsx';
+import ProviderBookingList from './ProviderBookingList.jsx';
 import CashPayment from './CashPayment.jsx';
-import { ratingText } from '../../utils/reviews.js';
+import ProviderBookingDetails, { Customer } from './ProviderBookingDetails.jsx';
 import BookingReviewActions from '../../components/reviews/BookingReviewActions.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { generatePath, Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { bookingStatuses, getBooking, listBookings, serviceOutcomeLabels, startBooking, startJourney } from '../../api/bookingApi.js';
-import { isProviderRequestId, PROVIDER_REQUEST_MAX_PAGE } from '../../api/providerRequestApi.js';
+import { getBooking, serviceOutcomeLabels, startBooking, startJourney } from '../../api/bookingApi.js';
+import { isProviderRequestId } from '../../api/providerRequestApi.js';
 import { restoreSession, selectCurrentUser } from '../../store/authSlice.js';
-import { formatDecimalPrice, requestDate } from '../../utils/customerRequests.js';
+import { formatDecimalPrice } from '../../utils/customerRequests.js';
 import { ROUTES } from '../../utils/routes.js';
 import { savedServicePoint } from '../../utils/serviceLocation.js';
-import ProgressSteps from '../../components/ProgressSteps.jsx';
 import ServiceMap from '../../components/location/ServiceMap.jsx';
 import LiveServiceTracking from './LiveServiceTracking.jsx';
 import JourneyDecisionActions from './JourneyDecisionActions.jsx';
@@ -28,7 +25,6 @@ import { useBookingJourneyUpdates } from '../../hooks/useBookingJourneyUpdates.j
 import { clearLocationRecovery, readLocationRecovery } from '../../utils/locationConsentRecovery.js';
 
 const panel = 'min-w-0 rounded-xl border border-line bg-white p-5 shadow-2xs';
-const link = 'text-sm font-semibold text-brand hover:underline';
 const button = 'min-h-10 rounded-lg border border-line px-4 py-2 text-sm font-semibold text-navy hover:bg-navy-light disabled:opacity-50 motion-safe:transition motion-safe:enabled:active:scale-[.98]';
 const primaryButton = 'inline-flex min-h-10 items-center rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-navy motion-safe:transition motion-safe:active:scale-[.98]';
 
@@ -49,29 +45,9 @@ function isEarlierBookingSnapshot(current, incoming) {
     bookingMilestones.some(field => current[field] != null && incoming[field] == null);
 }
 
-function EmergencySummary({ booking }) {
-  if (!booking.request.isEmergency) return null;
-  const minutes = booking.acceptedBid?.etaMinutes;
-  return <div className="text-sm">
-    <p className="font-bold text-danger">Emergency · {booking.request.emergencyType?.replaceAll('_', ' ').toLowerCase() || 'Urgent repair'}</p>
-    {Number.isSafeInteger(minutes) && <p>Arrival estimate at bid time: {minutes} minutes. This is not a live ETA or a guarantee.</p>}
-  </div>;
-}
-
-function BookingFacts({ booking }) {
-  return (
-    <dl className="grid gap-3 text-sm sm:grid-cols-2">
-      <div><dt className="font-semibold text-navy">Agreed price</dt><dd className="wrap-break-word">PKR {formatDecimalPrice(booking.agreedPrice)}</dd></div>
-      <div><dt className="font-semibold text-navy">Booking status</dt><dd>{bookingStatuses[booking.status]}</dd></div>
-      <div><dt className="font-semibold text-navy">Confirmed on</dt><dd>{requestDate(booking.confirmedAt)}</dd></div>
-      {booking.request.serviceArea && <div><dt className="font-semibold text-navy">Service area</dt><dd>{booking.request.serviceArea}</dd></div>}
-    </dl>
-  );
-}
-
-function StartBookingAction({ booking, actionType, onStart, onFailure }) {
+function StartBookingAction({ booking, actionType, onStart, onFailure, detail = false }) {
   const journey = actionType === 'journey';
-  const action = journey ? 'Start Journey' : 'Start Job';
+  const action = detail ? (journey ? 'Start journey' : 'Start job') : journey ? 'Start Journey' : 'Start Job';
   const dialog = useRef(null);
   const inFlight = useRef(null);
   const [pending, setPending] = useState(false);
@@ -101,7 +77,7 @@ function StartBookingAction({ booking, actionType, onStart, onFailure }) {
 
   return (
     <div>
-      <button type="button" className={primaryButton}
+      <button type="button" className={detail ? primaryButton + ' min-h-11 justify-center max-sm:w-full' : primaryButton}
         onClick={() => dialog.current?.showModal()}>{action}</button>
       <dialog ref={dialog} aria-labelledby="start-booking-title"
         className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-line bg-white p-5 text-ink backdrop:bg-black/50"
@@ -109,9 +85,9 @@ function StartBookingAction({ booking, actionType, onStart, onFailure }) {
         <h3 id="start-booking-title" className="text-lg font-bold text-navy">{journey ? 'Start travelling to the customer?' : 'Start this job?'}</h3>
         <p className="mt-2 text-sm">{journey ? 'The customer will see that you are on the way and when you left.' : 'The booking will move to In progress and record the start time.'}</p>
         <div className="mt-4 flex flex-wrap justify-end gap-2" aria-busy={pending}>
-          <button type="button" className={button} disabled={pending} onClick={() => dialog.current?.close()}>Go Back</button>
+          <button type="button" className={button} disabled={pending} onClick={() => dialog.current?.close()}>{detail ? 'Go back' : 'Go Back'}</button>
           <button type="button" className={button} disabled={pending} onClick={confirmStart}>
-            {pending ? 'Starting…' : 'Confirm Start'}
+            {pending ? 'Starting…' : detail ? 'Confirm start' : 'Confirm Start'}
           </button>
         </div>
       </dialog>
@@ -223,8 +199,8 @@ function BookingTracking({ booking, role, userId, refresh, onStart, onFailure, o
     timestampLabel = 'Started on';
     timestamp = booking.startedAt;
   } else if (completed) {
-    title = 'Service Completed';
-    description = 'The booking is recorded as completed.';
+    title = 'Service completed';
+    description = null;
     timestampLabel = 'Completed on';
     timestamp = booking.completedAt;
   } else if (waitingForRepair) {
@@ -252,21 +228,22 @@ function BookingTracking({ booking, role, userId, refresh, onStart, onFailure, o
     timestamp = null;
   }
 
-  const counterpart = provider ? booking.customer : booking.provider;
-  const displayTime = provider ? requestDate : value => trackingTime.format(new Date(value));
+  const displayTime = value => trackingTime.format(new Date(value));
   const stageStatus = (
     <div key={title} className={provider ? 'space-y-2 tracking-stage-enter' : 'min-w-0 space-y-1 tracking-stage-enter'} role="status">
       <h2 id="tracking-stage" className={provider ? 'text-xl font-bold text-navy' : 'text-xl font-bold tracking-tight text-navy sm:text-2xl'}>{title}</h2>
-      {description && (provider || !travelling) && <p className="text-sm text-ink">{description}</p>}
-      {!nextStep && booking.identityDecidedAt && booking.arrivedAt && <p className="text-sm text-muted">
+      {description && !provider && !travelling && <p className="text-sm text-ink">{description}</p>}
+      {!provider && !nextStep && booking.identityDecidedAt && booking.arrivedAt && <p className="text-sm text-muted">
         Arrived on <time dateTime={booking.arrivedAt}>{displayTime(booking.arrivedAt)}</time>
       </p>}
-      {timestamp && <p className="text-sm text-muted">{!provider && travelling ? 'Departed' : timestampLabel} <time dateTime={timestamp}>{displayTime(timestamp)}</time></p>}
+      {timestamp && <p className="text-sm text-muted">{!provider && (travelling ? 'Departed' : timestampLabel)} <time dateTime={timestamp}>{displayTime(timestamp)}</time></p>}
     </div>
   );
   const stage = (
     <section aria-labelledby="tracking-stage" className={`${panel} space-y-4 self-start empty:hidden`}>
-      {provider && stageStatus}
+      {provider && <p className="text-sm text-muted"><span className="font-semibold text-navy">Customer</span> {booking.customer.fullName}</p>}
+      {provider && description && <p className="text-sm text-muted">{description}</p>}
+      {provider && booking.identityDecidedAt && booking.arrivedAt && <p className="text-sm text-muted">Arrived on <time dateTime={booking.arrivedAt}>{displayTime(booking.arrivedAt)}</time></p>}
       {provider && travelling && confirmed &&
         <JourneyDecisionActions bookingId={booking.id} role={role} button={button}
           onSuccess={onDecision} onFailure={onDecisionFailure} />}
@@ -360,92 +337,42 @@ function BookingTracking({ booking, role, userId, refresh, onStart, onFailure, o
   }
 
   return (
-    <div className="space-y-5 tracking-page-enter">
-      <section aria-label="Service summary" className={`${panel} flex flex-wrap items-center justify-between gap-4`}>
-        <div className="min-w-0 space-y-1">
-          {role === 'customer' && <ServicePhoto name={booking.request.category.name} />}
-          <h2 className="wrap-break-word text-lg font-bold text-navy">{booking.request.category.name}</h2>
-          <EmergencySummary booking={booking} />
-          <p className="wrap-break-word text-sm text-muted">{provider ? 'Customer' : 'Provider'} · {counterpart.fullName}</p>
-          {role === 'provider' && <p className="wrap-break-word text-xs text-muted">Booking reference {booking.id}</p>}
-          <ComplaintLink role={role} type="BOOKING" id={booking.id} />
-        </div>
-        <button type="button" className={button} onClick={onRefresh} disabled={refreshing}>
-          {refreshing ? 'Refreshing…' : 'Refresh tracking'}
-        </button>
-      </section>
-      {refreshFailed && <p role="alert" className="text-sm">Unable to refresh tracking. Please try again.</p>}
-      <ProgressSteps label="Service journey progress" steps={steps} wrap />
-      <div className={travelling ? 'grid items-start gap-5 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : 'grid gap-5'}>
-        {travelling && <LiveServiceTracking booking={booking} role={role} userId={userId} refreshing={refreshing} />}
-        {stage}
-        {!travelling && <ServiceDestination request={booking.request} />}
-      </div>
+    <div className="space-y-4 text-sm leading-relaxed tracking-page-enter [overflow-wrap:anywhere]">
+      <TrackingOverview booking={booking} role="provider" steps={steps} refreshing={refreshing} onRefresh={onRefresh} refreshFailed={refreshFailed}>
+        {stageStatus}
+      </TrackingOverview>
+      {completed ? <CompletedJourney booking={booking} refresh={refresh} onAccessFailure={onFailure} />
+        : <div className={travelling ? 'grid items-start gap-5 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : 'grid gap-5'}>
+          {travelling && <LiveServiceTracking booking={booking} role={role} userId={userId} refreshing={refreshing} />}
+          {stage}
+          {!travelling && <ServiceDestination request={booking.request} />}
+        </div>}
     </div>
   );
 }
 
-function BookingDetails({ booking, role, userId, trackingPath, onStart, onFailure, onRefresh }) {
-  const { request, acceptedBid } = booking;
-  const isCustomer = role === 'customer';
-  return (
-    <article className={`${panel} space-y-5`}>
-      <div>
-        {role === 'customer' && <ServicePhoto name={request.category.name} />}
-        <h2 className="wrap-break-word text-xl font-bold text-navy">{request.category.name}</h2>
-        <p className="mt-2 whitespace-pre-wrap wrap-break-word text-sm">{request.description}</p>
-      </div>
-      <EmergencySummary booking={booking} />
-      <BookingFacts booking={booking} />
-      <WarrantyDetails warranty={booking.warranty} />
-      <ComplaintLink role={role} type="BOOKING" id={booking.id} />
-      <dl className="grid gap-3 text-sm sm:grid-cols-2">
-        <div><dt className="font-semibold text-navy">{isCustomer ? 'Selected provider' : 'Customer'}</dt><dd>{isCustomer ? booking.provider.fullName : booking.customer.fullName}</dd>
-          {isCustomer && <dd className="text-muted">{ratingText(booking.provider.rating)}</dd>}
+function CompletedJourney({ booking, refresh, onAccessFailure }) {
+  const outcome = booking.serviceOutcome;
+  const color = outcome === 'RESOLVED' ? 'text-emerald-800' : outcome === 'UNRESOLVED' ? 'text-danger' : 'text-amber-800';
+  return <div className={'grid items-start gap-4 text-muted lg:gap-5 ' + (outcome ? 'lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : '')}>
+    <div className="min-w-0 space-y-4 empty:hidden has-[>section:only-child>div:empty]:hidden">
+      {outcome && <section className={panel}>
+        <h2 className="text-lg font-bold text-navy">Repair outcome</h2>
+        <p className={'mt-1 text-xl font-bold ' + color}>{serviceOutcomeLabels[outcome]}</p>
+      </section>}
+      {booking.startedAt && <section className={panel + ' space-y-3 has-[>div:empty]:hidden'}>
+        <h2 className="text-lg font-bold text-navy">Repair evidence</h2>
+        <div className="grid gap-4 sm:grid-cols-2 [&>section:only-child]:col-span-full">
+          {['before', 'after'].map(stage => <SavedRepairEvidence key={stage} compact stage={stage}
+            bookingId={booking.id} button={button} onAccessFailure={onAccessFailure} />)}
         </div>
-        {booking.startedAt && <div><dt className="font-semibold text-navy">Started on</dt><dd>{requestDate(booking.startedAt)}</dd></div>}
-        {booking.completedAt && <div><dt className="font-semibold text-navy">Completed on</dt><dd>{requestDate(booking.completedAt)}</dd></div>}
-      </dl>
-      <BookingJourneySummary booking={booking} role={role} trackingPath={trackingPath} onStart={onStart} onFailure={onFailure} />
-      {isCustomer && booking.status === 'COMPLETED' && <BookingReviewActions key={`${userId}-${booking.id}`}
-        bookingId={booking.id} onSaved={onRefresh} />}
-      <ServiceDestination request={request} />
-      <section className="border-t border-line pt-4 text-sm">
-        <h3 className="font-semibold text-navy">Accepted offer</h3>
-        <p className="mt-1">Submitted on {requestDate(acceptedBid.createdAt)}</p>
-        {!request.isEmergency && Number.isSafeInteger(acceptedBid.etaMinutes) && <p>Quoted ETA: {acceptedBid.etaMinutes} minutes</p>}
-        {acceptedBid.note && <p className="mt-2 whitespace-pre-wrap wrap-break-word">{acceptedBid.note}</p>}
-      </section>
-    </article>
-  );
-}
-
-function BookingJourneySummary({ booking, role, trackingPath, onStart, onFailure }) {
-  const enrolled = booking.journeyStage != null;
-  const travelling = booking.journeyStage === 'ON_THE_WAY';
-  const actionType = bookingStartAction(booking, role);
-  const canTrack = enrolled || booking.status === 'IN_PROGRESS' || Boolean(booking.serviceOutcome);
-  if (!canTrack && !actionType) return null;
-
-  return (
-    <section className="space-y-3 rounded-xl border border-line bg-page p-4" aria-labelledby="journey-summary">
-      <h3 id="journey-summary" className="font-semibold text-navy">{enrolled ? 'Service journey' : 'Repair start'}</h3>
-      {canTrack && <p className="text-sm">{travelling ? 'On the Way' : booking.status === 'COMPLETED' ? 'Service Completed'
-        : booking.serviceOutcome ? 'Service Outcome' : booking.status === 'IN_PROGRESS' ? 'Repair in Progress'
-        : booking.identityDecision === 'MISMATCH' ? 'Identity Mismatch Reported'
-          : booking.identityDecision === 'CONFIRMED' ? 'Provider Identity Confirmed'
-            : booking.arrivedAt ? 'Provider Arrived' : 'Booking Confirmed'}
-        {travelling && <> · <time dateTime={booking.journeyStartedAt}>{requestDate(booking.journeyStartedAt)}</time></>}
-      </p>}
-      {actionType && actionType !== 'evidence' && <StartBookingAction booking={booking} actionType={actionType} onStart={onStart} onFailure={onFailure} />}
-      {canTrack && role === 'customer' &&
-        <Link className={primaryButton} to={trackingPath}>Track Service</Link>}
-      {(booking.journeyStartedAt || booking.startedAt) && role === 'provider' &&
-        <Link className={primaryButton} to={trackingPath}>Continue Tracking</Link>}
-      {booking.journeyStage === 'CONFIRMED' && role === 'provider' && !actionType &&
-        <p className="text-sm text-muted">Journey start is currently unavailable.</p>}
-    </section>
-  );
+      </section>}
+    </div>
+    <div className="min-w-0 space-y-4">
+      {outcome && <CashPayment bookingId={booking.id} role="provider" refresh={refresh} journeySummary />}
+      <Customer booking={booking} />
+    </div>
+  </div>;
 }
 
 function ServiceDestination({ request }) {
@@ -477,42 +404,10 @@ function TrackingSkeleton() {
   );
 }
 
-function BookingList({ data, status, detailRoute, setPage, role }) {
-  const { bookings, pagination } = data;
-  const { page, totalPages, total } = pagination;
-  const lastPage = Math.min(totalPages, PROVIDER_REQUEST_MAX_PAGE);
-  if (!total) return <p role="status" className={panel}>{status ? 'No bookings match this status.' : 'You have no confirmed bookings yet.'}</p>;
-  return (
-    <>
-      <ul className="space-y-4">
-        {bookings.map(booking => (
-          <li key={booking.id} className={`${panel} space-y-3`}>
-            {role === 'customer' && <ServicePhoto name={booking.request.category.name} />}
-            <h2 className="wrap-break-word text-lg font-bold text-navy">{booking.request.category.name}</h2>
-            <EmergencySummary booking={booking} />
-            <BookingFacts booking={booking} />
-            <WarrantyDetails warranty={booking.warranty} />
-      <ComplaintLink role={role} type="BOOKING" id={booking.id} />
-            <Link className={link} to={generatePath(detailRoute, { bookingId: booking.id })}>View Booking</Link>
-          </li>
-        ))}
-      </ul>
-      {!bookings.length && <p role="status">This page is unavailable. Use Previous to return to your bookings.</p>}
-      <nav className="flex flex-wrap items-center gap-3" aria-label="Booking pagination">
-        <button type="button" className={button} disabled={page === 1} onClick={() => setPage(Math.min(page - 1, lastPage))}>Previous</button>
-        <span className="text-sm text-muted">Page {page} of {lastPage}</span>
-        <button type="button" className={button} disabled={page >= lastPage} onClick={() => setPage(page + 1)}>Next</button>
-      </nav>
-    </>
-  );
-}
-
 function BookingContent({ role, bookingId, tracking, userId }) {
   const navigate = useNavigate();
   const heading = useRef(null);
   const dispatch = useDispatch();
-  const [page, setPage] = useState(1);
-  const [status, setStatus] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState(null);
   const [refresh, setRefresh] = useState(0);
@@ -524,7 +419,7 @@ function BookingContent({ role, bookingId, tracking, userId }) {
   const fromRequest = state?.requests && state.requestId;
   const requestPath = fromRequest ? `${ROUTES.requests}?request=${encodeURIComponent(state.requestId)}` : ROUTES.requests;
   const invalid = detail && !isProviderRequestId(bookingId);
-  const queryKey = `${page}:${status}:${attempt}`;
+  const queryKey = String(attempt);
   const listRoute = role === 'customer' ? ROUTES.customerBookings : ROUTES.providerBookings;
   const detailRoute = role === 'customer' ? ROUTES.customerBookingDetail : ROUTES.providerBookingDetail;
   const trackingRoute = role === 'customer' ? ROUTES.customerBookingTracking : ROUTES.providerBookingTracking;
@@ -537,9 +432,7 @@ function BookingContent({ role, bookingId, tracking, userId }) {
       await Promise.resolve();
       if (controller.signal.aborted) return;
       try {
-        const data = detail
-          ? await getBooking(role, bookingId, controller.signal)
-          : await listBookings(role, { page, status, signal: controller.signal });
+        const data = await getBooking(role, bookingId, controller.signal);
         if (!controller.signal.aborted) {
           setResult(current => ({
             queryKey,
@@ -559,7 +452,7 @@ function BookingContent({ role, bookingId, tracking, userId }) {
     }
     load();
     return () => controller.abort();
-  }, [bookingId, detail, dispatch, invalid, page, queryKey, refresh, role, status, tracking]);
+  }, [bookingId, detail, dispatch, invalid, queryKey, refresh, role, tracking]);
 
   useBookingJourneyUpdates(detail && result?.queryKey === queryKey && result.data ? bookingId : null, setRefresh);
 
@@ -620,9 +513,10 @@ function BookingContent({ role, bookingId, tracking, userId }) {
   const loading = !invalid && result?.queryKey !== queryKey;
   const unavailable = invalid || (detail && result?.httpStatus === 404);
   const denied = [401, 403].includes(result?.httpStatus);
+  const startAction = detail && !tracking && result?.data && bookingStartAction(result.data, role);
 
   return (
-    <div className={customerDetail || customerTracking ? 'mx-auto max-w-[1080px] space-y-4' : 'mx-auto max-w-[960px] space-y-5'}>
+    <div className="mx-auto max-w-[1080px] space-y-4">
       {role === 'customer' && detail ? (
         customerTracking && !invalid
           ? <CustomerBack to={generatePath(detailRoute, { bookingId })} state={state}>Back to booking details</CustomerBack>
@@ -632,19 +526,10 @@ function BookingContent({ role, bookingId, tracking, userId }) {
               ? <CustomerBack to={ROUTES.customerWarranties} state={state}>Back to warranties</CustomerBack>
               : <CustomerBack to={listRoute} state={state}>Back to My Bookings</CustomerBack>
       ) : tracking && !invalid
-        ? <Link className={link} to={generatePath(detailRoute, { bookingId })}>← Back to Booking Details</Link>
-        : detail && <Link className={link} to={listRoute}>← Back to My Bookings</Link>}
+        ? <CustomerBack to={generatePath(detailRoute, { bookingId })}>Back to booking details</CustomerBack>
+        : detail && <CustomerBack to={listRoute}>Back to my bookings</CustomerBack>}
       {!customerDetail && <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 ref={heading} tabIndex={tracking ? -1 : undefined} className={`text-2xl font-bold text-navy sm:text-3xl ${customerTracking ? 'outline-none' : ''}`}>{customerTracking ? 'Track service' : tracking ? 'Service Tracking' : detail ? 'Booking Details' : 'My Bookings'}</h1>
-        {!detail && (
-          <label className="flex flex-wrap items-center gap-2 text-sm font-semibold text-navy">
-            Booking status
-            <select className={button} value={status} onChange={event => { setPage(1); setStatus(event.target.value); }}>
-              <option value="">All statuses</option>
-              {Object.entries(bookingStatuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-          </label>
-        )}
+        <h1 ref={heading} tabIndex={tracking ? -1 : undefined} className={detail && !tracking ? 'text-3xl font-bold tracking-tight text-navy' : `text-2xl font-bold text-navy sm:text-3xl ${tracking ? 'outline-none' : ''}`}>{customerTracking ? 'Track service' : tracking ? 'Service journey' : 'Booking details'}</h1>
       </header>}
       {startNotice && !unavailable && !denied && (
         <p role={startNotice.error ? 'alert' : 'status'} className={panel}>{startNotice.message}</p>
@@ -662,10 +547,11 @@ function BookingContent({ role, bookingId, tracking, userId }) {
             refreshFailed={result.refreshFailed} />
             : customerDetail ? <CustomerBookingDetails booking={result.data} trackingPath={trackingPath}
               refresh={refresh} onRefresh={() => setRefresh(value => value + 1)} />
-            : detail ? <BookingDetails booking={result.data} role={role} userId={userId} trackingPath={trackingPath}
-              onStart={handleStarted} onFailure={handleStartFailure} onRefresh={() => setRefresh(value => value + 1)} />
-            : <BookingList role={role} data={result.data} status={status} detailRoute={detailRoute} setPage={setPage} />}
-      {role === 'provider' && detail && result?.queryKey === queryKey && result.data?.serviceOutcome && !result.failed && !unavailable && !denied &&
+            : <ProviderBookingDetails key={queryKey} booking={result.data} trackingPath={trackingPath} refresh={refresh}
+              start={['job', 'journey'].includes(startAction) &&
+                <StartBookingAction detail booking={result.data} actionType={startAction}
+                  onStart={handleStarted} onFailure={handleStartFailure} />} />}
+      {role === 'provider' && tracking && detail && result?.queryKey === queryKey && result.data?.serviceOutcome && result.data.status !== 'COMPLETED' && !result.failed && !unavailable && !denied &&
         <CashPayment key={`${userId}-${bookingId}`} bookingId={bookingId} role={role} refresh={refresh} />}
     </div>
   );
@@ -674,6 +560,8 @@ function BookingContent({ role, bookingId, tracking, userId }) {
 export default function BookingsPage({ role, tracking = false }) {
   const { bookingId } = useParams();
   const userId = useSelector(selectCurrentUser)?.id;
-  if (userId && role === 'customer' && bookingId === undefined && !tracking) return <CustomerBookingList key={userId} />;
+  if (userId && bookingId === undefined && !tracking) {
+    return role === 'customer' ? <CustomerBookingList key={userId} /> : <ProviderBookingList key={userId} />;
+  }
   return userId && <BookingContent key={`${role}:${userId}:${bookingId ?? ''}`} role={role} bookingId={bookingId} tracking={tracking} userId={userId} />;
 }

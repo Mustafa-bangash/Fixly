@@ -1,3 +1,4 @@
+import ProviderCasesList from './ProviderCasesList.jsx';
 import { useCaseUpdates } from '../../hooks/useCaseUpdates.js';
 import { useEffect, useState } from 'react';
 import { useSelector } from 'react-redux';
@@ -62,5 +63,6 @@ export function CasesList({ role, userId }) {
 }
 export default function CasesDashboardPage({ role = 'customer' }) {
   const user = useSelector(selectCurrentUser);
+  if (role === 'provider') return <ProviderCasesList key={user?.id} userId={user?.id} />;
   return <CasesList key={`${user?.id}:${role}`} userId={user?.id} role={role} />;
 }

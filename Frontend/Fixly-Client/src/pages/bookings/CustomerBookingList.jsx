@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useDispatch } from 'react-redux';
 import { generatePath, Link, useLocation } from 'react-router-dom';
-import { bookingStatuses, listBookings } from '../../api/bookingApi.js';
+import { bookingStatuses, loadBookings } from '../../api/bookingApi.js';
 import ServicePhoto from '../../components/common/ServicePhoto.jsx';
 import { restoreSession } from '../../store/authSlice.js';
 import { complaintLink } from '../../utils/complaints.js';
@@ -19,24 +19,6 @@ const date = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', 
 const surface = 'rounded-xl border border-line bg-white p-5 text-sm text-muted';
 const secondary = 'inline-flex min-h-11 items-center text-sm font-semibold text-navy underline underline-offset-4 hover:text-brand';
 const paging = 'min-h-11 rounded-lg border border-line bg-white px-3 text-sm font-semibold text-navy enabled:hover:bg-navy-light disabled:cursor-not-allowed disabled:opacity-50';
-
-// Search and counts require the complete, consistently paginated customer list.
-async function loadBookings(signal) {
-  const rows = new Map();
-  const first = await listBookings('customer', { page: 1, signal });
-  const { total, totalPages, limit } = first.pagination;
-  for (let page = 1; page <= totalPages; page++) {
-    signal.throwIfAborted();
-    const result = page === 1 ? first : await listBookings('customer', { page, signal });
-    if (result.pagination.total !== total) throw new Error('Booking list changed');
-    for (const booking of result.bookings) {
-      if (rows.has(booking.id)) throw new Error('Duplicate booking');
-      rows.set(booking.id, booking);
-    }
-  }
-  if (rows.size !== total) throw new Error('Incomplete booking list');
-  return { bookings: [...rows.values()], limit };
-}
 
 function WarrantySummary({ warranty }) {
   const [now, setNow] = useState(() => Date.now());
@@ -213,7 +195,7 @@ export default function CustomerBookingList() {
   const [result, setResult] = useState(null);
   useEffect(() => {
     const controller = new AbortController();
-    loadBookings(controller.signal).then(data => {
+    loadBookings('customer', controller.signal).then(data => {
       if (!controller.signal.aborted) setResult({ data });
     }).catch(error => {
       if (controller.signal.aborted) return;

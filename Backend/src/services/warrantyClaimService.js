@@ -29,24 +29,50 @@ async function instant(tx) {
   const [row] = await tx.$queryRaw`SELECT date_trunc('milliseconds', clock_timestamp()) AS now`;
   return row.now;
 }
+// The provider listing needs workflow facts only. Notes and signed media stay in claim history.
+function providerClaimSummary(claim, now, userId) {
+  const { id, status, statusLabel, historical, active, overdue, responseDueAt } = claimView(claim, now);
+  const pending = claim.revisitProposals.find(p => p.status === 'PENDING');
+  const journey = claim.repairJourney;
+  return {
+    id, status, statusLabel, historical, active, overdue, responseDueAt,
+    journeyStage: journey?.stage,
+    resolved: Boolean(journey?.completedAt && journey.serviceOutcome === 'RESOLVED' && !journey.concernAt),
+    revisitResponseDue: status === 'ACCEPTED' && !journey && Boolean(pending && pending.proposerId !== userId),
+    needsAppointment: status === 'ACCEPTED' && !journey && !claim.revisitProposals.length,
+  };
+}
 export async function listWarranties(a) {
   const query = a.query ?? {};
-  if (Object.keys(query).some(k => !['page', 'limit'].includes(k))) fail('Invalid query', 400);
+  const summary = a.role === 'PROVIDER' && query.view === 'summary';
+  if (Object.keys(query).some(k => !['page', 'limit'].includes(k) && !(summary && k === 'view'))) fail('Invalid query', 400);
   const page = positiveInteger(query.page, 1, 1000000, 'page');
   const limit = positiveInteger(query.limit, 20, 100, 'limit');
   return prisma.$transaction(async tx => {
-    const where = { ...owner(a), ...(a.role === 'PROVIDER' && { warranty: { is: { claims: { some: {} } } } }), OR: [{ warrantyDays: { gt: 0 } }, { warranty: { isNot: null } }] };
+    const where = { ...owner(a), ...(a.role === 'PROVIDER' && !summary && { warranty: { is: { claims: { some: {} } } } }), OR: [{ warrantyDays: { gt: 0 } }, { warranty: { isNot: null } }] };
     const total = await tx.job.count({ where });
     const jobs = await tx.job.findMany({ where, orderBy: [{ confirmedAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * limit, take: limit,
-      include: { request: a.role === 'CUSTOMER' ? { select: { customerId: true, categoryNameSnapshot: true, category: { select: { name: true } } } } : true,
-        acceptedBid: true, warranty: { include: { claims: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1, include: { evidence: true } } } } } });
+      include: {
+        request: { select: { customerId: true, categoryNameSnapshot: true, category: { select: { name: true } } } },
+        acceptedBid: { select: { requestId: true, providerId: true, status: true } },
+        ...(summary && { customer: { select: { fullName: true } } }),
+        warranty: { include: { claims: {
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1,
+          ...(summary ? { select: {
+            id: true, customerId: true, workflowStatus: true, status: true, responseDueAt: true, resolvedAt: true,
+            revisitProposals: { where: { status: { in: ['PENDING', 'CONFIRMED'] } }, select: { status: true, proposerId: true } },
+            repairJourney: { select: { stage: true, serviceOutcome: true, completedAt: true, concernAt: true } },
+          } } : { include: { evidence: true } }),
+        } } },
+      } });
     const now = await instant(tx);
     if (!jobs.every(hasAlignedRelations)) fail('Inconsistent booking relations', 409);
     return { warranties: jobs.map(j => ({ bookingId: j.id, warrantyId: j.warranty?.id ?? null,
-      ...(a.role === 'CUSTOMER' && { serviceName: j.request.categoryNameSnapshot ?? j.request.category?.name }),
+      ...(summary && { customerName: j.customer.fullName }),
+      ...((summary || a.role === 'CUSTOMER') && { serviceName: j.request.categoryNameSnapshot ?? j.request.category?.name }),
       warranty: warrantySnapshot(j, now), legacy: !j.warrantyActivatedAt && Boolean(j.warranty),
       legacyWarranty: !j.warrantyActivatedAt && j.warranty ? { issuedAt: j.warranty.issuedAt, expiresAt: j.warranty.expiresAt, status: j.warranty.status } : null,
-      claims: (j.warranty?.claims ?? []).filter(c => c.customerId === j.customerId).map(c => claimView(c, now)) })),
+      claims: (j.warranty?.claims ?? []).filter(c => c.customerId === j.customerId).map(c => summary ? providerClaimSummary(c, now, a.userId) : claimView(c, now)) })),
       serverNow: now, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
   }, { isolationLevel: 'RepeatableRead' });
 }

@@ -147,7 +147,7 @@ export function RepairEvidenceForm({ booking, button, onSaved, onAccessFailure, 
   );
 }
 
-export function SavedRepairEvidence({ bookingId, button, onAccessFailure, stage = 'before' }) {
+export function SavedRepairEvidence({ bookingId, button, onAccessFailure, stage = 'before', compact = false }) {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState(null);
   const [photoFailed, setPhotoFailed] = useState(false);
@@ -168,6 +168,24 @@ export function SavedRepairEvidence({ bookingId, button, onAccessFailure, stage 
 
   const evidence = result?.attempt === attempt ? result.evidence : undefined;
   const failed = result?.attempt === attempt && result.error;
+  if (compact) {
+    if (evidence === null) return null;
+    const label = stage === 'before' ? 'Before repair' : 'After repair';
+    return <section className="min-w-0 space-y-2" aria-label={label}>
+      <h3 className="font-semibold text-navy">{label}</h3>
+      {failed ? <p role="alert">Could not load saved evidence.</p>
+        : !evidence ? <p role="status">Loading evidence…</p> : <>
+          <time className="block text-xs" dateTime={evidence.savedAt}>{savedTime.format(new Date(evidence.savedAt))}</time>
+          <ul className="flex flex-wrap gap-2" aria-label={label + ' photos'}>
+            {evidence.photos.map(photo => <EvidencePhoto key={photo.position} photo={photo}
+              label={label + ' photo ' + photo.position} onError={() => setPhotoFailed(true)} />)}
+          </ul>
+          {evidence.description.trim() && <p className="whitespace-pre-wrap">{evidence.description}</p>}
+        </>}
+      {(failed || photoFailed) && <button type="button" className={button}
+        onClick={() => { setPhotoFailed(false); setAttempt(value => value + 1); }}>Reload evidence photos</button>}
+    </section>;
+  }
   return (
     <section className="space-y-3 border-t border-line pt-4" aria-labelledby={`saved-${stage}-evidence-title`}>
       <h3 id={`saved-${stage}-evidence-title`} className="font-semibold text-navy">Saved {stage}-repair evidence</h3>
@@ -188,4 +206,27 @@ export function SavedRepairEvidence({ bookingId, button, onAccessFailure, stage 
         onClick={() => { setPhotoFailed(false); setAttempt(value => value + 1); }}>Reload evidence photos</button>}
     </section>
   );
+}
+
+const savedTime = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', hour12: true });
+
+function EvidencePhoto({ photo, label, onError }) {
+  const dialog = useRef(null);
+  const [open, setOpen] = useState(false);
+  return <li>
+    <button type="button" className="block rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+      aria-label={'View ' + label} onClick={() => { setOpen(true); dialog.current.showModal(); }}>
+      <img src={photo.url} alt={label} className="size-16 rounded-lg border border-line object-cover sm:size-20"
+        referrerPolicy="no-referrer" onError={onError} />
+    </button>
+    <dialog ref={dialog} aria-label={label} onClose={() => setOpen(false)}
+      className="fixed inset-0 m-auto max-h-[94dvh] w-[94vw] max-w-5xl rounded-xl bg-white p-3 backdrop:bg-black/70">
+      <div className="mb-2 flex items-center justify-between gap-2 font-semibold text-navy">
+        {label}
+        <button type="button" className="min-h-11 rounded-lg border border-line px-4" onClick={() => dialog.current.close()}>Close</button>
+      </div>
+      {open && <img src={photo.url} alt={label} className="max-h-[76dvh] w-full object-contain"
+        referrerPolicy="no-referrer" onError={() => { dialog.current.close(); onError(); }} />}
+    </dialog>
+  </li>;
 }

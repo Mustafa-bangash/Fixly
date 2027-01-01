@@ -7,7 +7,7 @@ import { Server } from 'socket.io';
 import { io as connect } from '../../Frontend/Fixly-Client/node_modules/socket.io-client/build/esm/index.js';
 
 const url = process.env.FIXLY_UNREAD_TEST_DATABASE_URL;
-test('customer unread totals, scoped acknowledgements and socket recovery on disposable PostgreSQL', {
+test('customer and provider unread totals, scoped acknowledgements and socket recovery on disposable PostgreSQL', {
   skip: !url, timeout: 30000,
 }, async t => {
   assert.match(new URL(url).pathname, /^\/fixly_unread_test(?:_[a-z0-9]+)?$/);
@@ -15,7 +15,7 @@ test('customer unread totals, scoped acknowledgements and socket recovery on dis
   process.env.JWT_SECRET = randomUUID();
   const { prisma } = await import('../src/config/prisma.js');
   const { createApp } = await import('../src/createApp.js');
-  const { registerChatSocket, notifyCustomerInbox } = await import('../src/services/chatSocket.js');
+  const { registerChatSocket, notifyMessageInbox } = await import('../src/services/chatSocket.js');
   const { registerCaseNotificationSocket } = await import('../src/services/caseNotificationSocket.js');
   const app = createApp();
   const server = app.listen(0, '127.0.0.1');
@@ -23,7 +23,7 @@ test('customer unread totals, scoped acknowledgements and socket recovery on dis
   const io = new Server(server);
   registerChatSocket(io);
   registerCaseNotificationSocket(io);
-  app.locals.notifyInbox = id => notifyCustomerInbox(io, id);
+  app.locals.notifyInbox = id => notifyMessageInbox(io, id);
   const origin = 'http://127.0.0.1:' + server.address().port;
   const clients = [];
   t.after(async () => {
@@ -69,7 +69,14 @@ test('customer unread totals, scoped acknowledgements and socket recovery on dis
   assert.deepEqual(await changed, [{}]);
   assert.equal('customerUnread' in message, false);
   assert.equal(await count(), 1);
-  await api(customer, first + '/messages', { content: 'The kitchen tap.' }, 201);
+  const providerInbox = socket(provider, '/case-updates');
+  await once(providerInbox, 'cases:ready');
+  const providerChanged = once(providerInbox, 'messages:changed');
+  const reply = await api(customer, first + '/messages', { content: 'The kitchen tap.' }, 201);
+  assert.deepEqual(await providerChanged, [{}]);
+  assert.equal('providerUnread' in reply.data, false);
+  const providerCounts = () => api(provider, 'provider/unread');
+  assert.deepEqual(await providerCounts(), { unreadCount: 1, conversations: [{ conversationId: first, count: 1 }] });
   assert.equal(await count(), 1);
   inbox.disconnect();
   const next = await api(provider, first + '/messages', { content: 'Thank you.' }, 201);
@@ -86,7 +93,7 @@ test('customer unread totals, scoped acknowledgements and socket recovery on dis
   assert.equal((await ack([message.id, message.id, separate.data.id])).count, 1);
   assert.equal((await ack([message.id])).count, 0);
   assert.equal(await count(), 2);
-  await Promise.all([notifyCustomerInbox(io, customer.id), notifyCustomerInbox(io, customer.id)]);
+  await Promise.all([notifyMessageInbox(io, customer.id), notifyMessageInbox(io, customer.id)]);
   assert.equal(await count(), 2);
   const history = await api(customer, first + '/messages?before=' + next.data.id);
   assert.equal(history.messages.length, 2);
@@ -96,4 +103,28 @@ test('customer unread totals, scoped acknowledgements and socket recovery on dis
   assert.equal(await count(), 1);
   await api(customer, second + '/messages/read', { messageIds: [separate.data.id] });
   assert.equal(await count(), 0);
+  const stranger = await user('PROVIDER');
+  const path = 'provider/' + first + '/messages/read';
+  const body = { messageIds: [reply.data.id, reply.data.id, message.id] };
+  await api(customer, 'provider/unread', null, 403);
+  await api(customer, path, body, 403);
+  await api(stranger, path, body, 404);
+  assert.equal((await api(stranger, 'provider/unread')).unreadCount, 0);
+  assert.equal((await api(provider, 'provider/' + second + '/messages/read', body)).count, 0);
+  const prior = await api(provider, first + '/messages?before=' + next.data.id);
+  assert.equal(prior.messages.at(-1).providerUnread, true);
+  assert.equal('providerUnread' in history.messages.at(-1), false);
+  assert.equal((await api(provider, path, body)).count, 1);
+  assert.equal((await api(provider, path, body)).count, 0);
+  assert.equal((await providerCounts()).unreadCount, 0);
+  providerInbox.disconnect();
+  const reader = socket(customer);
+  reader.emit('conversation:join', { conversationId: second });
+  await once(reader, 'conversation:joined');
+  reader.emit('message:send', { conversationId: second, content: 'Yes, upstairs.' });
+  const [incoming] = await once(reader, 'message:new');
+  assert.equal('providerUnread' in incoming, false);
+  providerInbox.connect();
+  await once(providerInbox, 'cases:ready');
+  assert.deepEqual(await providerCounts(), { unreadCount: 1, conversations: [{ conversationId: second, count: 1 }] });
 });

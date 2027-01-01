@@ -80,6 +80,7 @@ const journeyUpdates = url((await read('../src/hooks/useBookingJourneyUpdates.js
   .replace("'react'", JSON.stringify(mocks.react))
   .replace("'socket.io-client'", JSON.stringify(url('export const io = (...args) => globalThis.bookingUI.socket(...args);')))
   .replace("'../api/axiosInstance.js'", JSON.stringify(axiosUrl)));
+mocks['./providerPaymentStatus.js'] = import.meta.resolve('../src/pages/bookings/providerPaymentStatus.js');
 const cashPayment = await componentUrl('CashPayment.jsx', { ...mocks, '../../api/axiosInstance.js': axiosUrl });
 const customerDetails = await componentUrl('CustomerBookingDetails.jsx', {
   ...mocks,
@@ -94,6 +95,11 @@ const { default: Page } = await import(await componentUrl('BookingsPage.jsx', { 
     ...mocks,
     '../../hooks/useLiveBookingLocation.js': url('export const useLiveBookingLocation = (...args) => globalThis.bookingUI.location(...args);'),
   }),
+  './ProviderBookingList.jsx': await componentUrl('ProviderBookingList.jsx', {
+    ...mocks, '../../api/axiosInstance.js': axiosUrl,
+    '../../components/common/ServicePhoto.jsx': url('export default () => null;'),
+    '../../components/common/ProviderListControls.jsx': await componentUrl('../../components/common/ProviderListControls.jsx', {}),
+  }),
   './CustomerBookingList.jsx': await componentUrl('CustomerBookingList.jsx', {
     ...mocks,
     '../../components/common/ServicePhoto.jsx': url('export default function ServicePhoto(){return null;}'),
@@ -106,6 +112,12 @@ const { default: Page } = await import(await componentUrl('BookingsPage.jsx', { 
     '../../components/common/ServicePhoto.jsx': url('export default function ServicePhoto(){return null;}'),
   }),
   './CustomerBookingDetails.jsx': customerDetails,
+  './ProviderBookingDetails.jsx': await componentUrl('ProviderBookingDetails.jsx', {
+    ...mocks, './CustomerBookingDetails.jsx': customerDetails, './CashPayment.jsx': cashPayment,
+    '../../components/repair-requests/requestThumbnail.jsx': await componentUrl('../../components/repair-requests/requestThumbnail.jsx', {}),
+    '../../api/axiosInstance.js': axiosUrl,
+    '../../components/common/ServicePhoto.jsx': url('export default function ServicePhoto(){return null;}'),
+  }),
   '../../components/reviews/BookingReviewActions.jsx': reviewActions,
   './JourneyDecisionActions.jsx': await componentUrl('JourneyDecisionActions.jsx', mocks),
   './BeforeRepairEvidence.jsx': await componentUrl('BeforeRepairEvidence.jsx', {
@@ -267,8 +279,8 @@ for (const role of ['customer', 'provider']) {
     assert.equal(h.calls[0].withCredentials, true);
     assert.deepEqual(h.calls[0].params, { page: 1 });
     assert.match(h.text, /PKR 90,071,992,547,409,933\.17/);
-    assert.match(h.text, role === 'customer' ? /PlumbingConfirmed/ : /Booking statusConfirmed/);
-    const path = h.element('a', role === 'customer' ? 'View booking' : 'View Booking').props.to;
+    assert.match(h.text, /PlumbingConfirmed/);
+    const path = h.element('a', 'View booking').props.to;
     assert.equal(path, `${listPath}/${bookingId}`);
     await h.router.navigate(path);
     h.render();
@@ -277,7 +289,7 @@ for (const role of ['customer', 'provider']) {
     assert.equal(h.calls[1].url, `${endpoint}/${bookingId}`);
     assert.match(h.text, role === 'customer'
       ? /Service completed.*Your provider.*Fixture counterpart.*Accepted offer details.*Replace the seal.*Booking summary/
-      : /Booking statusCompleted.*Fixture counterpart.*Started on.*Completed on.*Replace the seal/);
+      : /PlumbingCompleted.*View service journey.*Replace the seal.*Your customer.*Fixture counterpart/);
     assert.match(h.text, /Repair the leaking tap/);
     assert.match(h.text, /Fixture address/);
     assert.equal(h.element('button', 'Show service location on map'), undefined);
@@ -311,7 +323,7 @@ test('pagination, filtering, and empty states use server results', async t => {
   const empty = harness('provider', '/provider/bookings', () => page([], 1, 0));
   t.after(empty.unmount);
   await empty.settle();
-  assert.match(empty.text, /You have no confirmed bookings yet/);
+  assert.match(empty.text, /No bookings yet/);
 });
 
 test('transient errors can be retried without exposing server text', async t => {
@@ -385,7 +397,7 @@ const startedDetail = role => {
   } };
 };
 
-test('an eligible provider confirms Start Job once and sees the server start time before the refresh finishes', async t => {
+test('an eligible provider confirms Start job once and sees the server start time before the refresh finishes', async t => {
   const response = Promise.withResolvers();
   const refresh = Promise.withResolvers();
   let reads = 0;
@@ -393,23 +405,23 @@ test('an eligible provider confirms Start Job once and sees the server start tim
     config.method === 'post' ? response.promise : ++reads === 1 ? confirmedDetail('provider') : refresh.promise);
   t.after(h.unmount);
   await h.settle();
-  h.element('button', 'Start Job').props.onClick();
+  h.element('button', 'Start job').props.onClick();
   assert.equal(h.dialog.open, true);
   assert.match(h.text, /The booking will move to In progress/);
   assert.equal(h.calls.length, 1);
-  h.element('button', 'Go Back').props.onClick();
+  h.element('button', 'Go back').props.onClick();
   assert.equal(h.dialog.open, false);
-  h.element('button', 'Start Job').props.onClick();
-  const confirm = h.element('button', 'Confirm Start').props.onClick;
+  h.element('button', 'Start job').props.onClick();
+  const confirm = h.element('button', 'Confirm start').props.onClick;
   const request = confirm();
   await confirm();
   h.render();
   assert.equal(h.element('button', 'Starting…').props.disabled, true);
-  assert.equal(h.element('button', 'Go Back').props.disabled, true);
+  assert.equal(h.element('button', 'Go back').props.disabled, true);
   let prevented = false;
   h.element('dialog').props.onCancel({ preventDefault() { prevented = true; } });
   assert.equal(prevented, true);
-  assert.match(h.text, /Booking statusConfirmed/);
+  assert.match(h.text, /PlumbingConfirmed/);
   assert.doesNotMatch(h.text, /Job started\./);
   assert.equal(h.calls.length, 2);
   assert.equal(h.calls[1].url, `/provider/bookings/${bookingId}/start`);
@@ -418,16 +430,16 @@ test('an eligible provider confirms Start Job once and sees the server start tim
   response.resolve(startOutcome);
   await request;
   await h.settle();
-  assert.match(h.text, /Job started\..*Booking statusIn progress/);
-  assert(h.text.includes(new Date(actualStart).toLocaleString()));
-  assert.equal(h.element('button', 'Start Job'), undefined);
+  assert.match(h.text, /Job started\..*PlumbingIn progress/);
+  assert.equal(h.element('time').props.dateTime, actualStart);
+  assert.equal(h.element('button', 'Start job'), undefined);
   assert.equal(h.calls[2].method, 'get');
   refresh.resolve(startedDetail('provider'));
   await h.settle();
-  assert.match(h.text, /Booking statusIn progress/);
+  assert.match(h.text, /PlumbingIn progress/);
 });
 
-test('customers never see Start Job and see the authoritative status and timestamp on reopen', async t => {
+test('customers never see Start job and see the authoritative status and timestamp on reopen', async t => {
   let started = false;
   const url = `/bookings/${bookingId}`;
   const answer = () => started ? startedDetail('customer') : confirmedDetail('customer');
@@ -435,17 +447,17 @@ test('customers never see Start Job and see the authoritative status and timesta
   t.after(h.unmount);
   await h.settle();
   assert.match(h.text, /Booking confirmed/);
-  assert.equal(h.element('button', 'Start Job'), undefined);
+  assert.equal(h.element('button', 'Start job'), undefined);
   started = true;
   const refreshed = harness('customer', url, answer);
   t.after(refreshed.unmount);
   await refreshed.settle();
   assert.match(refreshed.text, /Repair in progress/);
   assert(refreshed.text.includes(new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(actualStart))));
-  assert.equal(refreshed.element('button', 'Start Job'), undefined);
+  assert.equal(refreshed.element('button', 'Start job'), undefined);
 });
 
-test('network failure preserves confirmed state and stale Start Job refreshes from the server', async t => {
+test('network failure preserves confirmed state and stale Start job refreshes from the server', async t => {
   let reads = 0, writes = 0;
   const h = harness('provider', `/provider/bookings/${bookingId}`, async config => {
     if (config.method === 'get') return ++reads === 1 ? confirmedDetail('provider') : startedDetail('provider');
@@ -455,27 +467,27 @@ test('network failure preserves confirmed state and stale Start Job refreshes fr
   t.after(h.unmount);
   await h.settle();
   for (const status of ['Confirmed', 'In progress']) {
-    h.element('button', 'Start Job').props.onClick();
-    await h.element('button', 'Confirm Start').props.onClick();
+    h.element('button', 'Start job').props.onClick();
+    await h.element('button', 'Confirm start').props.onClick();
     await h.settle();
     await h.settle();
-    assert(h.text.includes(`Booking status${status}`));
+    assert(h.text.includes(`Plumbing${status}`));
     assert.doesNotMatch(h.text, /Job started\.|private connection details/);
   }
   assert.match(h.text, /Check the refreshed booking status/);
   assert.equal(h.calls.filter(call => call.method === 'get').length, 2);
-  assert.equal(h.element('button', 'Start Job'), undefined);
+  assert.equal(h.element('button', 'Start job'), undefined);
 });
 
-test('a provider losing authorization on Start Job sees the session error and no stale booking', async t => {
+test('a provider losing authorization on Start job sees the session error and no stale booking', async t => {
   const h = harness('provider', `/provider/bookings/${bookingId}`, async config => {
     if (config.method === 'post') throw httpError(401);
     return confirmedDetail('provider');
   });
   t.after(h.unmount);
   await h.settle();
-  h.element('button', 'Start Job').props.onClick();
-  await h.element('button', 'Confirm Start').props.onClick();
+  h.element('button', 'Start job').props.onClick();
+  await h.element('button', 'Confirm start').props.onClick();
   await h.settle();
   assert.match(h.text, /booking access could not be confirmed/);
   assert.doesNotMatch(h.text, /Fixture counterpart|Job started\./);
@@ -488,7 +500,7 @@ test('assigned provider can open the saved destination with the shared map', asy
   const h = harness('provider', `/provider/bookings/${bookingId}`, () => data);
   t.after(h.unmount);
   await h.settle();
-  assert.match(h.text, /Service destination.*Fixture address.*Fixture park/);
+  assert.match(h.text, /Service location.*Fixture address.*Fixture park/);
   assert.doesNotMatch(h.text, /Mock service map/);
   h.element('button', 'Show service location on map').props.onClick();
   h.render();
@@ -520,11 +532,11 @@ test('provider navigates only after the server confirms departure and sees the p
     config.method === 'post' ? response.promise : ++reads === 1 ? journeyDetail('provider') : refresh.promise);
   t.after(h.unmount);
   await h.settle();
-  assert.equal(h.element('button', 'Start Job'), undefined);
-  h.element('button', 'Start Journey').props.onClick();
+  assert.equal(h.element('button', 'Start job'), undefined);
+  h.element('button', 'Start journey').props.onClick();
   assert.equal(h.dialog.open, true);
   assert.match(h.text, /Start travelling to the customer/);
-  const confirm = h.element('button', 'Confirm Start').props.onClick;
+  const confirm = h.element('button', 'Confirm start').props.onClick;
   const submission = confirm();
   await confirm();
   h.render();
@@ -537,20 +549,20 @@ test('provider navigates only after the server confirms departure and sees the p
   await submission;
   await h.settle();
   assert.equal(h.router.state.location.pathname, `/provider/bookings/${bookingId}/tracking`);
-  assert.match(h.text, /Service Tracking/);
+  assert.match(h.text, /Service journey/);
   assert.equal(h.steps[1].props['aria-current'], 'step');
   assert.match(h.text, /Your departure has been recorded/);
-  assert.match(h.steps[1].props.children[0].props.children.props.className, /bg-brand/);
+  assert.match(h.steps[1].props.children[0].props.className, /bg-brand/);
   refresh.resolve(journeyDetail('provider', true));
   await h.settle();
   assert.equal(h.steps[1].props['aria-current'], 'step');
-  assert.equal(h.element('time', new Date(actualStart).toLocaleString()).props.dateTime, actualStart);
-  assert.equal(h.element('button', 'Start Journey'), undefined);
-  assert.equal(h.element('button', 'Start Job'), undefined);
-  await h.router.navigate(h.element('a', '← Back to Booking Details').props.to);
+  assert.equal(h.element('time').props.dateTime, actualStart);
+  assert.equal(h.element('button', 'Start journey'), undefined);
+  assert.equal(h.element('button', 'Start job'), undefined);
+  await h.router.navigate(h.element('a', 'Back to booking details').props.to);
   await h.settle();
   assert.equal(h.steps, undefined);
-  const continuePath = h.element('a', 'Continue Tracking').props.to;
+  const continuePath = h.element('a', 'Continue tracking').props.to;
   assert.equal(continuePath, `/provider/bookings/${bookingId}/tracking`);
   await h.router.navigate(continuePath);
   await h.settle();
@@ -621,18 +633,18 @@ test('provider journey errors preserve tracking and refresh a paused booking on 
   });
   t.after(h.unmount);
   await h.settle();
-  h.element('button', 'Start Journey').props.onClick();
-  await h.element('button', 'Confirm Start').props.onClick();
+  h.element('button', 'Start journey').props.onClick();
+  await h.element('button', 'Confirm start').props.onClick();
   await h.settle();
   assert.match(h.text, /Unable to confirm that the journey started/);
-  assert.match(h.text, /Booking Confirmed/);
+  assert.match(h.text, /PlumbingConfirmed/);
   assert.equal(h.router.state.location.pathname, `/provider/bookings/${bookingId}`);
-  h.element('button', 'Start Journey').props.onClick();
-  await h.element('button', 'Confirm Start').props.onClick();
+  h.element('button', 'Start journey').props.onClick();
+  await h.element('button', 'Confirm start').props.onClick();
   await h.settle();
   assert.match(h.text, /The journey could not be started\. Check the refreshed booking status/);
-  assert.equal(h.element('button', 'Start Journey'), undefined);
-  assert.equal(h.element('button', 'Start Job'), undefined);
+  assert.equal(h.element('button', 'Start journey'), undefined);
+  assert.equal(h.element('button', 'Start job'), undefined);
   assert.equal(h.router.state.location.pathname, `/provider/bookings/${bookingId}`);
 });
 
@@ -667,13 +679,9 @@ test('all seven progress milestones stay visible and read-only for both roles', 
     const h = harness(role, `${path}/${bookingId}/tracking`, () => journeyDetail(role));
     t.after(h.unmount);
     await h.settle();
-    assert.deepEqual(h.steps.map(step => text(step.props.children[2])), role === 'customer' ? [
+    assert.deepEqual(h.steps.map(step => text(step.props.children[2])), [
       'Confirmed — Current step', 'On the way — Upcoming', 'Arrived — Upcoming',
       'Identity verification — Upcoming', 'Repair — Unavailable', 'Outcome — Unavailable', 'Completed — Unavailable',
-    ] : [
-      'Booking ConfirmedCurrent step', 'On the WayUpcoming', 'ArrivalUpcoming',
-      'Identity VerificationUpcoming', 'Repair in ProgressUnavailable',
-      'Service OutcomeUnavailable', 'Service CompletedUnavailable',
     ]);
     for (const step of h.steps) {
       assert.equal(step.type, 'li');
@@ -805,7 +813,7 @@ test('provider confirms manual arrival, removes the live map and waits for ident
   arrivalButton.props.onClick();
   await submitDecision(h);
   await h.settle();
-  assert.match(h.text, /ArrivalCompleted.*Identity VerificationCurrent step.*Provider Arrived/);
+  assert.match(h.text, /Provider Arrived.*Arrived — Completed.*Identity verification — Current step/);
   assert.match(h.text, /Wait for the customer to verify your identity/);
   assert.doesNotMatch(h.text, /Service map/);
   assert.equal(h.element('button', 'Confirm identity'), undefined);
@@ -849,7 +857,7 @@ for (const role of ['customer', 'provider']) {
       assert.match(h.text, /Identity verification — Completed.*Repair — Upcoming/);
     }
     assert.equal(Boolean(h.element('button', 'Start Job')), role === 'provider');
-    assert.doesNotMatch(h.text, /Repair in ProgressCurrent step/);
+    assert.doesNotMatch(h.text, /Repair — Current step/);
     h.unmount();
     const reopened = harness(role, path, () => current);
     t.after(reopened.unmount);
@@ -1182,8 +1190,8 @@ test('provider retries the same evidence with upload progress, then reads persis
   await h.settle();
   await h.settle();
   assert.equal(keys[0], keys[1]);
-  assert.match(h.text, /Repair in ProgressCurrent step.*Saved before-repair evidence/);
-  assert(h.element('time', new Date(repairStartedAt).toLocaleString()));
+  assert.match(h.text, /Repair — Current step.*Saved before-repair evidence/);
+  assert.equal(h.element('time').props.dateTime, repairStartedAt);
   assert.match(h.text, /Private note about a cracked joint/);
   assert.equal(h.element('textarea'), undefined);
   await assert.rejects(fetch(preview));
@@ -1305,7 +1313,7 @@ test('provider validates and retries after-repair evidence and sees both finaliz
   await h.settle();
   assert.equal(keys.length, 2);
   assert.equal(keys[0], keys[1]);
-  assert.match(h.text, /Service OutcomeCurrent step/);
+  assert.match(h.text, /Outcome — Current step/);
   assert.match(h.text, /Reported outcome Unresolved/);
   assert.match(h.text, /Saved before-repair evidence.*Saved after-repair evidence.*Private final repair description/);
   assert.equal(h.element('button', 'Confirm Completion'), undefined);
@@ -1313,13 +1321,13 @@ test('provider validates and retries after-repair evidence and sees both finaliz
   h.socketEvents.get('journey:changed')({ bookingId });
   h.render();
   await h.settle();
-  assert(h.element('h2', 'Service Completed'));
+  assert(h.element('h2', 'Service completed'));
   h.unmount();
   const reopened = harness('provider', path, answer);
   t.after(reopened.unmount);
   await reopened.settle();
   await reopened.settle();
-  assert.match(reopened.text, /Service Completed.*Private final repair description/);
+  assert.match(reopened.text, /Service completed.*Private final repair description/);
   assert.equal(reopened.element('form'), undefined);
 });
 
@@ -1426,7 +1434,7 @@ test('an open concern preserves access to zero settlement and disagreements thro
   await h.element('button', 'Confirm zero settlement').props.onClick();
   await h.settle();
   assert.match(h.text, /Cash paymentPaid.*Customer · Confirmed.*Provider · Confirmed.*Report a payment disagreement/);
-  assert.doesNotMatch(h.text, /Confirm zero settlement|Propose a revised amount|Service Completed/);
+  assert.doesNotMatch(h.text, /Confirm zero settlement|Propose a revised amount|Service completed/);
 });
 
 for (const action of ['accept', 'reject']) {
@@ -1676,16 +1684,16 @@ for (const role of ['customer', 'provider']) {
       if (!config.url.endsWith('/payment')) return outcomeDetail(role, { completed: true });
       if (config.method === 'get') return { payment };
       assert.deepEqual(JSON.parse(config.data), { action: 'confirm', version: 3, amount: '0' });
-      return { payment: { ...payment, version: 4, status: 'Paid', confirmations: [other, role.toUpperCase()] } };
+      return { paymentSettled: role === 'provider', payment: { ...payment, version: 4, status: 'Paid', confirmations: [other, role.toUpperCase()] } };
     });
     t.after(h.unmount);
     await h.settle();
     await h.settle();
-    assert.match(h.text, role === 'customer' ? /Agreed pricePKR 90,071,992,547,409,933\.17.*Final payable amount PKR 0/ : /Original accepted bidPKR 1234.56/);
+    assert.match(h.text, role === 'customer' ? /Agreed pricePKR 90,071,992,547,409,933\.17.*Final payable amount PKR 0/ : /Agreed price PKR 1,234.56/);
     assert.match(h.text, /Zero settlement. No cash transfer is due/);
     await h.element('button', 'Confirm zero settlement').props.onClick();
     await h.settle();
-    assert.match(h.text, /Cash paymentPaid/);
+    assert.match(h.text, role === 'provider' ? /Cash paymentPayment confirmed/ : /Cash paymentPaid/);
     assert.equal(h.element('button', 'Confirm zero settlement'), undefined);
   });
 }
@@ -1701,7 +1709,8 @@ for (const role of ['customer', 'provider']) test(role + ' sees emergency contex
     if (suffix) { await h.router.navigate(path + suffix); h.render(); }
     await h.settle();
     assert.match(h.text, /Emergency · flooding/);
-    assert.match(h.text, /bid time: 25 minutes.*not a live ETA/);
+    if (role === 'provider' && !suffix) continue;
+    assert.match(h.text, role === 'provider' && suffix === '/' + bookingId ? /Original arrival estimate 25 minutes/ : /bid time: 25 minutes.*not a live ETA/);
   }
 });
 
@@ -1839,4 +1848,205 @@ test('legacy confirmation and identity mismatch do not promise a normal journey'
   await blocked.settle();
   assert.match(blocked.text, /Progress paused.*Identity verification — Recorded.*Repair — Unavailable/);
   assert.equal(blocked.steps.some(step => step.props['aria-current']), false);
+});
+
+test('provider prioritizes receipt, requires explicit confirmation and uses the current amount and version', async t => {
+  const payment = checkoutPayment({ amount: '5000', originalAmount: '5200', confirmations: ['CUSTOMER'] });
+  const h = harness('provider', '/provider/bookings/' + bookingId, config => {
+    if (!config.url.endsWith('/payment')) return outcomeDetail('provider', { completed: true });
+    if (config.method === 'get') return { payment };
+    assert.deepEqual(JSON.parse(config.data), { action: 'confirm', amount: '5000', version: 2 });
+    return { paymentSettled: true, payment: { ...payment, version: 3, status: 'Paid', confirmations: ['CUSTOMER', 'PROVIDER'] } };
+  });
+  t.after(h.unmount);
+  await h.settle(); await h.settle();
+  assert.match(h.text, /Completed [0-9]{1,2} [A-Z][a-z]{2} [0-9]{4}, [0-9]{1,2}:[0-9]{2} [ap]m/);
+  assert.match(h.text, /Confirmation required.*PKR 5,000.*Agreed price PKR 5,200.*Confirm cash received.*View service journey/);
+  h.element('button', 'Confirm cash received').props.onClick(); h.render();
+  assert.match(h.text, /Have you received PKR 5,000 in full/);
+  h.element('button', 'Cancel').props.onClick(); h.render();
+  assert.equal(h.calls.filter(c => c.method === 'post').length, 0);
+  h.element('button', 'Confirm cash received').props.onClick(); h.render();
+  await h.element('button', 'Yes, I received the cash').props.onClick(); await h.settle();
+  assert.match(h.text, /Payment confirmed/);
+  assert.equal(h.element('button', 'Confirm cash received'), undefined);
+});
+
+test('provider shows one warranty and one unchanged amount, tracks confirmations, proposals and open disputes', async t => {
+  for (const [fields, open, expected] of [
+    [{}, false, /Confirmation pending.*Confirm cash received.*Propose a revised amount/],
+    [{ confirmations: ['PROVIDER'] }, false, /Awaiting customer confirmation/],
+    [{ proposal: { role: 'CUSTOMER', amount: '1400', reason: 'Adjustment' } }, false, /Review proposed amount.*PKR 1,400.*Accept amountReject amount/],
+    [{ proposal: { role: 'PROVIDER', amount: '1400', reason: 'Adjustment' } }, false, /Awaiting customer response/],
+    [{ confirmations: ['CUSTOMER', 'PROVIDER'], status: 'Paid' }, true, /Payment disagreement open/],
+    [{ confirmations: ['CUSTOMER', 'PROVIDER'], status: 'Paid' }, false, /Payment confirmed/],
+    [{ managed: false }, false, /Historical payment record/],
+  ]) {
+    const h = harness('provider', '/provider/bookings/' + bookingId, config => config.url.endsWith('/payment')
+      ? { payment: checkoutPayment({ amount: '1800.00', ...fields }), paymentConcernOpen: open, paymentSettled: !open && fields.status === "Paid",
+        warranty: { durationDays: 0, status: 'NOT_OFFERED' } } : outcomeDetail('provider', { completed: true }));
+    t.after(h.unmount);
+    await h.settle(); await h.settle();
+    assert.match(h.text, expected);
+    assert.equal(h.text.match(/PKR 1,800/g)?.length, 1);
+    assert.equal(h.text.match(/No warranty/g)?.length, 1);
+    assert.doesNotMatch(h.text, /Booking summary|View agreed price|Agreed price/);
+    if (open) assert.doesNotMatch(h.text, /Payment confirmed/);
+    if (Object.keys(fields).length) assert.equal(h.element('button', 'Confirm cash received'), undefined);
+    h.unmount();
+  }
+});
+
+test('provider details keep identity mismatch visible without offering a job start', async t => {
+  const h = harness('provider', '/provider/bookings/' + bookingId, () => arrivalDetail('provider', 'MISMATCH'));
+  t.after(h.unmount);
+  await h.settle();
+  assert.match(h.text, /Identity mismatch reported.*Continue tracking/);
+  assert.doesNotMatch(h.text, /Start job|Start journey|Cash payment/i);
+});
+
+test('provider tabs count across pages, reset pagination and keep disputes out of cancelled', async t => {
+  const rows = Array.from({ length: 20 }, (_, i) => ({
+    ...summary, id: '40f02ecb-17bf-454d-8d4e-' + String(i).padStart(12, '0'),
+  }));
+  const later = [
+    { ...summary, status: 'IN_PROGRESS', startedAt: date },
+    { ...summary, id: bidId, status: 'DISPUTED' },
+    { ...summary, id: requestId, status: 'COMPLETED', completedAt: date },
+  ];
+  const h = harness('provider', '/provider/bookings', ({ params }) =>
+    params.page === 1 ? page(rows, 1, 23) : page(later, 2, 23));
+  t.after(h.unmount);
+  await h.settle();
+  assert.match(h.text, /All23Active21Completed1Cancelled0/);
+  const click = label => { h.element('button', label).props.onClick(); h.render(); };
+  click('Next');
+  assert.match(h.text, /Disputed.*Page 2 of 2/);
+  click('Active21');
+  assert.match(h.text, /Page 1 of 2/);
+  click('Next');
+  assert.match(h.text, /In progress.*Record service outcome/);
+  assert.doesNotMatch(h.text, /Disputed|Cash payment/);
+  click('Completed1');
+  assert.match(h.text, /PlumbingCompleted/);
+  assert.doesNotMatch(h.text, /Next|Cash payment/);
+  click('Cancelled0');
+  assert.match(h.text, /No cancelled bookings/);
+  assert.doesNotMatch(h.text, /Next|Previous|Disputed/);
+  assert.equal(h.calls.length, 2);
+});
+
+test('provider cards require settlement and both confirmations and never submit cash actions', async t => {
+  const both = ['CUSTOMER', 'PROVIDER'];
+  for (const [confirmations, settled, open, expected] of [
+    [[], false, false, 'Review cash payment'],
+    [['CUSTOMER'], false, false, 'Cash confirmation required'],
+    [['PROVIDER'], false, false, 'Awaiting customer confirmation'],
+    [both, false, false, 'Confirmation pending'],
+    [both, true, true, 'Payment disagreement open'],
+    [both, true, false, 'Payment confirmed'],
+  ]) {
+    const { booking } = outcomeDetail('provider', { completed: true });
+    booking.agreedPrice = '5000.00';
+    booking.warranty = { status: 'NOT_OFFERED', durationDays: 0 };
+    const h = harness('provider', '/provider/bookings', config => config.url.endsWith('/payment')
+      ? { paymentSettled: settled, paymentConcernOpen: open,
+        payment: checkoutPayment({ confirmations, status: confirmations.length === 2 ? 'Paid' : 'Not Paid' }) }
+      : page([booking]));
+    t.after(h.unmount);
+    await h.settle();
+    await h.settle();
+    assert.match(h.text, /PKR 5,000/);
+    assert.ok(h.text.includes(expected));
+    assert.doesNotMatch(h.text, /Confirm cash received|Warranty|0 days|Next|Previous/);
+    const review = open || !confirmations.includes('PROVIDER');
+    assert.equal(h.element('a', review ? 'Review payment' : 'View booking').props.to,
+      '/provider/bookings/' + booking.id + (review ? '#payable-amount' : ''));
+    assert.equal(Boolean(h.element('p', expected)), review);
+    assert.ok(h.calls.every(call => call.method === 'get'));
+  }
+});
+
+test('provider list routes to the current service stage without exposing private details', async t => {
+  for (const [data, stage, action] of [
+    [journeyDetail('provider', true), 'On the way', 'Report arrival'],
+    [arrivalDetail('provider'), 'Awaiting identity check', 'Track service'],
+    [arrivalDetail('provider', 'CONFIRMED'), 'Identity confirmed', 'Record repair evidence'],
+    [arrivalDetail('provider', 'MISMATCH'), 'Identity mismatch reported', 'Track service'],
+    [repairProgressDetail('provider'), 'In progress', 'Record service outcome'],
+    [outcomeDetail('provider'), 'Awaiting customer review', 'Track service'],
+  ]) {
+    const h = harness('provider', '/provider/bookings', config => config.url.endsWith('/payment')
+      ? { payment: checkoutPayment({ confirmations: ['PROVIDER'] }) } : page([data.booking]));
+    t.after(h.unmount);
+    await h.settle();
+    await h.settle();
+    assert.ok(h.text.includes(stage), stage);
+    assert.equal(h.element('a', action).props.to, '/provider/bookings/' + bookingId + '/tracking');
+    assert.doesNotMatch(h.text, /Fixture address|Replace the seal|minutes|private-phone/);
+    assert.ok(h.calls.every(call => call.method === 'get'));
+  }
+});
+
+test('provider list distinguishes proposals, zero settlements and historical payments', async t => {
+  for (const [fields, expected, review] of [
+    [{ proposal: { role: 'CUSTOMER' } }, 'Review proposed amount', true],
+    [{ proposal: { role: 'PROVIDER' } }, 'Awaiting customer response', false],
+    [{ amount: '0', confirmations: ['CUSTOMER'] }, 'Zero settlement confirmation required', true],
+    [{ managed: false }, 'Historical payment record', false],
+  ]) {
+    const h = harness('provider', '/provider/bookings', config => config.url.endsWith('/payment')
+      ? { payment: checkoutPayment(fields) } : page([outcomeDetail('provider', { completed: true }).booking]));
+    t.after(h.unmount);
+    await h.settle();
+    await h.settle();
+    assert.ok(h.text.includes(expected));
+    assert.equal(Boolean(h.element('a', 'Review payment')), review);
+  }
+});
+
+test('completed provider journey groups read-only photos and links to payment without revealing the destination', async t => {
+  const data = outcomeDetail('provider', { completed: true });
+  const photos = [1, 2, 3].map(position => ({ position, url: 'https://example.invalid/signed-' + position }));
+  const h = harness('provider', '/provider/bookings/' + bookingId + '/tracking', config => {
+    if (config.url.endsWith('-repair-evidence')) return { evidence: { ...evidence, photos } };
+    if (config.url.endsWith('/payment')) return { payment: checkoutPayment({ confirmations: ['CUSTOMER'] }), paymentSettled: false };
+    return data;
+  });
+  t.after(h.unmount);
+  await h.settle();
+  await h.settle();
+  assert.match(h.text, /Service journey.*Service completed.*Repair outcomeUnresolved.*Before repair.*After repair/);
+  assert.match(h.text, /Final payable amountPKR 1,530.50Cash confirmation required/);
+  assert.doesNotMatch(h.text, /Booking reference|Fixture address|Service destination|map pin|Payment history|Confirm cash received|Warranty/);
+  assert.equal(h.element('a', 'Review payment').props.to, '/provider/bookings/' + bookingId + '#cash-payment');
+  assert.equal(h.element('form'), undefined);
+  assert.equal(h.calls.filter(call => call.url.endsWith('-repair-evidence')).length, 2);
+  assert.equal(h.calls.filter(call => call.url.endsWith('/payment')).length, 1);
+  assert.ok(h.calls.every(call => call.method === 'get'));
+});
+
+test('completed provider journey reports settlement independently and omits missing evidence', async t => {
+  for (const [fields, settled, open, expected, review] of [
+    [{ confirmations: ['PROVIDER'] }, false, false, 'Awaiting customer confirmation', false],
+    [{ confirmations: ['PROVIDER', 'CUSTOMER'], status: 'Paid' }, true, false, 'Payment confirmed', false],
+    [{ confirmations: ['PROVIDER', 'CUSTOMER'], status: 'Paid' }, false, false, 'Confirmation pending', false],
+    [{ confirmations: ['PROVIDER', 'CUSTOMER'], status: 'Paid' }, true, true, 'Payment disagreement open', true],
+    [{ proposal: { role: 'CUSTOMER' } }, false, false, 'Review proposed amount', true],
+    [{ proposal: { role: 'PROVIDER' } }, false, false, 'Awaiting customer response', false],
+    [{ amount: '0' }, false, false, 'Confirm zero settlement', true],
+  ]) {
+    const h = harness('provider', '/provider/bookings/' + bookingId + '/tracking', config => {
+      if (config.url.endsWith('-repair-evidence')) return { evidence: null };
+      if (config.url.endsWith('/payment')) return { payment: checkoutPayment(fields), paymentSettled: settled, paymentConcernOpen: open };
+      return outcomeDetail('provider', { completed: true });
+    });
+    t.after(h.unmount);
+    await h.settle();
+    await h.settle();
+    assert.ok(h.text.includes(expected), expected);
+    assert.equal(Boolean(h.element('a', 'Review payment')), review);
+    assert.doesNotMatch(h.text, /Before repair|After repair|No .*evidence|Payment history/);
+    assert.equal(h.element('form'), undefined);
+  }
 });

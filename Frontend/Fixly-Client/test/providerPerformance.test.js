@@ -32,7 +32,10 @@ async function compile(path, replacements = modules) {
 }
 const panelUrl = await compile('../src/components/performance/ProviderPerformancePanel.jsx');
 const { default: Panel } = await import(panelUrl);
-const pageModules = { ...modules, '../../components/performance/ProviderPerformancePanel.jsx': panelUrl };
+const pageModules = { ...modules,
+  '../../components/common/CustomerBack.jsx': await compile('../src/components/common/CustomerBack.jsx'),
+    '../../components/common/ServicePhoto.jsx': url('export default function ServicePhoto(){return null;}'),
+  '../../hooks/useProviderWork.js': url('export const useProviderWork=()=>globalThis.performanceUI.work ?? ({completed:5,profile:{emergency:false,verified:true,skills:["APPROVED"]}});'), '../../components/performance/ProviderPerformancePanel.jsx': panelUrl };
 const { default: Dashboard } = await import(await compile('../src/pages/provider/ProviderDashboardPage.jsx', pageModules));
 const { default: Details } = await import(await compile('../src/pages/provider/ProviderPerformancePage.jsx', pageModules));
 const fixture = (jobs = 5, ratings = 3, stars = 4) => calculateProviderScore(
@@ -71,18 +74,18 @@ function harness(Component = Panel, props = {}, initial = async () => fixture())
   return { calls, ui, render, get tree() { return tree; }, get text() { return text(tree); },
     respond(next) { answer = next; },
     async settle() { await new Promise(resolve => setTimeout(resolve, 0)); render(); },
-    click(label) { const button = nodes(tree, node => node.type === 'button' && text(node) === label)[0];
+    click(label) { const button = nodes(tree, node => node.type === 'button' && (text(node) === label || node.props['aria-label'] === label))[0];
       assert.ok(button, label); assert.equal(Boolean(button.props.disabled), false); button.props.onClick(); render(); },
     unmount() { slots.forEach(slot => slot?.cleanup?.()); },
   };
 }
 
-test('dashboard summary fetches once with cookies and links to protected details without changing existing quick links', async () => {
+test('dashboard summary fetches once with cookies and links to protected details and replaces quick links with work status', async () => {
   const h = harness(Dashboard);
   assert.match(h.text, /Loading provider performance/);
   await h.settle();
-  assert.match(h.text, /Your Provider Dashboard.*Your Performance.*Provider Score: 68.75\/100/);
-  assert.match(h.text, /4.*3 reviews.*Completed jobs 5/);
+  assert.match(h.text, /Completed jobs 5.*Your performance.*Performance score 68.75\/100/);
+  assert.match(h.text, /Customer star rating 4\/5/);
   assert.equal(h.calls.length, 1);
   assert.equal(h.calls[0].url, '/provider/score');
   assert.equal(h.calls[0].method, 'get');
@@ -90,35 +93,81 @@ test('dashboard summary fetches once with cookies and links to protected details
   assert.equal(h.calls[0].params, undefined);
   const links = nodes(h.tree, node => node.type === 'a').map(node => node.props.to);
   for (const path of [ROUTES.providerPerformance, ROUTES.providerRequests, ROUTES.providerBookings, ROUTES.providerBids,
-    ROUTES.providerMessages, ROUTES.providerEarnings, ROUTES.providerReviews]) assert.ok(links.includes(path), path);
-  assert.doesNotMatch(h.text, /How your score works/);
+    ROUTES.providerOnboarding + '#emergency', ROUTES.providerEarnings]) assert.ok(links.includes(path), path);
+  assert.doesNotMatch(h.text, /How your score works|Unlock your performance score|Needs your attention/);
+  assert.equal((h.text.match(/Completed jobs/g) || []).length, 1);
   h.unmount();
 });
 
-test('details display server score, outcome metrics, weights, unavailable completion rate and accessible eligibility progress', async () => {
+test('dashboard separates empty work, unavailable totals and actions, and prioritizes travel', async () => {
+  const h = harness(Dashboard, {}, async () => fixture(0, 0));
+  h.ui.work = { jobs: [], bids: 0, completed: 0, revenue: 'PKR 0', profile: { skills: [] } };
+  await h.settle();
+  assert.match(h.text, /No active bookings/);
+  assert.match(h.text, /Performance score Not available yet New provider Customer star rating Not rated yet/);
+  assert.match(h.text, /Unlock your performance score Complete 5 qualifying jobs and receive 3 valid customer ratings/);
+  assert.deepEqual(nodes(h.tree, n => n.type === 'progress').map(n => [n.props.value, n.props.max]), [[0, 5], [0, 3]]);
+  assert.doesNotMatch(h.text, /Needs your attention|Emergency availability/);
+  h.ui.work = {
+    ...h.ui.work, bids: null, failed: true,
+    payments: [{ bookingId: 'cash', label: 'Review cash settlement', service: 'Carpenter' }],
+    verification: { label: 'Upload missing documents', section: 'verification' },
+    jobs: [
+      { id: 'later', status: 'CONFIRMED', request: { category: { name: 'Painter' } } },
+      { id: 'travel', status: 'CONFIRMED', journeyStage: 'ON_THE_WAY', request: { category: { name: 'Plumbing' } } },
+    ],
+  };
+  h.render();
+  assert.match(h.text, /Pending bids Unavailable/);
+  assert.match(h.text, /Needs your attention.*Review cash settlement Carpenter.*Upload missing documents/);
+  assert.match(h.text, /Plumbing.*Mark arrival.*Painter/);
+  for (const section of ['verification', 'interview', 'skills']) {
+    h.ui.work.verification.section = section;
+    h.render();
+    assert.ok(nodes(h.tree, node => node.props?.to === ROUTES.providerOnboarding + '#' + section).length);
+  }
+  assert.ok(nodes(h.tree, node => node.props?.to === '/provider/bookings/travel/tracking').length);
+  h.unmount();
+});
+
+test('qualified providers see server metrics, review navigation and collapsed rules without progress', async () => {
   const h = harness(Details);
   await h.settle();
-  for (const value of ['Provider Score: 68.75/100', '50% outcome credit', '62.5%', '37.5%', '0% · unavailable',
-    'Normalized customer rating: 80%', 'Resolved earns 100% credit, partially resolved 50%, and unresolved 0%',
-    'Completion rate: unavailable', 'Score eligibility met']) assert.ok(h.text.includes(value), value);
-  const progress = nodes(h.tree, node => node.type === 'progress');
-  assert.deepEqual(progress.map(node => [node.props['aria-label'], node.props.value, node.props.max]),
-    [['Completed jobs with recorded outcomes', 5, 5], ['Valid customer ratings', 3, 3]]);
-  assert.ok(nodes(h.tree, node => node.type === 'a' && node.props.to === ROUTES.providerDashboard).length);
+  for (const value of ['Overall performance score 68.75/100', '50% average outcome credit', '62.5%', '37.5%',
+    'Resolved 100% credit', 'Partially resolved 50% credit', 'Unresolved 0% credit',
+    'Completion rate is currently unavailable', 'View 3 reviews']) assert.ok(h.text.includes(value), value);
+  assert.doesNotMatch(h.text, /Progress toward|New provider|unlock your score|Lifetime performance/);
+  assert.equal(nodes(h.tree, node => node.type === 'details' && !node.props.open).length, 1);
+  for (const path of [ROUTES.providerDashboard, ROUTES.providerReviews]) {
+    assert.ok(nodes(h.tree, node => node.type === 'a' && node.props.to === path).length);
+  }
   h.unmount();
+});
+
+test('outcome credit distinguishes unresolved from missing and excludes historical jobs from progress', async () => {
+  for (const [serviceOutcome, credit] of [['UNRESOLVED', 0], ['PARTIALLY_RESOLVED', 50], ['RESOLVED', 100]]) {
+    const h = harness(Details, {}, async () => calculateProviderScore(undefined, [{ serviceOutcome, _count: { _all: 1 } }], 9));
+    await h.settle();
+    assert.match(h.text, /Completed jobs 9 .*4 more qualifying jobs needed/);
+    assert.ok(h.text.includes(credit + '% average outcome credit Based on 1 qualifying job'));
+    h.unmount();
+  }
 });
 
 test('new and empty providers show no artificial score and preserve partial metric availability', async () => {
   for (const [jobs, ratings] of [[0, 0], [4, 3], [5, 2], [0, 3]]) {
     const h = harness(Details, {}, async () => fixture(jobs, ratings));
     await h.settle();
-    assert.match(h.text, /New Provider/);
-    assert.doesNotMatch(h.text, /Provider Score: [\d.]+\/100/);
+    assert.match(h.text, /New [Pp]rovider/);
+    assert.doesNotMatch(h.text, /Overall performance score [\d.]+\/100/);
     assert.match(h.text, /Progress toward your score/);
-    assert.ok(h.text.includes(`Completed jobs with recorded outcomes: ${jobs} / 5`));
-    assert.ok(h.text.includes(`Valid customer ratings: ${ratings} / 3`));
+    assert.ok(h.text.includes(`Qualifying completed jobs ${jobs} / 5`));
+    assert.ok(h.text.includes(`Valid customer ratings ${ratings} / 3`));
+    assert.deepEqual(nodes(h.tree, n => n.props?.role === 'progressbar').map(n => n.props['aria-valuenow']), [jobs, ratings]);
+    if (jobs === 5 || ratings === 3) assert.match(h.text, /Requirement met/);
+    if (ratings === 2) assert.match(h.text, /1 more rating needed/);
     if (jobs === 0) assert.match(h.text, /No confirmed outcomes yet/);
-    if (ratings === 0) assert.match(h.text, /No Reviews Yet.*No completed jobs or customer ratings yet/);
+    if (ratings === 0) assert.match(h.text, /No ratings yet/);
     h.unmount();
   }
 });
@@ -134,11 +183,10 @@ test('refresh hides stale scores and uses the newly returned server result witho
   assert.doesNotMatch(h.text, /68.75\/100/);
   assert.equal(nodes(h.tree, node => node.type === 'button')[0].props.disabled, true);
   await h.settle();
-  assert.match(h.text, /Provider Score: 91.23\/100/);
+  assert.match(h.text, /Overall performance score 91.23\/100/);
   assert.equal(h.calls.length, 2);
-  const progress = nodes(h.tree, node => node.type === 'progress');
-  assert.deepEqual(progress.map(node => node.props.value), [5, 3]);
-  assert.match(h.text, /Completed jobs with recorded outcomes: 8 \/ 5/);
+  assert.doesNotMatch(h.text, /Progress toward/);
+  assert.equal(nodes(h.tree, n => n.props?.role === 'progressbar').length, 0);
   h.unmount();
 });
 
@@ -150,7 +198,7 @@ test('network and authorization errors are safe and retryable, never shown as Ne
     assert.doesNotMatch(h.text, /PRIVATE|New Provider|\/100/);
     if (status === 401) assert.match(h.text, /session has expired/);
     h.respond(async () => fixture(0, 0)); h.click('Retry performance'); await h.settle();
-    assert.match(h.text, /New Provider/);
+    assert.match(h.text, /New [Pp]rovider/);
     h.unmount();
   }
 });
@@ -165,10 +213,10 @@ test('account changes hide previous metrics immediately and abort late responses
   assert.match(h.text, /Loading provider performance/);
   await h.settle();
   finish(fixture(0, 0)); oldFinish(fixture()); await h.settle();
-  assert.match(h.text, /New Provider/);
+  assert.match(h.text, /New [Pp]rovider/);
   assert.doesNotMatch(h.text, /68.75/);
   h.ui.user = { id: 'customer', role: 'CUSTOMER' }; h.render();
-  assert.doesNotMatch(h.text, /New Provider/);
+  assert.doesNotMatch(h.text, /New [Pp]rovider/);
   assert.match(h.text, /Sign in with your provider account/);
   await h.settle(); assert.equal(h.calls.length, 2);
   h.unmount();
@@ -191,7 +239,7 @@ test('provider score, customer projection and bid sorting agree using backend-ca
     createdAt: '2026-12-01T00:00:00Z', provider: { rating: performance.rating, performance: customerScoreView(performance) } }));
   assert.deepEqual(sortCustomerOffers(offers, 'score').map(row => row.id), ['2', '1', '0']);
   const h = harness(Details, {}, async () => good); await h.settle();
-  assert.ok(h.text.includes(providerScoreText(customerScoreView(good))));
+  assert.ok(h.text.includes(providerScoreText(customerScoreView(good)).split(': ')[1]));
   assert.equal(good.score, offers[2].provider.performance.score);
   h.unmount();
 });

@@ -26,10 +26,11 @@ export async function getConversationMessages(conversationId, { limit = 100, bef
   return response.data;
 }
 
-export async function getUnreadMessages(signal) {
-  return (await api.get('/conversations/unread', { signal })).data;
+export async function getUnreadMessages(signal, provider = false) {
+  return (await api.get(provider ? '/conversations/provider/unread' : '/conversations/unread', { signal })).data;
 }
 
-export function acknowledgeMessages(id, messageIds, signal) {
-  return api.post('/conversations/' + encodeURIComponent(id) + '/messages/read', { messageIds }, { signal });
+export function acknowledgeMessages(id, messageIds, signal, provider = false) {
+  const base = provider ? '/conversations/provider/' : '/conversations/';
+  return api.post(base + encodeURIComponent(id) + '/messages/read', { messageIds }, { signal });
 }

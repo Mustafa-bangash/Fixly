@@ -116,7 +116,7 @@ function warrantyTerms(warranty) {
   return `${days} ${days === 1 ? 'day' : 'days'}${warranty.coverage === 'WORKMANSHIP_ONLY' ? ' · Workmanship only' : ''}`;
 }
 
-export function WarrantySummary({ warranty }) {
+export function WarrantySummary({ warranty, sentenceCase = false, compact = false }) {
   const [now, setNow] = useState(() => Date.now());
   const terms = warrantyTerms(warranty);
   useEffect(() => {
@@ -125,14 +125,15 @@ export function WarrantySummary({ warranty }) {
     return () => clearInterval(timer);
   }, [warranty]);
   if (!terms) return null;
-  if (warranty.status === 'NOT_OFFERED') return <p className="text-muted">{terms}</p>;
+  const panel = 'space-y-1 rounded-xl border border-line bg-white p-4 sm:p-5';
+  if (warranty.status === 'NOT_OFFERED') return <p className={compact ? panel : 'text-muted'}>{terms}</p>;
   const view = warrantyPresentation(warranty, now);
   const active = view.status === 'Active';
   return (
-    <section className="space-y-1">
-      <h3 className="font-semibold text-navy">Warranty</h3>
+    <section className={compact ? panel : 'space-y-1'}>
+      {compact ? <h2 className="mb-2 text-lg font-bold text-navy">Warranty</h2> : <h3 className="font-semibold text-navy">Warranty</h3>}
       <p>{terms}</p>
-      {(!warranty.expiresAt || active) && <p className="text-muted">{view.status}</p>}
+      {(!warranty.expiresAt || active) && <p className="text-muted">{sentenceCase ? view.status[0] + view.status.slice(1).toLowerCase() : view.status}</p>}
       {warranty.expiresAt && <p>{active ? 'Expires' : 'Expired'} {date(warranty.expiresAt)}</p>}
       {active && warranty.activatedAt && warranty.expiresAt && <p>{view.remaining.replace(/^1 hours$/, '1 hour')} remaining</p>}
     </section>

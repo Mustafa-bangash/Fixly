@@ -36,14 +36,22 @@ function validBid(bid) {
     (request.biddingDeadline === null || Number.isFinite(Date.parse(request.biddingDeadline)));
 }
 
-export async function listProviderBids(page, signal) {
-  const { data } = await api.get('/provider/bids', { params: { page }, signal });
+export async function listProviderBids(page, signal, tab) {
+  const { data } = await api.get('/provider/bids', { params: { page, ...(tab && { tab }) }, signal });
   const pagination = data?.pagination;
   if (!Array.isArray(data?.bids) || !data.bids.every(validBid) || pagination?.page !== page ||
       pagination.limit !== 20 || !Number.isSafeInteger(pagination.total) || pagination.total < 0 ||
       pagination.totalPages !== Math.ceil(pagination.total / pagination.limit) ||
       data.bids.length !== Math.min(pagination.limit, Math.max(0, pagination.total - (page - 1) * pagination.limit))) {
     throw new Error('Invalid provider bids response');
+  }
+  if (tab) {
+    const { counts } = data;
+    if (!['all', 'pending', 'accepted', 'closed'].every(key => Number.isSafeInteger(counts?.[key]) && counts[key] >= 0) ||
+        counts.all !== counts.pending + counts.accepted + counts.closed || counts[tab] !== pagination.total ||
+        data.bids.some(bid => bid.booking != null && (bid.status !== 'ACCEPTED' || !isProviderRequestId(bid.booking.id)))) {
+      throw new Error('Invalid bid listing response');
+    }
   }
   return data;
 }
@@ -52,6 +60,7 @@ export async function getProviderBid(bidId, signal) {
   const { data } = await api.get(`/provider/bids/${encodeURIComponent(bidId)}`, { signal });
   const bid = data?.bid;
   if (!validBid(bid) || bid.id !== bidId || typeof bid.canViewRequest !== 'boolean' ||
+      (bid.booking != null && (bid.status !== 'ACCEPTED' || !isProviderRequestId(bid.booking.id))) ||
       (bid.note !== null && typeof bid.note !== 'string') ||
       (bid.etaMinutes !== null && !Number.isSafeInteger(bid.etaMinutes))) {
     throw new Error('Invalid provider bid response');

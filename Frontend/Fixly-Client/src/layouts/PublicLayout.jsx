@@ -16,11 +16,12 @@ export default function PublicLayout({ children }) {
   const role = useSelector(selectCurrentUser)?.role;
   const publicPage = !authenticated || landing || guide;
   const customer = !publicPage && role === 'CUSTOMER';
+  const provider = !publicPage && role === 'PROVIDER';
   const dashboard = customer && pathname === ROUTES.dashboard;
   const messages = customer && pathname === ROUTES.messages;
   const mainClass = landing || guide
     ? 'flex-1 bg-white'
-    : publicPage || dashboard
+    : publicPage || dashboard || (provider && [ROUTES.providerDashboard, ROUTES.providerRequests].includes(pathname))
       ? 'mx-auto w-full max-w-[1240px] flex-1 px-4 py-8 sm:px-5'
       : messages
         ? 'mx-auto w-full max-w-[1240px] flex-1 px-5 pt-4 pb-10 md:pt-6'
@@ -29,13 +30,17 @@ export default function PublicLayout({ children }) {
   const navigation = useNavigationType();
 
   useLayoutEffect(() => {
-    if ((landing || dashboard) && hash === '#services') {
+    if (provider && pathname === ROUTES.providerOnboarding && hash === '#verification') {
+      document.getElementById('verification')?.scrollIntoView();
+    } else if (provider && navigation !== 'POP' && !hash && (pathname === ROUTES.providerOnboarding || document.activeElement?.closest('footer'))) {
+      window.scrollTo(0, 0);
+    } else if ((landing || dashboard) && hash === '#services') {
       document.getElementById('services')?.scrollIntoView();
     } else if ((publicPage || previousPublicPage.current || (customer && document.activeElement?.closest('footer'))) && navigation !== 'POP' && !hash) {
       window.scrollTo(0, 0);
     }
     previousPublicPage.current = publicPage;
-  }, [publicPage, customer, dashboard, landing, hash, key, navigation]);
+  }, [publicPage, provider, pathname, customer, dashboard, landing, hash, key, navigation]);
   return (
     <>
       <OfflineBanner />

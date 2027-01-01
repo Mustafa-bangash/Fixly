@@ -59,12 +59,28 @@ export async function cashPayment(args, write = false) {
       let payment = await tx.payment.findUnique(lookup);
       if (payment && payment.method !== "CASH") conflict("This booking has a historical non-cash payment.");
       const state = snapshot(payment, original);
-      if (!change) return { payment: state };
+      // History retains resolved concerns too. Only an open dispute warrants a warning.
+      async function response(record, replayed) {
+        const payment = snapshot(record, original);
+        const result = { payment, ...(replayed !== undefined && { replayed }) };
+        if (role === "PROVIDER") {
+          result.paymentConcernOpen = Boolean(await tx.dispute.findFirst({
+            where: { jobId: bookingId, kind: { in: ["CUSTOMER_PAYMENT_CONCERN", "PROVIDER_PAYMENT_CONCERN"] },
+              status: { not: "RESOLVED" } },
+            select: { id: true },
+          }));
+          result.paymentSettled = !result.paymentConcernOpen && payment.managed && payment.status === "Paid" &&
+            Boolean(record?.paidAt) && ["CUSTOMER", "PROVIDER"].every(actor =>
+              payment.history.some(event => event.action === "confirm" && event.role === actor && event.amount === payment.amount));
+        }
+        return result;
+      }
+      if (!change) return response(payment);
       const { action, version, reason, amount } = change;
       if (version !== state.version) {
         const prior = state.history[version];
         if (prior?.role === role && prior.action === action && prior.amount === amount && prior.reason === reason) {
-          return { payment: state, replayed: true };
+          return response(payment, true);
         }
         conflict("Payment changed. Review the latest amount and try again.");
       }
@@ -83,6 +99,6 @@ export async function cashPayment(args, write = false) {
         await tx.payment.update({ where: { id: payment.id }, data });
       }
       await tx.cashPaymentAction.create({ data: { paymentId: payment.id, role, ...change } });
-      return { payment: snapshot(await tx.payment.findUniqueOrThrow(lookup), original), replayed: false };
+      return response(await tx.payment.findUniqueOrThrow(lookup), false);
     });
 }

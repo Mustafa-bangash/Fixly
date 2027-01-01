@@ -1,3 +1,4 @@
+import { renderRequestThumbnail } from '../../components/repair-requests/requestThumbnail.jsx';
 import CustomerBack from '../../components/common/CustomerBack.jsx';
 import ServicePhoto from '../../components/common/ServicePhoto.jsx';
 import ComplaintLink from '../../components/complaints/ComplaintLink.jsx';
@@ -40,10 +41,7 @@ function renderRequestDetails(request, booked = false) {
               <a key={media.id} href={media.fileUrl} target="_blank" rel="noopener noreferrer"
                 aria-label={`Open ${label.toLowerCase()} (attachment ${index + 1}, new tab)`}
                 className="relative grid aspect-video place-items-center overflow-hidden rounded-lg bg-page hover:ring-2 hover:ring-brand">
-                {video ? <>
-                  <video muted playsInline preload="metadata" aria-hidden="true" src={media.fileUrl} className="absolute size-full object-contain" />
-                  <span className="z-10 rounded-full bg-navy/90 px-3 py-1 text-xs font-semibold text-white">▶ Video</span>
-                </> : <img loading="lazy" referrerPolicy="no-referrer" src={media.fileUrl} alt="Repair photo" className="absolute size-full object-contain" />}
+                {renderRequestThumbnail(media.fileUrl, video)}
               </a>
             );
           })}

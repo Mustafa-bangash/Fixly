@@ -1,3 +1,4 @@
+import { assertPreBidMessagePrivacy } from "./preBidMessagePolicy.js";
 import { positiveInteger } from "../utils/pagination.js";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/apperror.js";
@@ -23,9 +24,35 @@ const providerRequestSelect = {
   category: { select: { id: true, name: true, description: true } },
 };
 
+function previewText(text) {
+  if (!text) return null;
+  try {
+    assertPreBidMessagePrivacy(text);
+    return text.trim();
+  } catch (error) {
+    if (error instanceof AppError && error.status === 400) return null;
+    throw error;
+  }
+}
+
+function jobCard({ category, categoryNameSnapshot, media, bids, description, serviceArea, ...job }) {
+  return {
+    ...job, category: { ...category, name: categoryNameSnapshot ?? category.name },
+    description: previewText(description)?.slice(0, 280) ?? null,
+    serviceArea: previewText(serviceArea),
+    photoCount: media.filter(item => item.mediaType === "PHOTO").length,
+    videoCount: media.filter(item => item.mediaType === "VIDEO").length,
+    myBid: bids[0] ?? null,
+  };
+}
+
 export async function listProviderRepairRequests({ userId, query = {} }) {
   if (!userId) throw new AppError("Authentication required", 401);
-  if (Object.keys(query).some(key => !["page", "limit"].includes(key))) {
+  const feed = query.view === "feed";
+  const allowed = feed ? ["page", "limit", "view", "service", "sort"] : ["page", "limit"];
+  if (Object.keys(query).some(key => !allowed.includes(key)) ||
+      (query.sort !== undefined && !["newest", "deadline"].includes(query.sort)) ||
+      (query.service !== undefined && (typeof query.service !== "string" || !query.service || query.service.length > 128))) {
     throw new AppError("Unsupported request query parameter", 400);
   }
   const page = positiveInteger(query.page, 1, 1000000, "page");
@@ -34,20 +61,34 @@ export async function listProviderRepairRequests({ userId, query = {} }) {
   return prisma.$transaction(async tx => {
     const categoryIds = await eligibleCategoryIds(tx, userId);
     if (!categoryIds.length) {
-      return { requests: [], pagination: { page, limit, total: 0, totalPages: 0 } };
+      return { requests: [], ...(feed && { categories: [] }), pagination: { page, limit, total: 0, totalPages: 0 } };
     }
 
     // One cutoff for count and page; reading never changes persisted statuses.
-    const where = providerRequestEligibility(categoryIds, new Date(), userId);
+    const eligible = providerRequestEligibility(categoryIds, new Date(), userId);
+    const categories = feed && await tx.serviceCategory.findMany({
+      where: { repairRequests: { some: eligible } },
+      select: { id: true, name: true }, orderBy: { name: "asc" },
+    });
+    const where = query.service ? { ...eligible, categoryId: { in: categoryIds.filter(id => id === query.service) } } : eligible;
     const total = await tx.repairRequest.count({ where });
     const requests = await tx.repairRequest.findMany({
       where,
-      orderBy: [{ isEmergency: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+      orderBy: [
+        { isEmergency: "desc" },
+        ...(query.sort === "deadline" ? [{ biddingDeadline: { sort: "asc", nulls: "last" } }] : []),
+        { createdAt: "desc" }, { id: "desc" },
+      ],
       skip: (page - 1) * limit,
       take: limit,
-      select: providerRequestSelect,
+      select: feed ? {
+        id: true, categoryNameSnapshot: true, category: { select: { id: true, name: true } },
+        description: true, serviceArea: true, isEmergency: true, emergencyType: true, biddingDeadline: true,
+        media: { where: { cleanupStatus: "NOT_REQUIRED" }, select: { mediaType: true } },
+        bids: { where: { providerId: userId, status: "PENDING" }, take: 1, select: { id: true, status: true } },
+      } : providerRequestSelect,
     });
-    return { requests: requests.map(withServiceDisplay), pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+    return { requests: requests.map(feed ? jobCard : withServiceDisplay), ...(feed && { categories }), pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
   }, { isolationLevel: "RepeatableRead" });
 }
 

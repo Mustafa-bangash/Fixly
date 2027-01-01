@@ -201,10 +201,12 @@ export async function submitBookingReview(args, input, files, multipart) {
 }
 
 export async function listProviderReviews({ userId, role, providerId, query }) {
-  if (role === "PROVIDER") providerId = userId;
-  if (!isRepairRequestId(providerId) || Object.keys(query).some(key => !["page", "limit"].includes(key))) {
+  const ownReviews = role === "PROVIDER";
+  if (ownReviews) providerId = userId;
+  if (!isRepairRequestId(providerId) || Object.keys(query).some(key => !["page", "limit"].includes(key) && !(ownReviews && key === "stars"))) {
     throw new AppError("Invalid provider reviews request.", 400);
   }
+  const stars = query.stars === undefined ? null : positiveInteger(query.stars, null, 5, "stars");
   const page = positiveInteger(query.page, 1, 1_000_000, "page");
   const limit = positiveInteger(query.limit, 10, 50, "limit");
   return prisma.$transaction(async tx => {
@@ -213,12 +215,30 @@ export async function listProviderReviews({ userId, role, providerId, query }) {
     }
     const rating = (await providerRatingAggregates(tx, [providerId])).get(providerId) ?? noProviderRating;
     const where = { ...publishedReviewFilter, providerId };
+    // Count all eligible reviews in this snapshot, before applying the provider's filter.
+    let distribution;
+    if (ownReviews) {
+      distribution = [0, 0, 0, 0, 0];
+      const groups = await tx.rating.groupBy({ by: ['stars'], where, _count: { _all: true } });
+      for (const group of groups) distribution[group.stars - 1] = group._count._all;
+    }
+    const total = stars ? distribution[stars - 1] : rating.count;
     const rows = await tx.rating.findMany({
-      where, select: reviewSelect, orderBy: [{ publishedAt: "desc" }, { id: "desc" }],
+      where: stars ? { ...where, stars } : where,
+      select: ownReviews ? {
+        ...reviewSelect,
+        job: { select: { request: { select: { categoryNameSnapshot: true, category: { select: { name: true } } } } } },
+      } : reviewSelect,
+      orderBy: [{ publishedAt: "desc" }, { id: "desc" }],
       skip: (page - 1) * limit, take: limit,
     });
-    return { rating, reviews: rows.map(serializeReview),
-      pagination: { page, limit, total: rating.count, totalPages: Math.ceil(rating.count / limit) } };
+    const reviews = rows.map(row => {
+      const review = serializeReview(row);
+      if (ownReviews) review.serviceName = row.job.request.categoryNameSnapshot ?? row.job.request.category?.name;
+      return review;
+    });
+    return { rating, ...(ownReviews && { distribution }), reviews,
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
   }, { isolationLevel: "RepeatableRead" });
 }
 

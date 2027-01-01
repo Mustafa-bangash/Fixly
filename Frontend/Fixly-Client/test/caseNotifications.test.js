@@ -73,7 +73,8 @@ test('shared socket transport scopes by session and reconciles reconnect, foregr
   const offInbox=subscribeCaseUpdates('one',()=>inbox++,'messages');
   sockets[0].handlers.get('messages:changed')({});sockets[0].handlers.get('messages:changed')({});flush();
   assert.equal(inbox,1);assert.equal(b,6);
-  sockets[0].handlers.get('cases:ready')({});flush();assert.equal(inbox,2);assert.equal(b,7);offInbox();
+  sockets[0].handlers.get('alerts:changed')({});sockets[0].handlers.get('alerts:changed')({});flush();assert.equal(inbox,1);assert.equal(b,7);
+  sockets[0].handlers.get('cases:ready')({});flush();assert.equal(inbox,2);assert.equal(b,8);offInbox();
   const offNext=subscribeCaseUpdates('two',()=>next++);assert.equal(sockets[0].connected,false);offB();assert.equal(sockets[1].connected,true);
   sockets[1].handlers.get('cases:ready')({});flush();assert.equal(next,1);offNext();assert.equal(intervals.size,0);assert.equal(sockets[1].connected,false);
  }finally{Object.assign(globalThis,saved);}
@@ -84,4 +85,19 @@ test('notification API uses only authorized list and idempotent read endpoints',
  const client=await import(url(source)),signal=new AbortController().signal;
  await client.getCaseNotifications({state:'UNREAD'},signal);assert.deepEqual(calls.pop(),['/case-notifications',{params:{state:'UNREAD'},signal}]);
  await client.markCaseNotificationRead('id',signal);assert.deepEqual(calls.pop(),['/case-notifications/id/read',{}, {signal}]);
+});
+
+test('lifecycle notifications use safe summaries and route to the correct workflow', async () => {
+  const { lifecyclePath, lifecycleSummary } = await import('../src/utils/lifecycleAlerts.js');
+  for (const eventKind of ['OFFER', 'OFFER_REVISED']) {
+    assert.equal(lifecyclePath({ eventKind, requestId: 'a&b' }), '/requests?request=a%26b');
+  }
+  const bookingId = 'booking', claimId = 'claim';
+  for (const eventKind of ['TRAVELLING', 'ARRIVED', 'REPAIR_STARTED', 'OUTCOME', 'PAYMENT_PROPOSED', 'CASH_RECEIVED']) {
+    assert.equal(lifecyclePath({ eventKind, bookingId }), '/bookings/booking/tracking');
+    assert.notEqual(lifecycleSummary(eventKind)[0], 'Service update');
+  }
+  assert.equal(lifecyclePath({ eventKind: 'WARRANTY_ACTIVE', bookingId }), '/warranties#booking');
+  assert.equal(lifecyclePath({ eventKind: 'REVISIT_PROPOSE', bookingId, claimId }), '/warranties#booking');
+  assert.equal(lifecyclePath({ eventKind: 'PARTS_QUOTE', bookingId, claimId }), '/warranties/booking/claims/claim/tracking');
 });

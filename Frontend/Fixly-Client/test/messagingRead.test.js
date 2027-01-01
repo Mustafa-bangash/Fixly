@@ -22,7 +22,7 @@ const realtimeUrl = url((await read('../src/hooks/useConversationChat.js')).repl
 let hookSource = await read('../src/hooks/useCustomerMessages.js');
 for (const [specifier, target] of Object.entries({ react: hooks, 'react-redux': redux, '../store/authSlice.js': auth, '../api/messagingApi.js': messagingUrl, './useConversationChat.js': realtimeUrl, '../api/repairRequestApi.js': requestUrl })) hookSource = hookSource.replace(`'${specifier}'`, JSON.stringify(target));
 const hookUrl = url(hookSource);
-const { chatDate } = await import(hookUrl);
+
 const providerApiUrl = url((await read('../src/api/providerRequestApi.js')).replace("'./axiosInstance.js'", JSON.stringify(apiUrl)));
 const routerUrl = url(`export const Link = 'a'; export const useLocation=()=>({});
   export { generatePath } from ${JSON.stringify(import.meta.resolve('react-router-dom'))};
@@ -120,7 +120,7 @@ test('persisted sender IDs preserve original sent and received bubble alignment 
   const incoming = all(h.tree, node => node.key === 'received')[0], outgoing = all(h.tree, node => node.key === 'sent')[0];
   assert.ok(incoming.props.className.includes('mr-auto items-start')); assert.ok(outgoing.props.className.includes('ml-auto items-end'));
   assert.ok(all(outgoing, node => node.props?.className?.includes('bg-brand text-white rounded-br-xs')).length); const time = all(incoming, node => node.type === 'time')[0];
-  assert.equal(time.props.title, chatDate(received.sentAt));
+  assert.equal(time.props.title, new Date(received.sentAt).toLocaleString());
   assert.match(text(time), /^\d{1,2}:\d{2} [AP]M$/);
   h.unmount();
 });
@@ -193,7 +193,7 @@ test('disabled composer cannot append messages or send writes even if its submit
   const input = inputOf(h), send = all(h.tree, node => node.type === 'button' && text(node) === 'Send')[0];
   assert.equal(input.props.disabled, true); assert.equal(send.props.disabled, true); assert.equal(input.props.value, '');
   let prevented = false; all(h.tree, node => node.type === 'form')[0].props.onSubmit({ preventDefault() { prevented = true; } }); h.render();
-  assert.equal(prevented, true); assert.equal(text(h.tree), before); assert.equal(h.calls.length, count); assert.ok(h.calls.every(call => call.method === 'get')); assert.equal(source.includes('socket'), false); h.unmount();
+  assert.equal(prevented, true); assert.equal(text(h.tree), before); assert.equal(h.calls.length, count); assert.ok(h.calls.every(call => call.method === 'get')); assert.equal(h.socket.emissions.some(item => item.event === 'message:send'), false); h.unmount();
 });
 test('read API IDs are encoded, shared credentials are preserved and only supported limit is sent', async () => {
   const { getConversations, getConversation, getConversationMessages } = await import(messagingUrl); const calls = [];
@@ -202,19 +202,7 @@ test('read API IDs are encoded, shared credentials are preserved and only suppor
   assert.deepEqual(calls.map(call => call.url), ['/conversations', '/conversations/id%2Fwith%3Fquery', '/conversations/id%2Fwith%3Fquery/messages']);
   assert.deepEqual(calls[2].params, { limit: 100 }); assert.ok(calls.every(call => call.withCredentials && call.method === 'get'));
 });
-test('provider layout is retained and customer navigation targets the selected request', async () => {
-  const classes = [
-    'mx-auto max-w-[1000px] space-y-5',
-    'grid grid-cols-1 md:grid-cols-[320px_1fr] rounded-xl border border-line bg-white shadow-2xs overflow-hidden min-h-[520px]',
-    'border-r border-line bg-page/40', 'divide-y divide-line overflow-y-auto',
-    'flex h-11 w-11 items-center justify-center rounded-full bg-navy text-sm font-bold text-white shrink-0',
-    'p-4 border-b border-line flex items-center justify-between bg-page/30 flex-wrap gap-3',
-    'flex-1 p-5 overflow-y-auto space-y-3.5 bg-page/10', 'p-3 border-t border-line flex gap-2 bg-white',
-    'flex-1 rounded-xl border border-line px-4 py-2.5 text-sm text-ink outline-none focus:border-brand',
-    'rounded-xl bg-brand px-5 py-2.5 text-sm font-bold text-white hover:bg-[#1648a0] transition-colors cursor-pointer',
-  ];
-  for (const value of classes) assert.ok(source.includes(`className="${value}"`), value);
-  for (const value of ['bg-brand text-white rounded-br-xs', 'bg-white border border-line text-ink rounded-bl-xs shadow-2xs', 'ml-auto items-end', 'mr-auto items-start']) assert.ok(source.includes(value));
+test('customer navigation targets the selected request', async () => {
   const h = harness(); await h.ready(); const link = all(h.tree, node => node.type === 'a')[0]; assert.equal(link.props.to, '/requests'); assert.deepEqual(link.props.state, { requestId }); assert.equal(text(link), 'View request'); h.unmount();
 });
 
@@ -440,7 +428,7 @@ test('provider deep links select the exact authorized conversation on fresh entr
     });
     try {
       await h.ready();
-      assert.equal(all(h.tree, node => node.type === 'button' && node.props.className?.includes('border-l-4'))[0].key, id2);
+      assert.equal(all(h.tree, node => node.type === 'button' && node.props['aria-pressed'] === true)[0].key, id2);
       assert.match(text(h.tree), /Only second-thread message/);
       assert.doesNotMatch(text(h.tree), /Private (phone|email|address)/);
       assert.ok(!h.calls.some(call => call.url === `/conversations/${id1}` || call.url.startsWith('/repair-requests/')));
@@ -496,7 +484,7 @@ test('definitive provider detail denials clear previews and leave an empty inbox
       h.socket.server('connect');
       h.render();
       assert.equal(h.navigation.state.location.search, '');
-      assert.match(text(h.tree), /No conversations yet.*Ask Customer/);
+      assert.match(text(h.tree), /No conversations yet.*Open an available job.*Browse available jobs/);
       assert.doesNotMatch(text(h.tree), /Stale Customer|Actual saved message|This repair request was cancelled/);
       assert.equal(inputOf(h), undefined);
       assert.equal(all(h.tree, node => node.props?.role === 'alert').length, 0);
@@ -571,7 +559,7 @@ test('provider sends one clarification and a customer reply re-enables the share
     assert.equal(sends(h).length, 1);
     h.socket.server('message:new', { ...message('clarification'), content: 'Is the pipe leaking at a joint?' });
     h.render();
-    assert.match(text(h.tree), /wait for the customer's reply/);
+    assert.match(text(h.tree), /Waiting for the customer to reply/);
     assert.equal(inputOf(h).props.disabled, true);
 
     h.socket.server('message:new', { ...message('reply', id1, 'customer-1'), content: 'Yes, at the joint.' });
@@ -678,4 +666,49 @@ test('customer log groups days and keeps original message content and precise ti
   } finally {
     h.unmount();
   }
+});
+
+test('provider empty inbox offers job browsing without rendering a list or composer', async t => {
+  const h = harness({ role: 'PROVIDER', authenticated: true, conversations: [] });
+  t.after(h.unmount);
+  await h.ready();
+  assert.match(text(h.tree), /Messages No conversations yet Open an available job to discuss repair requirements with a customer./);
+  assert.equal(all(h.tree, node => node.type === 'a' && text(node) === 'Browse available jobs')[0].props.to, ROUTES.providerRequests);
+  assert.equal(all(h.tree, node => node.type === 'input' || node.props?.role === 'log').length, 0);
+});
+
+test('provider uses authorized customer photo and category, keeps request text out of search and links only a matched booking', async t => {
+  const row = providerRow(id1, 'Sana Khan');
+  row.request.category = { name: 'Plumbing' };
+  row.customer.profilePhotoUrl = 'https://example.com/customer.jpg';
+  const h = harness({ role: 'PROVIDER', authenticated: true, conversations: [row],
+    respond(config, fallback) {
+      if (config.url !== '/conversations/' + id1) return fallback(config);
+      return { conversation: { ...row, bookingId: id2, request: { status: 'CONFIRMED',
+        job: { customerId: row.customerId, providerId: row.providerId } } } };
+    } });
+  t.after(h.unmount);
+  await connectChat(h);
+  assert.match(text(h.tree), /Sana Khan.*Plumbing/);
+  assert.doesNotMatch(text(h.tree), /Private|one clarification|Waiting for the customer/);
+  assert.equal(inputOf(h).props.disabled, false);
+  assert.equal(all(h.tree, node => node.type === 'img' && node.props.src === row.customer.profilePhotoUrl).length, 2);
+  assert.equal(all(h.tree, node => node.type === 'a' && text(node) === 'View booking')[0].props.to, '/provider/bookings/' + id2);
+  const search = all(h.tree, node => node.props?.type === 'search')[0];
+  search.props.onChange({ target: { value: 'Private address' } });
+  h.render();
+  assert.match(text(h.tree), /No matching conversations/);
+});
+
+test('provider unread requests stay separate from customer reads', async () => {
+  const { getUnreadMessages, acknowledgeMessages } = await import(messagingUrl);
+  const calls = [];
+  api.defaults.adapter = async config => { calls.push(config); return { data: {}, status: 200, config }; };
+  for (const provider of [false, true]) {
+    await getUnreadMessages(undefined, provider);
+    await acknowledgeMessages(id1, ['incoming'], undefined, provider);
+  }
+  assert.deepEqual(calls.map(call => call.url), ['/conversations/unread', '/conversations/' + id1 + '/messages/read',
+    '/conversations/provider/unread', '/conversations/provider/' + id1 + '/messages/read']);
+  assert.deepEqual(JSON.parse(calls[3].data), { messageIds: ['incoming'] });
 });

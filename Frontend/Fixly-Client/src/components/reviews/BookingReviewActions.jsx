@@ -2,9 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { getBookingReview, submitBookingReview } from '../../api/reviewApi.js';
 import CameraPhotoCapture from '../photos/CameraPhotoCapture.jsx';
 import ReviewCard from './ReviewCard.jsx';
-import { reviewTags } from '../../utils/reviews.js';
+import { ratingMeanings, reviewTags } from '../../utils/reviews.js';
 
-const ratingMeanings = ['Very poor', 'Poor', 'Average', 'Good', 'Excellent'];
 const secondary = 'min-h-11 rounded-lg border border-navy/40 px-3 py-2 text-sm font-semibold text-navy hover:bg-page disabled:opacity-50';
 const primary = 'min-h-11 rounded-lg bg-brand hover:enabled:bg-navy px-3 py-2 text-sm font-semibold text-white disabled:opacity-50';
 

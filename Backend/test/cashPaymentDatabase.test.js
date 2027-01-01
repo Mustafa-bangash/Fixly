@@ -96,6 +96,11 @@ test("Cash payments over HTTP and real PostgreSQL", {
   assert.equal((await change(customer, 5, "accept")).body.payment.amount, "0");
   assert.equal((await change(provider, 6, "dispute", { reason: "Please investigate" })).status, 200);
   assert.equal(await prisma.dispute.count({ where: { jobId: job.id, raisedById: provider.id, kind: "PROVIDER_PAYMENT_CONCERN" } }), 1);
+  const disagreements = await api("/case-notifications", customer);
+  assert.equal(disagreements.body.notifications.filter(n => n.paymentConcern && n.eventKind === "DISPUTE_OPENED").length, 1);
+  assert.equal((await api("/customer/alerts/read-all", customer, {})).status, 200);
+  assert.equal((await api("/case-notifications", customer)).body.unreadCount, 0);
+  assert.equal((await api("/case-notifications", provider)).body.unreadCount, 1);
   const confirmation = await change(customer, 7, "confirm", { amount: "0" });
   assert.equal(confirmation.body.payment.status, "Not Paid");
   assert.equal((await change(provider, 8, "propose", proposal)).status, 409);
@@ -108,6 +113,8 @@ test("Cash payments over HTTP and real PostgreSQL", {
   assert.equal((await api(customerPath + "/review", customer)).body.eligible, true);
   const settled = await change(provider, 8, "confirm", { amount: "0.00" });
   assert.equal(settled.body.payment.status, "Paid");
+  assert.equal(settled.body.paymentConcernOpen, true);
+  assert.equal(settled.body.paymentSettled, false);
   assert.equal((await change(provider, 8, "confirm", { amount: "0" })).body.replayed, true);
   assert.equal((await change(provider, 9, "propose", proposal)).status, 409);
   const persisted = (await api(path(customer), customer)).body.payment;
@@ -121,6 +128,7 @@ test("Cash payments over HTTP and real PostgreSQL", {
       { version, action: "confirm", amount: "1000.00" });
     assert.equal(response.body.payment.status, version ? "Paid" : "Not Paid");
   }
+  assert.equal((await api(`/provider/bookings/${full.id}/payment`, provider)).body.paymentSettled, true);
   const historical = await booking({ status: "IN_PROGRESS", outcome: "RESOLVED" });
   const legacy = await prisma.payment.create({ data: {
     jobId: historical.id, amount: "750.80", method: "CASH", status: "PAID", paidAt: happened,
